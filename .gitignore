@@ -4,3 +4,10 @@ CMakeScripts
 Makefile
 cmake_install.cmake
 install_manifest.txt
+build*/
+__pycache__/
+*.pyc
+slices/
+data/rgbd_dataset_*/
+data/*.tgz
+data/*.tgz.part
