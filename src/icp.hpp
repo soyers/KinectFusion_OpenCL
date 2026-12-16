@@ -7,31 +7,26 @@
     #include "CL/cl.h"
 #endif
 
-#ifndef WIN64
-    #define EIGEN_DONT_ALIGN_STATICALLY
-#endif
 #include <Eigen/Dense>
 
 #include <cmath>
 #include <opencv2/core/eigen.hpp>
-#include "opencv2/rgbd/linemod.hpp"
 #include <opencv2/rgbd.hpp>
 
-#include "OpenclFrame.hpp"
-#include "clBuffer.hpp"
-#include "kernelExecutors.hpp"
 #include "helpers.hpp"
 
 class icp
 {
     private:
         cv::Mat cameraMatrix;
-        cv::Ptr<cv::rgbd::Odometry> cvICP;
+        cv::Ptr<cv::rgbd::ICPOdometry> cvICP;
         Eigen::Matrix4f currentPos;
-        void generateGaussKernel();
     public:
         icp(cl_float depthTrunc, Eigen::Matrix3f k);
-        void calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth);
+        // Estimates the motion from the previous frame (model prediction) to the next frame and
+        // accumulates it into the current pose. Depth maps are CV_32FC1 in meters with NaN for
+        // invalid pixels. Returns false and keeps the pose unchanged if the alignment fails.
+        bool calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth);
         Eigen::Matrix4f getCurrPos();
         ~icp();
 };

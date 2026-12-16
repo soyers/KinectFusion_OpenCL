@@ -8,10 +8,12 @@
     #include "CL/cl.h"
 #endif
 #include <exception>
+#include <string>
 
 
 namespace po = boost::program_options;
 
+// Thrown when --help is given. what() contains the help text.
 class helpCalled: public std::exception
 {
     private:
@@ -27,6 +29,7 @@ class helpCalled: public std::exception
 class paramProvider
 {
     public:
+        // Throws helpCalled for --help and std::invalid_argument / po::error for invalid input
         paramProvider(const int argc, const char * const argv[]);
         std::string inputPath();
         std::string assocFilename();
@@ -36,8 +39,12 @@ class paramProvider
         cl_float normalDerivTrunc();
         cl_float tsdfMaxTrunc();
         cl_float tsdfMinTrunc();
+        cl_float tsdfMaxWeight();
         bool isUseICP();
-    private: 
+        bool isHeadless();
+        cl_uint maxFrames();
+        std::string slicesDir();
+    private:
         po::options_description desc;
         std::string m_inputPath;
         std::string m_assocFilename;
@@ -47,7 +54,12 @@ class paramProvider
         cl_float m_normalDerivTrunc;
         cl_float m_tsdfMaxTrunc;
         cl_float m_tsdfMinTrunc;
+        cl_float m_tsdfMaxWeight;
         bool m_useICP;
+        bool m_headless;
+        cl_uint m_maxFrames;
+        std::string m_slicesDir;
+        void validate() const;
 };
 
 #endif

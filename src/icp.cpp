@@ -1,35 +1,58 @@
 #include "icp.hpp"
 
-icp::icp(cl_float depthTrunc, Eigen::Matrix3f k) : cameraMatrix(cv::Mat1d(3, 3)), currentPos(Eigen::Matrix4f::Identity())
-    
+#include <iostream>
+
+icp::icp(cl_float depthTrunc, Eigen::Matrix3f k) : currentPos(Eigen::Matrix4f::Identity())
 {
-    cameraMatrix = cv::Mat::eye(3,3,CV_32FC1);
     eigen2cv(k, cameraMatrix);
-    cvICP = cv::rgbd::Odometry::create("ICPOdometry");
-    cvICP->setCameraMatrix(cameraMatrix);
+    cvICP = cv::rgbd::ICPOdometry::create(cameraMatrix, cv::rgbd::Odometry::DEFAULT_MIN_DEPTH(), depthTrunc);
 }
 
 
-void icp::calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth)
+bool icp::calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth)
 {
-    cv::Ptr<cv::rgbd::OdometryFrame> frame_prev = cv::Ptr<cv::rgbd::OdometryFrame>(new cv::rgbd::OdometryFrame()),
-                                frame_curr = cv::Ptr<cv::rgbd::OdometryFrame>(new cv::rgbd::OdometryFrame());
+    cv::Ptr<cv::rgbd::OdometryFrame> frame_prev = cv::makePtr<cv::rgbd::OdometryFrame>(),
+                                     frame_curr = cv::makePtr<cv::rgbd::OdometryFrame>();
 
-    
     frame_curr->image = nextColor;
     frame_curr->depth = nextDepth;
     frame_prev->image = currColor;
     frame_prev->depth = currDepth;
-    cv::Mat nextPos(4,4,CV_64FC1);
-    cvICP->compute(frame_curr, frame_prev, nextPos);
-    Eigen::Matrix4f mat = Eigen::Matrix4f();
-    cv2eigen(nextPos, mat);
-    Eigen::Matrix4f nextPosEigen(Eigen::Matrix4f::Identity());
-    cv2eigen(nextPos, nextPosEigen);
-    currentPos = currentPos * nextPosEigen;
+
+    // Rt maps points of the source (next) frame into the destination (previous) frame,
+    // i.e. it is the pose of the next camera relative to the previous one.
+    cv::Mat nextPos;
+    bool success = false;
+    try
+    {
+        success = cvICP->compute(frame_curr, frame_prev, nextPos);
+    }
+    catch (const cv::Exception& e)
+    {
+        std::cerr << "ICP failed: " << e.what() << std::endl;
+        success = false;
+    }
+
+    if (success && nextPos.rows == 4 && nextPos.cols == 4)
+    {
+        Eigen::Matrix4d nextPosEigen;
+        cv2eigen(nextPos, nextPosEigen);
+        if (nextPosEigen.allFinite())
+            currentPos = currentPos * nextPosEigen.cast<float>();
+        else
+            success = false;
+    }
+    else
+    {
+        success = false;
+    }
+
+    if (!success)
+        std::cerr << "ICP did not converge, keeping the previous pose" << std::endl;
 
     frame_prev->release();
     frame_curr->release();
+    return success;
 }
 
 Eigen::Matrix4f icp::getCurrPos()

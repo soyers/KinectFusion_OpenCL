@@ -4,6 +4,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <iomanip>
+#include <cmath>
+#include <cstdint>
 
 #ifdef __APPLE__
     #include "OpenCL/opencl.h"
@@ -11,9 +13,6 @@
     #include "CL/cl.h"
 #endif
 
-#ifndef WIN64
-    #define EIGEN_DONT_ALIGN_STATICALLY
-#endif
 #include <Eigen/Dense>
 
 
@@ -67,10 +66,10 @@ inline Eigen::Matrix3f convertEigen(const float3x3& mat)
 inline float4x4 convertEigen(const Eigen::Matrix4f& value)
 {
    float4x4 result;
-   result.m0 = (cl_float3){value(0, 0), value(0, 1), value(0, 2), value(0, 3)};
-   result.m1 = (cl_float3){value(1, 0), value(1, 1), value(1, 2), value(1, 3)};
-   result.m2 = (cl_float3){value(2, 0), value(2, 1), value(2, 2), value(2, 3)};
-   result.m3 = (cl_float3){value(3, 0), value(3, 1), value(3, 2), value(3, 3)};
+   result.m0 = (cl_float4){value(0, 0), value(0, 1), value(0, 2), value(0, 3)};
+   result.m1 = (cl_float4){value(1, 0), value(1, 1), value(1, 2), value(1, 3)};
+   result.m2 = (cl_float4){value(2, 0), value(2, 1), value(2, 2), value(2, 3)};
+   result.m3 = (cl_float4){value(3, 0), value(3, 1), value(3, 2), value(3, 3)};
    return result;
 }
 
@@ -141,9 +140,16 @@ inline float dot(const cl_float4 a, const cl_float4 b)
   return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
 }
 
+// On the host cl_float3 is the same type as cl_float4 and arithmetic operators also
+// modify the unused w component. All 3D operations must therefore ignore w explicitly.
+inline float dot3(const cl_float3& a, const cl_float3& b)
+{
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
 inline cl_float3 operator*(const float3x3& mat, const cl_float3& vec)
 {
-  return (cl_float3){dot(mat.m0, vec), dot(mat.m1, vec), dot(mat.m2, vec)};
+  return (cl_float3){dot3(mat.m0, vec), dot3(mat.m1, vec), dot3(mat.m2, vec)};
 }
 
 inline cl_float4 operator*(const float4x4& mat, const cl_float4& vec)
@@ -153,7 +159,7 @@ inline cl_float4 operator*(const float4x4& mat, const cl_float4& vec)
 
 inline float length(const cl_float3& vec)
 {
-    return sqrt(dot(vec, vec));
+    return std::sqrt(dot3(vec, vec));
 }
 
 inline cl_float3 cross(const cl_float3& a, const cl_float3& b)
@@ -163,7 +169,8 @@ inline cl_float3 cross(const cl_float3& a, const cl_float3& b)
 
 inline cl_float3 normalize(const cl_float3& vec)
 {
-    return vec / length(vec);
+    float l = length(vec);
+    return (cl_float3){vec.x / l, vec.y / l, vec.z / l};
 }
 
 inline cl_float3 transformVector(const float4x4 m, const cl_float3 v)

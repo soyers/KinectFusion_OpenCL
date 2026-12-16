@@ -4,7 +4,7 @@
 
 void calculateVertexMap(OpenclFrame& clFrame, cl_mem& d_vertexMap, cl_mem& d_depthMap, float3x3 kInv, cl_float depthTrunc, cl_uint w, cl_uint h)
 {
-    cl_kernel kernel = clFrame.kernels["vertexMap_kernel"];
+    cl_kernel kernel = clFrame.kernel("vertexMap_kernel");
     cl_command_queue queue = clFrame.queue;
 
     //Set kernel arguments
@@ -24,7 +24,7 @@ void calculateVertexMap(OpenclFrame& clFrame, cl_mem& d_vertexMap, cl_mem& d_dep
 
 void calculateNormalMap(OpenclFrame& clFrame, cl_mem& d_normalMap, cl_mem& d_vertexMap, cl_float derivativeTrunc, cl_uint w, cl_uint h)
 {
-    cl_kernel kernel = clFrame.kernels["normalMap_kernel"];
+    cl_kernel kernel = clFrame.kernel("normalMap_kernel");
     cl_command_queue queue = clFrame.queue;
 
     //Set kernel arguments
@@ -43,7 +43,7 @@ void calculateNormalMap(OpenclFrame& clFrame, cl_mem& d_normalMap, cl_mem& d_ver
 
 void integrateTSDF(OpenclFrame& clFrame, cl_mem& d_values, cl_mem& d_weights, cl_mem& d_colors, cl_mem& d_depthMap, cl_mem& d_colorImage, float3x3 k, float4x4 transInv, cl_float maxTrunc, cl_float minTrunc, cl_float maxWeight, cl_uint w, cl_uint h, cl_uint volumeRes, cl_float volumeSize)
 {
-    cl_kernel kernel = clFrame.kernels["tsdfIntegration_kernel"];
+    cl_kernel kernel = clFrame.kernel("tsdfIntegration_kernel");
     cl_command_queue queue = clFrame.queue;
 
     //Set kernel arguments
@@ -71,7 +71,7 @@ void integrateTSDF(OpenclFrame& clFrame, cl_mem& d_values, cl_mem& d_weights, cl
 
 void raycastTSDF(OpenclFrame& clFrame, cl_mem& d_vertexMap, cl_mem& d_normalMap, cl_mem& d_depthMap, cl_mem& d_colorMap, cl_mem& d_colorsTSDF, cl_mem& d_valuesTSDF, float3x3 k, float3x3 kInv, float4x4 trans, float4x4 transInv, cl_uint w, cl_uint h, cl_uint volumeRes, cl_float volumeSize)
 {
-    cl_kernel kernel = clFrame.kernels["raycastVolume_kernel"];
+    cl_kernel kernel = clFrame.kernel("raycastVolume_kernel");
     cl_command_queue queue = clFrame.queue;
 
     //Set kernel arguments
@@ -99,7 +99,7 @@ void raycastTSDF(OpenclFrame& clFrame, cl_mem& d_vertexMap, cl_mem& d_normalMap,
 
 void mipMap(OpenclFrame& clFrame, cl_mem& d_depthPyrsCurr, cl_mem& d_depthPyrsNext, cl_mem& d_gaussinKernel, cl_float sigmaIcp, cl_uint radius, cl_uint w, cl_uint h, cl_float truncationThreshold)
 {
-    cl_kernel kernel = clFrame.kernels["mipmapDepth_kernel"];
+    cl_kernel kernel = clFrame.kernel("mipmap_kernel");
     cl_command_queue queue = clFrame.queue;
 
     //Set kernel arguments
@@ -121,7 +121,7 @@ void mipMap(OpenclFrame& clFrame, cl_mem& d_depthPyrsCurr, cl_mem& d_depthPyrsNe
 
 void transformVertNorm(OpenclFrame& clFrame, cl_mem& d_vertexMap, cl_mem& d_normalMap, Eigen::Matrix4f trans, cl_uint w, cl_uint h)
 {
-    cl_kernel kernel = clFrame.kernels["transformVertNorm_kernel"];
+    cl_kernel kernel = clFrame.kernel("transformVertNorm_kernel");
     cl_command_queue queue = clFrame.queue;
 
     //Prepare rotation matrix

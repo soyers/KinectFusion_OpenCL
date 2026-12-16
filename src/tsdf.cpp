@@ -1,8 +1,13 @@
 #include "tsdf.hpp"
 
+#include <limits>
+
 tsdf::tsdf(OpenclFrame& clFrame, cl_uint res, cl_float size) : frame(clFrame), res(res), size(size), values(frame, res*res*res), weights(frame, res*res*res), colors(frame, res*res*res*3)
 {
-    values.fillHost(-1.f);
+    // Voxels that were never observed have no defined distance. NaN makes every trilinear
+    // interpolation that touches them invalid, so the raycaster does not extract surfaces from
+    // a mixture of observed and unobserved voxels (e.g. at the border of the camera frustum).
+    values.fillHost(std::numeric_limits<cl_float>::quiet_NaN());
     values.upload();
     weights.memsetHost(0);
     weights.upload();
@@ -33,6 +38,11 @@ clBuffer<cl_float>& tsdf::valuesBuffer()
 clBuffer<cl_float>& tsdf::colorsBuffer()
 {
     return colors;
+}
+
+clBuffer<cl_float>& tsdf::weightsBuffer()
+{
+    return weights;
 }
 
 tsdf::~tsdf()

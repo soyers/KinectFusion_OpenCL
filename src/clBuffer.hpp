@@ -7,6 +7,10 @@
     #include "CL/cl.h"
 #endif
 
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+
 #include "OpenclFrame.hpp"
 #include "helpers.hpp"
 
@@ -14,52 +18,66 @@ template<typename T>
 struct clBuffer
 {
     private:
-        cl_mem d_buffer;
-        T* h_buffer;
-        size_t bufferSize;
         OpenclFrame& frame;
+        size_t bufferSize;
+        T* h_buffer;
+        cl_mem d_buffer;
 
         //make non-copyable
         clBuffer(const clBuffer&);
         clBuffer& operator=(const clBuffer&);
 
-    public:
-        clBuffer(OpenclFrame& frame, size_t size) : frame(frame), bufferSize(size), h_buffer(new T[size])
+        void createDeviceBuffer()
         {
-            d_buffer = clCreateBuffer(frame.context, CL_MEM_READ_WRITE, sizeof(T) * size, NULL, NULL);
+            cl_int error = CL_SUCCESS;
+            d_buffer = clCreateBuffer(frame.context, CL_MEM_READ_WRITE, sizeof(T) * bufferSize, NULL, &error);
+            if (error != CL_SUCCESS)
+            {
+                delete[] h_buffer;
+                checkOpenclCall(error, __FILE__, __LINE__);
+            }
         }
 
-        clBuffer(OpenclFrame& frame, size_t size, T* data) : frame(frame), bufferSize(size), h_buffer(new T[size])
+    public:
+        clBuffer(OpenclFrame& frame, size_t size) : frame(frame), bufferSize(size), h_buffer(new T[size]()), d_buffer(NULL)
         {
-            d_buffer = clCreateBuffer(frame.context, CL_MEM_READ_WRITE, sizeof(T) * size, NULL, NULL);
-            memcpy(h_buffer, data, sizeof(T) * size);
+            createDeviceBuffer();
+        }
+
+        clBuffer(OpenclFrame& frame, size_t size, const T* data) : frame(frame), bufferSize(size), h_buffer(new T[size]), d_buffer(NULL)
+        {
+            createDeviceBuffer();
+            std::memcpy(h_buffer, data, sizeof(T) * size);
             upload();
         }
 
         ~clBuffer()
         {
             delete[] h_buffer;
-            CHECK_OPENCL_CALL(clReleaseMemObject(d_buffer));
+            // Destructors must not throw
+            cl_int error = clReleaseMemObject(d_buffer);
+            if (error != CL_SUCCESS)
+                std::cerr << "clReleaseMemObject failed: " << error << std::endl;
         }
 
         void upload()
         {
-            clEnqueueWriteBuffer(frame.queue, d_buffer, CL_TRUE, 0, sizeof(T) * size(), h_buffer, 0, NULL, NULL);
+            CHECK_OPENCL_CALL(clEnqueueWriteBuffer(frame.queue, d_buffer, CL_TRUE, 0, sizeof(T) * size(), h_buffer, 0, NULL, NULL));
         }
 
         void download()
         {
-            clEnqueueReadBuffer(frame.queue, d_buffer, CL_TRUE, 0, sizeof(T) * size(), h_buffer, 0, NULL, NULL);
+            CHECK_OPENCL_CALL(clEnqueueReadBuffer(frame.queue, d_buffer, CL_TRUE, 0, sizeof(T) * size(), h_buffer, 0, NULL, NULL));
         }
 
-        size_t size()
+        size_t size() const
         {
             return bufferSize;
         }
 
         void memsetHost(int32_t value)
         {
-            memset(h_buffer, value, size() * sizeof(T));
+            std::memset(h_buffer, value, size() * sizeof(T));
         }
 
         void fillHost(T value)

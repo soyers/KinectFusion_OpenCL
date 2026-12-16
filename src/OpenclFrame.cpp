@@ -1,104 +1,158 @@
 #include "OpenclFrame.hpp"
 #include "helpers.hpp"
 
-cl_program createProgramFromSource(cl_context context, const std::string fileName, std::vector<cl_device_id> devices)
-{	
-	cl_int error;
+#include <cstdlib>
+#include <sstream>
+#include <stdexcept>
+
+namespace
+{
+std::string kernelDirectory()
+{
+    const char* fromEnv = std::getenv("KINFU_KERNEL_DIR");
+    if (fromEnv != nullptr && fromEnv[0] != '\0')
+        return fromEnv;
+    return KINFU_KERNEL_DIR;
+}
+
+std::string buildLog(cl_program program, cl_device_id device)
+{
+    size_t logSize = 0;
+    if (clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, 0, NULL, &logSize) != CL_SUCCESS || logSize == 0)
+        return std::string();
+    std::vector<char> log(logSize);
+    if (clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, logSize, log.data(), NULL) != CL_SUCCESS)
+        return std::string();
+    return std::string(log.data());
+}
+
+cl_program createProgramFromSource(cl_context context, const std::string& kernelDir, const std::string& fileName, cl_device_id device)
+{
+    cl_int error;
 
     //Read source file into string
-	std::ifstream ifs(fileName);
-	std::string programSource((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>()); 
+    const std::string path = kernelDir + "/" + fileName;
+    std::ifstream ifs(path);
+    if (!ifs.is_open())
+        throw std::runtime_error("Unable to open OpenCL kernel source " + path + " (set KINFU_KERNEL_DIR to the src directory)");
+    std::string programSource((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
 
-    // Prepare parameters for program creation   
-	const char* sourceArray[1] = {programSource.data()};
+    // Prepare parameters for program creation
+    const char* sourceArray[1] = {programSource.data()};
     size_t lengthArray[1] = {programSource.size()};
 
     // Create program
-	cl_program result = clCreateProgramWithSource (context, 1, sourceArray, lengthArray, &error);
-	CHECK_OPENCL_CALL(error);
+    cl_program result = clCreateProgramWithSource(context, 1, sourceArray, lengthArray, &error);
+    CHECK_OPENCL_CALL(error);
 
-    // Build program
-    error = clBuildProgram(result, 1, &devices[0], "-I src/", NULL, NULL);
+    // Build program, the kernels include headers from the kernel directory
+    const std::string options = "-I " + kernelDir;
+    error = clBuildProgram(result, 1, &device, options.c_str(), NULL, NULL);
 
     //Check build process
-    if (error == CL_BUILD_PROGRAM_FAILURE) {
-        // Determine the size of the log
-        size_t log_size;
-        clGetProgramBuildInfo(result, devices[0], CL_PROGRAM_BUILD_LOG, 0, NULL, &log_size);
-
-        // Allocate memory for the log
-        char *log = (char *) malloc(log_size);
-
-        // Get the log
-        clGetProgramBuildInfo(result, devices[0], CL_PROGRAM_BUILD_LOG, log_size, log, NULL);
-
-        // Print the log
-        printf("Error Log:\n%s\n", log);
-        free(log);
-        throw std::logic_error("Error");
-    } else {
-        CHECK_OPENCL_CALL(error);
+    if (error != CL_SUCCESS) {
+        std::ostringstream ss;
+        ss << "Building OpenCL program " << path << " failed with error " << error << ":\n" << buildLog(result, device);
+        clReleaseProgram(result);
+        throw std::runtime_error(ss.str());
     }
 
-	return result;
+    return result;
+}
 }
 
-OpenclFrame::OpenclFrame()
+OpenclFrame::OpenclFrame() : queue(NULL), context(NULL), device(NULL)
 {
     //Disable compiler side source caching for NVidia cards since otherwise kernels are not recompiled if only an include of the kernel changes
     //See http://stackoverflow.com/questions/31338520/opencl-clbuildprogram-caches-source-and-does-not-recompile-if-included-source
     setenv("CUDA_CACHE_DISABLE", "1", 1);
-    initOpenclFrame();
+    try
+    {
+        initOpenclFrame();
+    }
+    catch (...)
+    {
+        // The destructor is not run for a partially constructed object
+        for (std::map<std::string, cl_kernel>::iterator it = kernels.begin(); it != kernels.end(); ++it)
+            if (it->second) clReleaseKernel(it->second);
+        for (size_t i = 0; i < programs.size(); ++i)
+            clReleaseProgram(programs[i]);
+        if (queue) clReleaseCommandQueue(queue);
+        if (context) clReleaseContext(context);
+        throw;
+    }
 }
 
 void OpenclFrame::initOpenclFrame()
 {
     //Query for availible platforms
     cl_uint platformCount = 0;
-    clGetPlatformIDs(0, nullptr, &platformCount);
-    std::vector<cl_platform_id> platforms (platformCount);
-    clGetPlatformIDs(platformCount, platforms.data(), nullptr);
-
+    error = clGetPlatformIDs(0, nullptr, &platformCount);
     //Stop if no platfrom was found
-    if (platformCount == 0)
+    if (error != CL_SUCCESS || platformCount == 0)
     {
-        throw std::logic_error("No OpenCL platform found");
+        throw std::runtime_error("No OpenCL platform found");
     }
+    std::vector<cl_platform_id> platforms(platformCount);
+    CHECK_OPENCL_CALL(clGetPlatformIDs(platformCount, platforms.data(), nullptr));
 
-    //Query for availible devices
-    cl_uint deviceCount = 0;
-    clGetDeviceIDs(platforms[0], CL_DEVICE_TYPE_ALL, 0, nullptr, &deviceCount);
-    std::vector<cl_device_id> devices(deviceCount);
-    clGetDeviceIDs(platforms[0], CL_DEVICE_TYPE_ALL, deviceCount, devices.data(), nullptr);
+    //Use the first platform that provides at least one device
+    cl_platform_id platform = NULL;
+    std::vector<cl_device_id> devices;
+    for (cl_uint p = 0; p < platformCount && devices.empty(); ++p)
+    {
+        cl_uint deviceCount = 0;
+        if (clGetDeviceIDs(platforms[p], CL_DEVICE_TYPE_ALL, 0, nullptr, &deviceCount) != CL_SUCCESS || deviceCount == 0)
+            continue;
+        devices.resize(deviceCount);
+        CHECK_OPENCL_CALL(clGetDeviceIDs(platforms[p], CL_DEVICE_TYPE_ALL, deviceCount, devices.data(), nullptr));
+        platform = platforms[p];
+    }
+    if (devices.empty())
+    {
+        throw std::runtime_error("No OpenCL device found");
+    }
+    device = devices[0];
 
     //Create context
-    const cl_context_properties contextProps [] = {CL_CONTEXT_PLATFORM, reinterpret_cast<cl_context_properties> (platforms[0]), 0, 0};
-    context = clCreateContext(contextProps, deviceCount, devices.data (), nullptr, nullptr, &error);
+    const cl_context_properties contextProps [] = {CL_CONTEXT_PLATFORM, reinterpret_cast<cl_context_properties> (platform), 0, 0};
+    context = clCreateContext(contextProps, 1, &device, nullptr, nullptr, &error);
     CHECK_OPENCL_CALL(error);
 
     // Create OpenCL command queue
-    queue = clCreateCommandQueue(context, devices[0], 0, &error);
+    queue = clCreateCommandQueue(context, device, 0, &error);
     CHECK_OPENCL_CALL(error);
 
     // Build program files
+    const std::string kernelDir = kernelDirectory();
     for (std::map<std::string, std::vector<std::string>>::iterator programIt = programKernelNameList.begin(); programIt != programKernelNameList.end(); ++programIt) {
         std::cout << "Creating program: " << programIt->first << std::endl;
-        cl_program program = createProgramFromSource(context, programIt->first, devices);
+        cl_program program = createProgramFromSource(context, kernelDir, programIt->first, device);
+        programs.push_back(program);
         // Create kernels of each program
         for (std::vector<std::string>::iterator kernelIt = programIt->second.begin(); kernelIt != programIt->second.end(); ++kernelIt) {
             std::cout << "Compiling kernel: " << kernelIt->c_str() << std::endl;
-            kernels[*kernelIt] = clCreateKernel(program, kernelIt->c_str(), &error);
+            cl_kernel kernel = clCreateKernel(program, kernelIt->c_str(), &error);
             CHECK_OPENCL_CALL(error);
+            kernels[*kernelIt] = kernel;
         }
-        programs.push_back(program);
     }
 }
 
+cl_kernel OpenclFrame::kernel(const std::string& name) const
+{
+    std::map<std::string, cl_kernel>::const_iterator it = kernels.find(name);
+    if (it == kernels.end())
+        throw std::runtime_error("Unknown OpenCL kernel: " + name);
+    return it->second;
+}
+
 OpenclFrame::~OpenclFrame()
-  {
-    // Finish queue
-  	CHECK_OPENCL_CALL(clFlush(queue));
-	CHECK_OPENCL_CALL(clFinish(queue));
+{
+    // Destructors must not throw, errors are only reported
+    cl_int err = clFinish(queue);
+    if (err != CL_SUCCESS)
+        std::cerr << "clFinish failed during shutdown: " << err << std::endl;
 
     // Release all kernels
     for (std::map<std::string, cl_kernel>::iterator kernelIt = kernels.begin(); kernelIt != kernels.end(); ++kernelIt) {
@@ -110,9 +164,7 @@ OpenclFrame::~OpenclFrame()
         clReleaseProgram(*programIt);
     }
 
-    // Release queue
-    CHECK_OPENCL_CALL(clReleaseCommandQueue(queue));
-
-    // Release context
-    CHECK_OPENCL_CALL(clReleaseContext(context));
-  }
+    // Release queue and context
+    clReleaseCommandQueue(queue);
+    clReleaseContext(context);
+}
