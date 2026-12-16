@@ -9,9 +9,6 @@
 #else
     #include "CL/cl.h"
 #endif
-#ifndef WIN64
-    #define EIGEN_DONT_ALIGN_STATICALLY
-#endif
 #include <Eigen/Dense>
 
 class tsdf
@@ -30,6 +27,7 @@ class tsdf
         cl_float volumeSize();
         clBuffer<cl_float>& valuesBuffer();
         clBuffer<cl_float>& colorsBuffer();
+        clBuffer<cl_float>& weightsBuffer();
         ~tsdf();
 };
 #endif

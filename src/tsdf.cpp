@@ -35,6 +35,11 @@ clBuffer<cl_float>& tsdf::colorsBuffer()
     return colors;
 }
 
+clBuffer<cl_float>& tsdf::weightsBuffer()
+{
+    return weights;
+}
+
 tsdf::~tsdf()
 {
     

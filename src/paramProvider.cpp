@@ -1,19 +1,21 @@
 #include "paramProvider.hpp"
 
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
 paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("Options")
 {
     // Declare the supported options
-    desc.add_options() 
+    desc.add_options()
         ("help,h",
-            "Print help message") 
-        //("input,i", po::value<std::string>(&m_inputPath)->required(),
-        //    "Input directory")
+            "Print help message")
         ("input,i", po::value<std::string>(&m_inputPath)->default_value(std::string(PROJECT_DIR) + "/data/rgbd_dataset_freiburg1_xyz/"),
             "Input directory")
-        ("filename,f", po::value<std::string>(&m_assocFilename)->default_value(std::string(PROJECT_DIR) + "rgbd_assoc_poses.txt"),
+        ("filename,f", po::value<std::string>(&m_assocFilename)->default_value("rgbd_assoc_poses.txt"),
             "Name of association file inside input directory")
         ("volume-res", po::value<cl_uint>(&m_volumeRes)->default_value(256),
-            "Resolution of the voxel grid")
+            "Resolution of the voxel grid (1..1024)")
         ("volume-size", po::value<cl_float>(&m_volumeSize)->default_value(3.0f),
             "Size of the voxel grid in meters")
         ("depth-truncation", po::value<cl_float>(&m_depthTruncation)->default_value(3.0f),
@@ -24,15 +26,22 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
             "Upper truncation value for tsdf in meters")
         ("tsdf-min-trunc", po::value<cl_float>(&m_tsdfMinTrunc)->default_value(0.03f),
             "Lower truncation value for tsdf in meters")
+        ("tsdf-max-weight", po::value<cl_float>(&m_tsdfMaxWeight)->default_value(128.0f),
+            "Maximum accumulated weight of a voxel")
         ("use-icp", po::value<bool>(&m_useICP)->default_value(true),
-            "Enable icp");
-    
+            "Enable icp (0 uses the ground truth poses of the dataset)")
+        ("headless", po::bool_switch(&m_headless),
+            "Do not open any windows")
+        ("max-frames", po::value<cl_uint>(&m_maxFrames)->default_value(0),
+            "Maximum number of frames to process (0 processes all frames)")
+        ("slices-dir", po::value<std::string>(&m_slicesDir)->default_value(std::string(PROJECT_DIR) + "/slices"),
+            "Directory for the TSDF slice images written at the end (empty string disables the output)");
+
     po::variables_map vm;
     try
     {
         //Try to populate the option variables
         po::store(po::parse_command_line(argc, argv, desc), vm);
-        po::notify(vm);
 
         //If help option is set print help and exit
         if (vm.count("help"))
@@ -41,8 +50,10 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
             ss << desc << std::endl;
             throw helpCalled(ss.str());
         }
-    } 
-    catch (const boost::program_options::required_option & e)
+
+        po::notify(vm);
+    }
+    catch (const boost::program_options::required_option &)
     {
         //If help is set and required options are missing, print help
         if (vm.count("help"))
@@ -51,12 +62,11 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
             ss << desc << std::endl;
             throw helpCalled(ss.str());
         }
-        else
-        {
-            // If requred parameters are missing and help is missing, print error
-            throw e;
-        }
+        // If requred parameters are missing and help is missing, rethrow the original error
+        throw;
     }
+
+    validate();
 
     //Print parsed parameters
     std::cout << "Parameters parsed: " <<  std::endl;
@@ -68,7 +78,28 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
     std::cout << "    m_normalDerivTrunc: " << m_normalDerivTrunc << std::endl;
     std::cout << "    m_tsdfMaxTrunc: " << m_tsdfMaxTrunc << std::endl;
     std::cout << "    m_tsdfMinTrunc: " << m_tsdfMinTrunc << std::endl;
+    std::cout << "    m_tsdfMaxWeight: " << m_tsdfMaxWeight << std::endl;
     std::cout << "    m_useICP: " << m_useICP << std::endl;
+    std::cout << "    m_headless: " << m_headless << std::endl;
+    std::cout << "    m_maxFrames: " << m_maxFrames << std::endl;
+    std::cout << "    m_slicesDir: " << m_slicesDir << std::endl;
+}
+
+void paramProvider::validate() const
+{
+    // The volume is stored in buffers of size volumeRes^3 * 3 which are indexed with 32 bit integers
+    if (m_volumeRes == 0 || m_volumeRes > 1024)
+        throw std::invalid_argument("volume-res must be in the range 1..1024");
+    if (!(m_volumeSize > 0.f))
+        throw std::invalid_argument("volume-size must be positive");
+    if (!(m_depthTruncation > 0.f))
+        throw std::invalid_argument("depth-truncation must be positive");
+    if (!(m_normalDerivTrunc > 0.f))
+        throw std::invalid_argument("normal-deriv-trunc must be positive");
+    if (!(m_tsdfMaxTrunc > 0.f) || !(m_tsdfMinTrunc > 0.f))
+        throw std::invalid_argument("tsdf-max-trunc and tsdf-min-trunc must be positive");
+    if (!(m_tsdfMaxWeight > 0.f))
+        throw std::invalid_argument("tsdf-max-weight must be positive");
 }
 
 std::string paramProvider::assocFilename()
@@ -111,8 +142,27 @@ cl_float paramProvider::tsdfMinTrunc()
     return m_tsdfMinTrunc;
 }
 
+cl_float paramProvider::tsdfMaxWeight()
+{
+    return m_tsdfMaxWeight;
+}
+
 bool paramProvider::isUseICP()
 {
     return m_useICP;
 }
 
+bool paramProvider::isHeadless()
+{
+    return m_headless;
+}
+
+cl_uint paramProvider::maxFrames()
+{
+    return m_maxFrames;
+}
+
+std::string paramProvider::slicesDir()
+{
+    return m_slicesDir;
+}

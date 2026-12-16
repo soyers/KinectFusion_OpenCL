@@ -11,9 +11,6 @@
   #include <cmath>
 #endif
 
-#ifndef WIN64
-    #define EIGEN_DONT_ALIGN_STATICALLY
-#endif
 #include <Eigen/Dense>
 
 #include "OpenclFrame.hpp"

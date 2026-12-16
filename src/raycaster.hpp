@@ -10,9 +10,6 @@
 #else
     #include "CL/cl.h"
 #endif
-#ifndef WIN64
-    #define EIGEN_DONT_ALIGN_STATICALLY
-#endif
 #include <Eigen/Dense>
 
 class raycaster
