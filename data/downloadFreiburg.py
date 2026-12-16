@@ -1,74 +1,97 @@
 #!/usr/bin/env python3
 #Copyright (c) 2016, Sebastian Soyer
+"""Downloads the TUM RGB-D fr1/xyz sequence and writes the association file
+rgbd_assoc_poses.txt that is read by KinectFusion_OpenCL.
+
+Every line of the association file has the format
+    <pose time> tx ty tz qx qy qz qw <depth time> <depth file> <color time> <color file>
+"""
 
 import os
 import sys
-import urllib
 import tarfile
+import urllib.request
+
 import associate
-import itertools
 
-freiburg1URL = "http://vision.in.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz"
+DATASET_NAME = "rgbd_dataset_freiburg1_xyz"
+DATASET_URL = "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/" + DATASET_NAME + ".tgz"
+ASSOC_FILENAME = "rgbd_assoc_poses.txt"
+MAX_TIME_DIFFERENCE = 0.02
 
-#Reporthook to display download progress
+
 def reporthook(blocknum, blocksize, totalsize):
-    downloaded = min(blocknum * blocksize, totalsize)
+    """Displays the download progress."""
+    downloaded = min(blocknum * blocksize, totalsize) if totalsize > 0 else blocknum * blocksize
     if totalsize > 0:
-        #Downloading
         percent = downloaded * 100 / totalsize
-        s = "%.1f%% %d/%d" % (
-            percent, min(downloaded, totalsize), totalsize)
-        print "\r",s,
-        #Download finished -> add linebreak
+        sys.stdout.write("\r%.1f%% %d/%d" % (percent, downloaded, totalsize))
         if downloaded >= totalsize:
-            print ""
+            sys.stdout.write("\n")
+        sys.stdout.flush()
     else:
-        #Unknown size
         sys.stderr.write("read %d\n" % (downloaded,))
 
-#Download freiburg1_xyz dataset
-os.system('setterm -cursor off')
-print "Downloading benchmark dataset"
-urllib.urlretrieve(freiburg1URL, 'rgbd_dataset_freiburg1_xyz.tgz', reporthook)
-os.system('setterm -cursor on')
 
-#Extract downloaded data
-print "Extracting benchmark dataset"
-try:
-    tar = tarfile.open('rgbd_dataset_freiburg1_xyz.tgz', 'r:gz')
-    for item in tar:
-        tar.extract(item)
-    print 'Done.'
-except:
-    print "Error opening downloaded file"
+def download(url, target):
+    """Downloads to a temporary file first, so an interrupted download is not mistaken for a complete one."""
+    print("Downloading benchmark dataset")
+    partial = target + ".part"
+    urllib.request.urlretrieve(url, partial, reporthook)
+    os.replace(partial, target)
 
-#Run assoc
-print "Associating timestamps"
-first_list = associate.read_file_list("rgbd_dataset_freiburg1_xyz/groundtruth.txt")
-second_list = associate.read_file_list("rgbd_dataset_freiburg1_xyz/depth.txt")
-third_list = associate.read_file_list("rgbd_dataset_freiburg1_xyz/rgb.txt")
 
-#Match Groundtruth with depth
-matchesDepth = associate.associate(first_list, second_list, 0.0, 0.02)
+def extract(archive, target_dir):
+    """Extracts the archive and refuses members that would be written outside of target_dir."""
+    print("Extracting benchmark dataset")
+    with tarfile.open(archive, "r:gz") as tar:
+        if hasattr(tarfile, "data_filter"):
+            tar.extractall(target_dir, filter="data")
+        else:
+            root = os.path.realpath(target_dir)
+            for member in tar.getmembers():
+                path = os.path.realpath(os.path.join(target_dir, member.name))
+                if os.path.commonpath([root, path]) != root or member.issym() or member.islnk():
+                    raise RuntimeError("Unsafe path in archive: " + member.name)
+            tar.extractall(target_dir)
+    print("Done.")
 
-#Convert matched groundtruth-depth timestamps to full data tuples (gtTime, qx, qy, qz, qw, tx, ty, tz, depthTime, depthFile)
-matchedDepthVals = []
-for a,b in matchesDepth:
-    matchedDepthVals.append([val for sublist in [[a], first_list[a], [b], second_list[b]] for val in sublist])
 
-#Convert tuple to dict of form {gtTime: [qx, qy, qz, qw, tx, ty, tz], depthTime: [depthFile])
-matchedDepthDict = {elem[0]:elem[1:] for elem in matchedDepthVals}
-#Match created tuple with color times
-matchesColor = associate.associate(matchedDepthDict, third_list, 0.0, 0.02)
+def write_association(dataset_dir, output_name=ASSOC_FILENAME, max_difference=MAX_TIME_DIFFERENCE):
+    """Associates ground truth poses with depth and color images and writes the association file.
+    Returns the number of associated frames."""
+    print("Associating timestamps")
+    groundtruth = associate.read_file_list(os.path.join(dataset_dir, "groundtruth.txt"))
+    depth = associate.read_file_list(os.path.join(dataset_dir, "depth.txt"))
+    color = associate.read_file_list(os.path.join(dataset_dir, "rgb.txt"))
 
-#Convert matched groundtruth-depth-color timestamps to full data tuples (gtTime, qx, qy, qz, qw, tx, ty, tz, depthTime, depthFile, colorTime, colorFile)
-matchedColorVals = []
-for a,b in matchesColor:
-    matchedColorVals.append([val for sublist in [[a], matchedDepthDict[a], [b], third_list[b]] for val in sublist])
+    # Match ground truth with depth: gtTime -> [tx, ty, tz, qx, qy, qz, qw, depthTime, depthFile]
+    matches_depth = associate.associate(groundtruth, depth, 0.0, max_difference)
+    matched_depth = {gt_time: groundtruth[gt_time] + [depth_time] + depth[depth_time]
+                     for gt_time, depth_time in matches_depth}
 
-#Write resulting list of tuples to file
-print "Writing assoc file"
-f = open('rgbd_dataset_freiburg1_xyz/rgbd_assoc_poses.txt', 'w')
-for elem in matchedColorVals:
-    f.write("%f %s %f %s %f %s\n"%(elem[0], " ".join(elem[1:8]), elem[8], elem[9], elem[10], elem[11]))
-print "Done."
+    # Match the result with the color images
+    matches_color = associate.associate(matched_depth, color, 0.0, max_difference)
+
+    print("Writing assoc file")
+    with open(os.path.join(dataset_dir, output_name), "w") as f:
+        for gt_time, color_time in matches_color:
+            values = matched_depth[gt_time]
+            pose, depth_time, depth_file = values[0:7], values[7], values[8]
+            f.write("%f %s %f %s %f %s\n" % (gt_time, " ".join(pose), depth_time, depth_file,
+                                              color_time, color[color_time][0]))
+    print("Done.")
+    return len(matches_color)
+
+
+def main():
+    data_dir = os.path.dirname(os.path.abspath(__file__))
+    archive = os.path.join(data_dir, DATASET_NAME + ".tgz")
+    if not os.path.exists(archive):
+        download(DATASET_URL, archive)
+    extract(archive, data_dir)
+    write_association(os.path.join(data_dir, DATASET_NAME))
+
+
+if __name__ == "__main__":
+    main()
