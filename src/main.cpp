@@ -59,6 +59,8 @@ void outputVolume(const float* volume, size_t w, size_t h, size_t d, const std::
     calcMinMax(start, w, h, 1, minValue, maxValue);
     //output
     interleave(mSlice, start);
+    //Unobserved voxels are NaN, show them like the minimum value
+    cv::patchNaNs(mSlice, isnan(minValue) ? 0.0 : minValue);
     if (isnan(minValue) || minValue == maxValue)
         mSlice = 0;
     else

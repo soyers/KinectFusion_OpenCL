@@ -43,7 +43,7 @@ foreach(mode groundtruth icp)
             -DVOLUME_RES=192
             -DVOLUME_SIZE=3
             -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/e2e_${mode}
-            -DMIN_COVERAGE=0.97
+            -DMIN_COVERAGE=0.99
             -DMAX_DEPTH_DIFF=0.005
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
     set_tests_properties(e2e.${mode} PROPERTIES FIXTURES_REQUIRED synthetic_tum TIMEOUT 600 LABELS e2e)

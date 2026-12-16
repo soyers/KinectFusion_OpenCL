@@ -239,88 +239,79 @@ inline float3 loadTSDFColor(__global const float* d_colorTSDF, const uint3 pos, 
   return (float3){d_colorTSDF[idxX], d_colorTSDF[idxY], d_colorTSDF[idxZ]};
 }
 
-inline float interpolateTrilinearf(const float c000, const float c100, const float c010, const float c110, const float c001, const float c101, const float c011, const float c111, const float3 point)
-{
-    return
-      c000 * (1 - point.x) * (1 - point.y) * (1 - point.z) +
-      c100 * point.x * (1 - point.y) * (1 - point.z) +
-      c010 * (1 - point.x) * point.y * (1 - point.z) +
-      c110 * point.x * point.y * (1 - point.z) +
-      c001 * (1 - point.x) * (1 - point.y) * point.z +
-      c101 * point.x * (1 - point.y) * point.z +
-      c011 * (1 - point.x) * point.y * point.z +
-      c111 * point.x * point.y * point.z;
-}
-
-inline float3 interpolateTrilinearf3(const float3 c000, const float3 c100, const float3 c010, const float3 c110, const float3 c001, const float3 c101, const float3 c011, const float3 c111, const float3 point)
-{
-    return
-      c000 * (1 - point.x) * (1 - point.y) * (1 - point.z) +
-      c100 * point.x * (1 - point.y) * (1 - point.z) +
-      c010 * (1 - point.x) * point.y * (1 - point.z) +
-      c110 * point.x * point.y * (1 - point.z) +
-      c001 * (1 - point.x) * (1 - point.y) * point.z +
-      c101 * point.x * (1 - point.y) * point.z +
-      c011 * (1 - point.x) * point.y * point.z +
-      c111 * point.x * point.y * point.z;
-}
-
-inline float trilinearTSDFValues(__global const float* d_valuesTSDF, float3 point, const cl_uint volumeRes)
+// Trilinear interpolation of the TSDF. Unobserved voxels are NaN.
+// skipUnobserved = true: unobserved corners are ignored and the weights of the observed corners
+//   are renormalized, so unobserved voxels neither invalidate nor bias the result. NaN is only
+//   returned if no corner was observed.
+// skipUnobserved = false: NaN is returned as soon as a corner with nonzero weight is unobserved.
+// Requires point + 1 < volumeRes on every axis.
+inline float trilinearTSDFValues(__global const float* d_valuesTSDF, float3 point, const cl_uint volumeRes, bool skipUnobserved)
 {
     uint3 floored = (uint3){(uint)point.x, (uint)point.y, (uint)point.z};
-    uint3 ceiled = (uint3){(uint)ceil(point.x), (uint)ceil(point.y), (uint)ceil(point.z)};
-
-    float c000 = loadTSDFValue(d_valuesTSDF, floored, volumeRes);
-    float c100 = loadTSDFValue(d_valuesTSDF, (uint3){ceiled.x, floored.y, floored.z}, volumeRes);
-    float c010 = loadTSDFValue(d_valuesTSDF, (uint3){floored.x, ceiled.y, floored.z}, volumeRes);
-    float c110 = loadTSDFValue(d_valuesTSDF, (uint3){ceiled.x, ceiled.y, floored.z}, volumeRes);
-    float c001 = loadTSDFValue(d_valuesTSDF, (uint3){floored.x, floored.y, ceiled.z}, volumeRes);
-    float c101 = loadTSDFValue(d_valuesTSDF, (uint3){ceiled.x, floored.y, ceiled.z}, volumeRes);
-    float c011 = loadTSDFValue(d_valuesTSDF, (uint3){floored.x, ceiled.y, ceiled.z}, volumeRes);
-    float c111 = loadTSDFValue(d_valuesTSDF, (uint3){ceiled.x, ceiled.y, ceiled.z}, volumeRes);
-
-    //Calculate position inside containing voxel [(point.x - floored.x) / (ceiled.x - floored.x), (point.y - floored.y) / (ceiled.y - floored.y), (point.z - floored.z) / (ceiled.z - floored.z)]
-    //The denominator can be left out since it is 1 if ceiled.k != floored.k. If ceiled.k == floored.k then the numerator is 0 anyway and posInside.k should also be 0 then
     float3 posInside = point - (float3){(float)floored.x, (float)floored.y, (float)floored.z};
 
-    return interpolateTrilinearf(c000, c100, c010, c110, c001, c101, c011, c111, posInside);
-
+    float sum = 0.f;
+    float weightSum = 0.f;
+    for (uint dz = 0; dz < 2; ++dz)
+    {
+        for (uint dy = 0; dy < 2; ++dy)
+        {
+            for (uint dx = 0; dx < 2; ++dx)
+            {
+                float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) * (dz ? posInside.z : 1.f - posInside.z);
+                if (weight <= 0.f) continue;
+                float value = loadTSDFValue(d_valuesTSDF, floored + (uint3){dx, dy, dz}, volumeRes);
+                if (isnan(value))
+                {
+                    if (!skipUnobserved) return NAN;
+                    continue;
+                }
+                sum += weight * value;
+                weightSum += weight;
+            }
+        }
+    }
+    return weightSum > 0.f ? sum / weightSum : NAN;
 }
 
-inline float3 trilinearTSDFColors(__global const float* d_colorTSDF, float3 point, const cl_uint volumeRes)
+// Trilinear interpolation of the colors of the observed voxels (see trilinearTSDFValues)
+inline float3 trilinearTSDFColors(__global const float* d_colorTSDF, __global const float* d_valuesTSDF, float3 point, const cl_uint volumeRes)
 {
     uint3 floored = (uint3){(uint)point.x, (uint)point.y, (uint)point.z};
-    uint3 ceiled = (uint3){(uint)ceil(point.x), (uint)ceil(point.y), (uint)ceil(point.z)};
-
-    float3 c000 = loadTSDFColor(d_colorTSDF, floored, volumeRes);
-    float3 c100 = loadTSDFColor(d_colorTSDF, (uint3){ceiled.x, floored.y, floored.z}, volumeRes);
-    float3 c010 = loadTSDFColor(d_colorTSDF, (uint3){floored.x, ceiled.y, floored.z}, volumeRes);
-    float3 c110 = loadTSDFColor(d_colorTSDF, (uint3){ceiled.x, ceiled.y, floored.z}, volumeRes);
-    float3 c001 = loadTSDFColor(d_colorTSDF, (uint3){floored.x, floored.y, ceiled.z}, volumeRes);
-    float3 c101 = loadTSDFColor(d_colorTSDF, (uint3){ceiled.x, floored.y, ceiled.z}, volumeRes);
-    float3 c011 = loadTSDFColor(d_colorTSDF, (uint3){floored.x, ceiled.y, ceiled.z}, volumeRes);
-    float3 c111 = loadTSDFColor(d_colorTSDF, (uint3){ceiled.x, ceiled.y, ceiled.z}, volumeRes);
-
-    //Calculate position inside containing voxel [(point.x - floored.x) / (ceiled.x - floored.x), (point.y - floored.y) / (ceiled.y - floored.y), (point.z - floored.z) / (ceiled.z - floored.z)]
-    //The denominator can be left out since it is 1 if ceiled.k != floored.k. If ceiled.k == floored.k then the numerator is 0 anyway and posInside.k should also be 0 then
     float3 posInside = point - (float3){(float)floored.x, (float)floored.y, (float)floored.z};
 
-    return interpolateTrilinearf3(c000, c100, c010, c110, c001, c101, c011, c111, posInside);
-
+    float3 sum = (float3){0.f, 0.f, 0.f};
+    float weightSum = 0.f;
+    for (uint dz = 0; dz < 2; ++dz)
+    {
+        for (uint dy = 0; dy < 2; ++dy)
+        {
+            for (uint dx = 0; dx < 2; ++dx)
+            {
+                float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) * (dz ? posInside.z : 1.f - posInside.z);
+                if (weight <= 0.f) continue;
+                uint3 corner = floored + (uint3){dx, dy, dz};
+                if (isnan(loadTSDFValue(d_valuesTSDF, corner, volumeRes))) continue;
+                sum += weight * loadTSDFColor(d_colorTSDF, corner, volumeRes);
+                weightSum += weight;
+            }
+        }
+    }
+    return weightSum > 0.f ? sum / weightSum : (float3){0.f, 0.f, 0.f};
 }
 
-inline float3 safeLoadColor(__global const float* d_colorTSDF, const cl_float3 pos, const cl_uint volumeRes, const cl_float volumeSize)
+inline float3 safeLoadColor(__global const float* d_colorTSDF, __global const float* d_valuesTSDF, const cl_float3 pos, const cl_uint volumeRes, const cl_float volumeSize)
 {
     //return zero vector if position is out of volume bounds
     if(pos.x <= 0 || pos.x + 1 >= volumeRes || pos.y <= 0 || pos.y + 1 >= volumeRes || pos.z <= 0 || pos.z + 1 >= volumeRes) return (float3){0, 0, 0};
-    return trilinearTSDFColors(d_colorTSDF, pos, volumeRes);
+    return trilinearTSDFColors(d_colorTSDF, d_valuesTSDF, pos, volumeRes);
 }
 
-inline float safeLoadTSDF(__global const float* d_valuesTSDF, const float3 pos, const cl_uint volumeRes)
+inline float safeLoadTSDF(__global const float* d_valuesTSDF, const float3 pos, const cl_uint volumeRes, bool skipUnobserved)
 {
     //return NaN if out of or on bounds
     if(pos.x <= 0 || pos.x + 1 >= volumeRes || pos.y <= 0 || pos.y + 1 >= volumeRes || pos.z <= 0 || pos.z + 1 >= volumeRes) return NAN;
-    return trilinearTSDFValues(d_valuesTSDF, pos, volumeRes);
+    return trilinearTSDFValues(d_valuesTSDF, pos, volumeRes, skipUnobserved);
 }
 #endif
 #endif

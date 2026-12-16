@@ -55,8 +55,9 @@ __kernel void tsdfIntegration_kernel(__global float* d_values, __global float* d
         float weightOld = d_weights[ind];
         float weightSum = weightOld + weightNew;
 
-        //compute updated TSDF value
-        d_values[ind] = (d_values[ind] * weightOld + tsdfNew * weightNew) / weightSum;
+        //compute updated TSDF value, unobserved voxels (weight 0) store NaN
+        float valueOld = weightOld > 0.f ? d_values[ind] : 0.f;
+        d_values[ind] = (valueOld * weightOld + tsdfNew * weightNew) / weightSum;
 
         //updade colors
         uint volumeNPixels = volumeRes * volumeRes * volumeRes;

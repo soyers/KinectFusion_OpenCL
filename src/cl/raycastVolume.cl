@@ -65,11 +65,11 @@ __kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* 
     int nSteps = (int)((tFar - tNear) / RAYCASTER_STEP);
 
     float tPrev = tNear;
-    float tsdfPrev = safeLoadTSDF(d_valuesTSDF, rayStart + tNear * rayDir, volumeRes);
+    float tsdfPrev = safeLoadTSDF(d_valuesTSDF, rayStart + tNear * rayDir, volumeRes, true);
 
     for (int i = 1; i <= nSteps; ++i) {
         float t = tNear + i * RAYCASTER_STEP;
-        float tsdfCurr = safeLoadTSDF(d_valuesTSDF, rayStart + t * rayDir, volumeRes);
+        float tsdfCurr = safeLoadTSDF(d_valuesTSDF, rayStart + t * rayDir, volumeRes, true);
         if (tsdfPrev < 0 && tsdfCurr > 0) { //Zero crossing found
             // Linear interpolation of the zero crossing between the two samples
             float tHit = tPrev + (t - tPrev) * tsdfPrev / (tsdfPrev - tsdfCurr);
@@ -86,31 +86,32 @@ __kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* 
             d_depthMap[x] = length(vertex) / length(mulMV3(kInv, (float3){idxX, idxY, 1.0f}));
 
             //Colors
-            float3 color = safeLoadColor(d_colorsTSDF, currPos, volumeRes, volumeSize);
+            float3 color = safeLoadColor(d_colorsTSDF, d_valuesTSDF, currPos, volumeRes, volumeSize);
             d_colorMap[x] = color.x;
             d_colorMap[y] = color.y;
             d_colorMap[z] = color.z;
 
-            //compute normal
+            //compute normal from central differences. Unlike the surface search it requires fully
+            //observed neighbourhoods, otherwise the normal is left undefined (NaN)
             float3 posForward, normal, f1, f2;
             posForward = currPos;
             posForward.x -= 1.f;
-            f1.x = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes);
+            f1.x = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
             posForward = currPos;
             posForward.y -= 1.f;
-            f1.y = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes);
+            f1.y = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
             posForward = currPos;
             posForward.z -= 1.f;
-            f1.z = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes);
+            f1.z = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
             posForward = currPos;
             posForward.x += 1.f;
-            f2.x = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes);
+            f2.x = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
             posForward = currPos;
             posForward.y += 1.f;
-            f2.y = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes);
+            f2.y = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
             posForward = currPos;
             posForward.z += 1.f;
-            f2.z = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes);
+            f2.z = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
             if(isnan(f1.x) || isnan(f1.y) || isnan(f1.z) || isnan(f2.x) || isnan(f2.y) || isnan(f2.z)) return;
             normal = f2 - f1;
             normal = normalize(normal);

@@ -178,7 +178,7 @@ TEST(Kernels, TsdfIntegrationOfPlaneMatchesDefinition)
     {
         const cl_uint idx = res / 2 + res * (res / 2 + res * z);
         const float sdf = voxelZ(z, res, size) - planeDepth;
-        float expectedValue = -1.f, expectedWeight = 0.f;
+        float expectedValue = kNaN, expectedWeight = 0.f;
         if (voxelZ(z, res, size) >= 0.01f && sdf <= trunc)
         {
             expectedWeight = sdf > 0.f ? 1.f - sdf / trunc : 1.f;
@@ -188,13 +188,16 @@ TEST(Kernels, TsdfIntegrationOfPlaneMatchesDefinition)
             EXPECT_NEAR(colors[idx + n], 0.4f, 1e-5f);
             EXPECT_NEAR(colors[idx + 2 * n], 0.2f, 1e-5f);
         }
-        EXPECT_NEAR(values[idx], expectedValue, 1e-5f) << "z=" << z;
+        if (std::isnan(expectedValue))
+            EXPECT_TRUE(std::isnan(values[idx])) << "unobserved voxel z=" << z << " has value " << values[idx];
+        else
+            EXPECT_NEAR(values[idx], expectedValue, 1e-5f) << "z=" << z;
         EXPECT_NEAR(weights[idx], expectedWeight, 1e-5f) << "z=" << z;
     }
     EXPECT_GT(updated, 5);
 }
 
-TEST(Kernels, TsdfZeroWeightSampleDoesNotCreateNaN)
+TEST(Kernels, TsdfZeroWeightSampleDoesNotPoisonVoxel)
 {
     // Voxel (4, 4, 6) of an 8^3 volume of 2 m lies exactly at (0, 0, 0.5) and projects onto pixel (8, 8).
     // With depth 0.25 and truncation 0.25 its sdf equals the truncation and the sample weight is 0.
@@ -204,24 +207,38 @@ TEST(Kernels, TsdfZeroWeightSampleDoesNotCreateNaN)
     tsdf volume(sharedFrame(), res, size);
     clBuffer<cl_float> depth(sharedFrame(), w * h);
     clBuffer<cl_float> color(sharedFrame(), w * h * 3);
-    depth.fillHost(0.25f);
-    depth.upload();
     color.fillHost(0.5f);
     color.upload();
-
-    volume.integrate(depth.deviceBuffer(), color.deviceBuffer(), k, Eigen::Matrix4f::Identity(), trunc, trunc, 128.f, w, h, res, size);
-    volume.valuesBuffer().download();
-    volume.weightsBuffer().download();
-    volume.colorsBuffer().download();
-
-    for (cl_uint i = 0; i < res * res * res; ++i)
-    {
-        ASSERT_FALSE(std::isnan(volume.valuesBuffer().hostBuffer()[i])) << "voxel " << i;
-        ASSERT_FALSE(std::isnan(volume.colorsBuffer().hostBuffer()[i])) << "voxel " << i;
-    }
     const cl_uint idx = 4 + res * (4 + res * 6);
-    EXPECT_EQ(volume.valuesBuffer().hostBuffer()[idx], -1.f);
+
+    auto integrateDepth = [&](float d) {
+        depth.fillHost(d);
+        depth.upload();
+        volume.integrate(depth.deviceBuffer(), color.deviceBuffer(), k, Eigen::Matrix4f::Identity(), trunc, trunc, 128.f, w, h, res, size);
+        volume.valuesBuffer().download();
+        volume.weightsBuffer().download();
+        volume.colorsBuffer().download();
+        // Every observed voxel has a valid distance and color
+        for (cl_uint i = 0; i < res * res * res; ++i)
+        {
+            if (volume.weightsBuffer().hostBuffer()[i] > 0.f)
+            {
+                ASSERT_FALSE(std::isnan(volume.valuesBuffer().hostBuffer()[i])) << "voxel " << i;
+                ASSERT_FALSE(std::isnan(volume.colorsBuffer().hostBuffer()[i])) << "voxel " << i;
+            }
+        }
+    };
+
+    integrateDepth(0.25f);
+    // The zero weight sample leaves the voxel unobserved
     EXPECT_EQ(volume.weightsBuffer().hostBuffer()[idx], 0.f);
+    EXPECT_TRUE(std::isnan(volume.valuesBuffer().hostBuffer()[idx]));
+
+    // A later measurement (sdf 0.05, weight 0.8) defines the voxel
+    integrateDepth(0.45f);
+    EXPECT_NEAR(volume.weightsBuffer().hostBuffer()[idx], 0.8f, 1e-5f);
+    EXPECT_NEAR(volume.valuesBuffer().hostBuffer()[idx], 0.2f, 1e-5f);
+    EXPECT_NEAR(volume.colorsBuffer().hostBuffer()[idx], 0.5f, 1e-5f);
 }
 
 TEST(Kernels, TsdfWeightsAreLimitedToMaxWeight)
@@ -264,27 +281,45 @@ TEST(Kernels, RaycastRecoversIntegratedPlane)
 
     const size_t n = PlaneSetup::w * PlaneSetup::h;
     const float voxelSize = size / res;
-    // Near the border of the camera frustum observed voxels are next to voxels that were never
-    // updated (initial value -1), which shifts the interpolated surface. Only check the interior.
+    // At the border of the camera frustum observed voxels are next to voxels that were never
+    // updated. Those must not shift the surface (with an initial value of -1 the error was more
+    // than one voxel), but the estimate there is less precise than in the interior.
     const cl_uint border = 4;
-    int hits = 0, interior = 0;
+    int interiorHits = 0, interior = 0, borderHits = 0, normals = 0;
+    float maxInteriorError = 0.f, maxBorderError = 0.f;
     for (size_t i = 0; i < n; ++i)
     {
         const cl_uint x = i % PlaneSetup::w, y = i / PlaneSetup::w;
-        if (x < border || y < border || x + border >= PlaneSetup::w || y + border >= PlaneSetup::h) continue;
-        ++interior;
+        const bool isInterior = !(x < border || y < border || x + border >= PlaneSetup::w || y + border >= PlaneSetup::h);
+        if (isInterior) ++interior;
         const float d = rc.depthMapBuffer().hostBuffer()[i];
         if (std::isnan(d)) continue;
-        ++hits;
-        EXPECT_NEAR(d, planeDepth, 0.25f * voxelSize) << "pixel " << i;
-        EXPECT_NEAR(at(rc.vertexMapBuffer(), i, n).z, planeDepth, 0.25f * voxelSize) << "pixel " << i;
+        const float error = std::fabs(d - planeDepth);
+        if (isInterior)
+        {
+            ++interiorHits;
+            maxInteriorError = std::max(maxInteriorError, error);
+        }
+        else
+        {
+            ++borderHits;
+            maxBorderError = std::max(maxBorderError, error);
+        }
+        EXPECT_NEAR(at(rc.vertexMapBuffer(), i, n).z, d, 1e-4f) << "pixel " << i;
+        // Normals are only defined where the neighbourhood was observed completely
         const Vec3 normal = at(rc.normalMapBuffer(), i, n);
         if (!std::isnan(normal.z))
+        {
+            ++normals;
             EXPECT_GT(normal.z, 0.99f) << "pixel " << i;
+        }
         EXPECT_NEAR(at(rc.colorMapBuffer(), i, n).x, 0.9f, 1e-3f) << "pixel " << i;
     }
-    // The plane covers the whole image inside the volume
-    EXPECT_EQ(hits, interior);
+    EXPECT_EQ(interiorHits, interior);
+    EXPECT_GT(borderHits, 0);
+    EXPECT_GE(normals, interior);
+    EXPECT_LT(maxInteriorError, 0.25f * voxelSize);
+    EXPECT_LT(maxBorderError, 0.5f * voxelSize);
 }
 
 TEST(Kernels, RaycastTerminatesForEveryRayDirection)
