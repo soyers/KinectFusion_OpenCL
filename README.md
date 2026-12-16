@@ -1,27 +1,56 @@
 KinectFusion OpenCL implementation
 ==============
 
+[![CI](https://github.com/soyers/KinectFusion_OpenCL/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soyers/KinectFusion_OpenCL/actions/workflows/ci.yml)
+
 KinectFusion is an approach for reconstructing rigid geometric shapes using a consumer-grade RGB-D camera.
 This repository is a development repository for creating an OpenCL implementation of the approach.
 
 # Installation
-## Prerequisites
-Although most of the dependencies can be automatically downloaded using the [setup_external.sh](setup_external.sh) script, the project requires OpenCL to be installed correctly.
-
 ## Dependencies
-The Project currently depends on the OopenCV library wnd its contributers's modules that can be automatically downloaded and installed using the [setup_external.sh](setup_external.sh) script in the project folder.
-The following libraries are installed from the ubuntu software repository or downloaded, built from source and installed into the [libs](libs/) directory:
-- [OpenCV](https://github.com/opencv/opencv) with extra modules from [OpenCV Contrib](https://github.com/opencv/opencv_contrib)
+- A C++17 compiler and CMake 3.16 or newer
+- OpenCL 1.2 headers, ICD loader and a driver (any GPU driver, or [PoCL](https://portablecl.org) for CPUs)
+- [OpenCV](https://github.com/opencv/opencv) 3.1 or newer (4.x recommended) with the `rgbd` module from [OpenCV Contrib](https://github.com/opencv/opencv_contrib)
+- Boost.Program_options
+- Eigen 3 (a copy is bundled in [libs](libs/) and used if no system installation is found)
+- GoogleTest for the test suite
+
+On Ubuntu 24.04 everything is installed by [ci/install-deps.sh](ci/install-deps.sh).
+If your system does not provide OpenCV with the contrib modules, [setup_external.sh](setup_external.sh) builds a pinned OpenCV release into `libs/opencv`, which is then found automatically.
 
 ## Datasets
-The project is able to read the assoociated rgb and depth files from all sequences in the [RGB-D SLAM Dataset and Benchmark](http://vision.in.tum.de/data/datasets/rgbd-dataset).
-Furthermore it provides download scripts [downloadFreiburg.py](data/downloadFreiburg.py) for the [fr1/xyz](http://vision.in.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz) dataset that also performs frame association.
-The dataset is downloaded to the [data](data/) folder.
+The project is able to read the associated rgb and depth files from all sequences in the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset).
+The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads the [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz) sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt`:
+
+    python3 data/downloadFreiburg.py
 
 ## Build and run
-The project is simply built with the command `cmake .` in the project directory followed by `make`. Note that building in a separate build folder requres copying the [OpenCL kernels](src/cl) manually to `<build-folder>/src/cl`.
-Executing the project with `./KinectFusion_OpenCL` will run the reconstruction on the downloaded dataset.
+    cmake -S . -B build
+    cmake --build build
+    ./build/KinectFusion_OpenCL
+
+The kernels are loaded from `src/cl` of the source tree, so the program can be started from any directory (set `KINFU_KERNEL_DIR` to use a different location).
+Without arguments the reconstruction runs on the downloaded fr1/xyz sequence. `--help` lists all options, for example:
+
+- `--input <dir>` and `--filename <file>`: dataset folder and association file
+- `--use-icp 0`: use the ground truth poses of the dataset instead of ICP tracking
+- `--headless`: do not open any windows, `--max-frames <n>`: stop after n frames
+- `--slices-dir <dir>`: where the TSDF slices are written at the end (empty string disables them)
+
+For every frame the program reports how well the raycasted model explains the measured depth (`Model agreement: coverage=... mean_abs_depth_diff=...`).
+
+## Tests
+    ctest --test-dir build --output-on-failure
+
+The suite contains host unit tests, tests of every OpenCL kernel, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence and tests of the dataset scripts.
+The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubuntu 24.04 with PoCL) locally:
+
+    docker build -t kinfu-ci -f ci/Dockerfile ci
+    docker run --rm --cpus=2 -v "$PWD":/src -w /src kinfu-ci ci/build-and-test.sh
+
+## Contributing
+`main` is protected: changes are merged through pull requests only, and the `Build and test` job of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged.
 
 # References
-- [KinectFusion Paper](https://www.google.de/url?sa=t&rct=j&q=&esrc=s&source=web&cd=1&cad=rja&uact=8&ved=0ahUKEwic1fPeorzXAhXQCuwKHZJ-D-AQFggnMAA&url=https%3A%2F%2Fwww.microsoft.com%2Fen-us%2Fresearch%2Fwp-content%2Fuploads%2F2016%2F02%2Fismar2011.pdf&usg=AOvVaw3uHY0TJIr3p57KW4p52rtC)
-- [OpenCV](http://opencv.org)
+- [KinectFusion Paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/ismar2011.pdf)
+- [OpenCV](https://opencv.org)
