@@ -2,15 +2,30 @@
 #include "helpers.hpp"
 
 #define RAYCASTER_DIR_MIN_VALUE       0.000001f
-#define RAYCASTER_MAX_REFINEMENT      0
+#define RAYCASTER_STEP                1.0f   // ray marching step in voxels
 
-inline bool checkUpperBounds(float i, float3 rayStart, float3 rayDir, uint volumeRes)
+// 1/v without producing infinities for (almost) axis parallel rays
+inline float safeInverse(float v)
 {
-    float3 tmp = rayStart + i * rayDir;
-    return tmp.x <= volumeRes && tmp.y <= volumeRes && tmp.z <= volumeRes;
+    if (fabs(v) < RAYCASTER_DIR_MIN_VALUE) v = (v < 0.f) ? -RAYCASTER_DIR_MIN_VALUE : RAYCASTER_DIR_MIN_VALUE;
+    return 1.0f / v;
 }
 
-__kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* d_normalMap, __global float* d_depthMap, __global float* d_colorMap, __global const float* d_colorsTSDF, __global const float* d_valuesTSDF, float3x3 k, float3x3 kInv, float4x4 trans, float4x4 transInv, uint w, uint h, uint volumeRes, float volumeSize/*, uint refinementLevels*/)
+// Slab test of a ray against the axis aligned box [boxMin, boxMax]^3.
+// tNear is clamped to 0 so rays starting inside the box start at their origin.
+inline bool intersectBox(float3 origin, float3 dir, float boxMin, float boxMax, float* tNear, float* tFar)
+{
+    float3 invDir = (float3){safeInverse(dir.x), safeInverse(dir.y), safeInverse(dir.z)};
+    float3 t0 = ((float3)(boxMin) - origin) * invDir;
+    float3 t1 = ((float3)(boxMax) - origin) * invDir;
+    float3 tMin = fmin(t0, t1);
+    float3 tMax = fmax(t0, t1);
+    *tNear = fmax(fmax(tMin.x, tMin.y), fmax(tMin.z, 0.f));
+    *tFar = fmin(fmin(tMax.x, tMax.y), tMax.z);
+    return *tNear <= *tFar;
+}
+
+__kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* d_normalMap, __global float* d_depthMap, __global float* d_colorMap, __global const float* d_colorsTSDF, __global const float* d_valuesTSDF, float3x3 k, float3x3 kInv, float4x4 trans, float4x4 transInv, uint w, uint h, uint volumeRes, float volumeSize)
 {
     // calculate thread indices
     uint idxX = get_global_id(0);
@@ -42,15 +57,24 @@ __kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* 
     float3 rayNext = convertGlobalVoxel(transformVector(trans, mulMV3(kInv, (float3){(float)(idxX), (float)(idxY), 1.f})), volumeRes, volumeSize);
     float3 rayDir = normalize(rayNext - rayStart);
 
-    float tsdfPrev = 0.f;
-    float tsdfCurr = safeLoadTSDF(d_valuesTSDF, rayStart, volumeRes);
-    float3 currPos;
+    // Only march through the part of the ray inside the volume. safeLoadTSDF is defined for
+    // positions in (0, volumeRes - 1), so the box is shrunk by one voxel on each side.
+    // This also bounds the number of iterations for every ray direction.
+    float tNear, tFar;
+    if (!intersectBox(rayStart, rayDir, 1.0f, (float)volumeRes - 2.0f, &tNear, &tFar)) return;
+    int nSteps = (int)((tFar - tNear) / RAYCASTER_STEP);
 
-    for(float i = 0.f; checkUpperBounds(i, rayStart, rayDir, volumeRes); i += 1.f) {
-        currPos = rayStart + i * rayDir;
-        tsdfPrev = tsdfCurr;
-        tsdfCurr = safeLoadTSDF(d_valuesTSDF, currPos, volumeRes);
+    float tPrev = tNear;
+    float tsdfPrev = safeLoadTSDF(d_valuesTSDF, rayStart + tNear * rayDir, volumeRes);
+
+    for (int i = 1; i <= nSteps; ++i) {
+        float t = tNear + i * RAYCASTER_STEP;
+        float tsdfCurr = safeLoadTSDF(d_valuesTSDF, rayStart + t * rayDir, volumeRes);
         if (tsdfPrev < 0 && tsdfCurr > 0) { //Zero crossing found
+            // Linear interpolation of the zero crossing between the two samples
+            float tHit = tPrev + (t - tPrev) * tsdfPrev / (tsdfPrev - tsdfCurr);
+            float3 currPos = rayStart + tHit * rayDir;
+
             //calculate vertex map
             float3 vertex = transformVector(transInv, convertVoxelGlobal(currPos, volumeRes, volumeSize));
             d_vertexMap[x] = vertex.x;
@@ -98,5 +122,7 @@ __kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* 
             d_normalMap[z] = transformedNormal.z;
             break;
         }
+        tsdfPrev = tsdfCurr;
+        tPrev = t;
     }
 }
