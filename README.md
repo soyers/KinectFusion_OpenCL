@@ -44,7 +44,7 @@ A frame whose tracking fails keeps the pose of the previous frame and is not fus
 ## Tests
     ctest --test-dir build --output-on-failure
 
-The suite contains host unit tests, tests of every OpenCL kernel, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence and tests of the dataset scripts.
+The suite contains host unit tests, tests of every OpenCL kernel, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence, compared with [golden outputs](tests/golden/README.md), and tests of the dataset scripts.
 The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubuntu 24.04 with PoCL) locally:
 
     docker build -t kinfu-ci -f ci/Dockerfile ci

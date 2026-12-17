@@ -89,6 +89,22 @@ add_test(NAME golden.detects_differences
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_compare_golden.cmake)
 set_tests_properties(golden.detects_differences PROPERTIES TIMEOUT 60 LABELS e2e)
 
+# The generated sequence is the input of the golden outputs. make_synthetic_tum is built with the
+# toolchain under test, which can change the sequence, so it is checked against reference values
+# (see golden/README.md).
+add_executable(check_synthetic_tum check_synthetic_tum.cpp)
+target_link_libraries(check_synthetic_tum PRIVATE kinfu_core)
+add_test(NAME golden.dataset
+         COMMAND check_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum ${CMAKE_CURRENT_SOURCE_DIR}/golden/synthetic_tum)
+set_tests_properties(golden.dataset PROPERTIES FIXTURES_REQUIRED synthetic_tum TIMEOUT 60 LABELS e2e)
+add_test(NAME golden.dataset_detects_differences
+    COMMAND ${CMAKE_COMMAND}
+        -DCHECK=$<TARGET_FILE:check_synthetic_tum>
+        -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_untrackable
+        -DREFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/golden/synthetic_tum
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_synthetic_tum_detects.cmake)
+set_tests_properties(golden.dataset_detects_differences PROPERTIES FIXTURES_REQUIRED synthetic_tum_untrackable TIMEOUT 60 LABELS e2e)
+
 # Dataset download and association scripts
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

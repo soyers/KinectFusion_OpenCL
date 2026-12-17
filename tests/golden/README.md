@@ -28,10 +28,11 @@ and in the model agreement, using the golden outputs of the two runs.
 
 ## What the golden outputs guard
 
-They pin the behaviour of the whole pipeline on a fixed input. A change of the toolchain or a
-refactoring must reproduce them within the tolerances; the golden outputs are not regenerated
-for such changes. If the toolchain changes the results, the tolerances may be raised, with the
-measured differences documented below.
+They pin the behaviour of the whole pipeline on a fixed input, which is checked as well (see
+[The input](#the-input)). A change of the toolchain or a refactoring must reproduce them within
+the tolerances; the golden outputs are not regenerated for such changes. If the toolchain
+changes the results, the tolerances may be raised, with the measured differences documented
+below.
 
 A deliberate change of the behaviour (for example of the raycast step) regenerates the golden
 outputs in the same commit, and the commit message explains the differences.
@@ -64,6 +65,43 @@ halving the raycast step changes the rotation about the optical axis by up to 0.
 about the other axes by at most 0.0005 degrees. Rounding differences, for example of another
 toolchain, are amplified in this rotation as well, so a difference in `rotation_deg` is first of
 all one about the optical axis.
+
+## The input
+
+The sequence is written by `make_synthetic_tum`, which is built with the toolchain under test, so
+a toolchain change can change the input of the golden outputs as well. Built with FMA
+contraction (`-march=haswell -ffp-contract=fast`) or with x87 arithmetic (`-mfpmath=387`),
+`make_synthetic_tum` rounds the depth of 43 to 234 pixels per image the other way, a difference
+of 1 unit (0.2 mm), and at most one pixel per image at the silhouette of a sphere hits the other
+surface, a difference of up to 2956 units. A pose value changes in the last of its 7 printed
+decimals, even with a build outside of CMake with the same optimization flags.
+
+`golden.dataset` therefore compares the generated sequence with the reference values in
+`synthetic_tum/` with `check_synthetic_tum`, within the tolerances in
+`synthetic_tum/tolerances.txt`:
+
+| Files | Reference | Compared |
+|-------|-----------|----------|
+| `groundtruth.txt`, `rgbd_assoc_poses.txt` | copies | lines, timestamps and file names exactly; every pose value within `pose_value` (`1e-6`), since the poses are float values printed with 7 decimals, finer than the rounding noise of float |
+| depth images | `images.txt`: the number of valid pixels and the sums of the depth units over 8 x 8 blocks | the number of valid pixels exactly; the sum of the absolute differences of the block sums within `depth_block_sums` (`10000` units) |
+| color images | `images.txt`: the number of pixels of every color | the number of colors exactly; every color within `color_value` (`1`) of the closest reference color, because two colors of the scene are 8 bit roundings of float values that lie exactly at x.5; the number of pixels of every color within `color_count` (`10`) |
+
+The builds above stay below a third of the tolerances: `1e-7` in the poses, at most 3125 units in
+the block sums of an image and 1 in the pixel count of a color. A pixel rounded the other way adds
+1 unit to the block sums, a pixel at a silhouette up to about 3000, so `depth_block_sums` allows a
+few hundred roundings and two or three silhouette pixels; a change of every depth by half a unit,
+such as a camera 0.1 mm further away, adds about 150000. The test prints the differences it finds,
+so a change of the input within the tolerances is visible in its output.
+`golden.dataset_detects_differences` checks that the sequence with an untrackable frame differs
+in exactly the files of that frame.
+
+If `golden.dataset` fails after a toolchain change, the toolchain changed the input of the golden
+outputs beyond rounding, which has to be understood before the golden outputs can be judged. A
+deliberate change of the sequence rewrites the reference values (not the tolerances):
+
+```sh
+build/tests/check_synthetic_tum --write build/tests/synthetic_tum tests/golden/synthetic_tum
+```
 
 ## Regenerating the golden outputs
 
