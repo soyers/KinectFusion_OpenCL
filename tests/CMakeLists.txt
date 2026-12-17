@@ -10,13 +10,11 @@ add_executable(kinfu_trajectory_tests test_trajectory.cpp)
 target_link_libraries(kinfu_trajectory_tests PRIVATE kinfu_trajectory_evaluation GTest::gtest_main)
 gtest_discover_tests(kinfu_trajectory_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 60 LABELS host)
 
-# Kernel and pipeline tests, they need an OpenCL device (PoCL in CI)
-find_package(OpenCLHeaders REQUIRED)
-find_package(OpenCLHeadersCpp REQUIRED)
-add_executable(kinfu_kernel_tests test_kernels.cpp test_kernel_helpers.cpp)
-target_link_libraries(kinfu_kernel_tests PRIVATE kinfu OpenCL::HeadersCpp GTest::gtest_main)
-target_compile_definitions(kinfu_kernel_tests PRIVATE
-    CL_HPP_TARGET_OPENCL_VERSION=120 CL_HPP_MINIMUM_OPENCL_VERSION=120 CL_HPP_ENABLE_EXCEPTIONS)
+# Tests of the GPU layer, the kernels and the pipeline, they need an OpenCL device (PoCL in CI)
+add_executable(kinfu_kernel_tests test_gpu.cpp test_kernels.cpp test_kernel_helpers.cpp)
+target_link_libraries(kinfu_kernel_tests PRIVATE kinfu GTest::gtest_main)
+# The private headers of the library (gpu/*.hpp)
+target_include_directories(kinfu_kernel_tests PRIVATE $<TARGET_PROPERTY:kinfu,SOURCE_DIR>)
 # The device functions of the kernels and the test kernels that evaluate them
 kinfu_embed_kernels(kinfu_kernel_tests NAMESPACE kinfu::test::kernels BASE_DIR ${PROJECT_SOURCE_DIR} SOURCES
     ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/common.cl

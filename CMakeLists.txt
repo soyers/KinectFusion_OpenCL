@@ -46,8 +46,10 @@ if(OpenCV_VERSION VERSION_LESS 3.1)
     message(FATAL_ERROR "OpenCV 3.1 or newer is required, found ${OpenCV_VERSION}")
 endif()
 
-# OpenCL (module shipped with CMake)
+# OpenCL: the ICD loader (module shipped with CMake) and the Khronos C++ bindings
 find_package(OpenCL REQUIRED)
+find_package(OpenCLHeaders REQUIRED)
+find_package(OpenCLHeadersCpp REQUIRED)
 
 include(cmake/EmbedKernels.cmake)
 
