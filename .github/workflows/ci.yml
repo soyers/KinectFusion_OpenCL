@@ -41,6 +41,14 @@ jobs:
         env:
           JOBS: 4
 
+      # The library and its tests must build without the program, OpenCV and CLI11, which the
+      # preset does not search for. Once, in the release job.
+      - name: Build and test the library alone
+        if: env.PRESET == 'release'
+        run: ci/build-and-test.sh library
+        env:
+          JOBS: 4
+
       # Always, also after passing tests: the log holds the output of every test, including the
       # largest differences from the golden outputs, which CTest prints only for failing tests,
       # and the outputs of the end-to-end runs allow measuring these differences per frame.

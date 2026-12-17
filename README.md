@@ -35,15 +35,16 @@ The build configurations are CMake presets ([CMakePresets.json](CMakePresets.jso
     cmake --preset release
     cmake --build --preset release
 
-| Preset          | Configuration                                                        |
-|-----------------|----------------------------------------------------------------------|
-| `release`       | Release build with the default compiler (GCC on Ubuntu)              |
-| `debug`         | Debug build                                                          |
-| `asan-ubsan`    | Debug build with AddressSanitizer and UndefinedBehaviorSanitizer     |
-| `clang-release` | Release build with Clang                                             |
+| Preset          | Configuration                                                                          |
+|-----------------|----------------------------------------------------------------------------------------|
+| `release`       | Release build with the default compiler (GCC on Ubuntu)                                |
+| `debug`         | Debug build                                                                            |
+| `asan-ubsan`    | Debug build with AddressSanitizer and UndefinedBehaviorSanitizer                       |
+| `clang-release` | Release build with Clang                                                               |
+| `library`       | Release build of the library and its tests only, without the program, OpenCV and CLI11 |
 
 All presets except `debug` are built in CI and treat compiler warnings as errors (`-DKINFU_WARNINGS_AS_ERRORS=OFF` turns this off).
-`-DKINFU_BUILD_TESTS=OFF` leaves out the tests.
+`-DKINFU_BUILD_TESTS=OFF` leaves out the tests, `-DKINFU_BUILD_APP=OFF` the program and the tests that need it, like the `library` preset: the library and its tests need neither OpenCV nor CLI11.
 
 ## Run
 
@@ -99,7 +100,7 @@ The `gpu` target of [ci/Dockerfile](ci/Dockerfile) additionally contains the Mes
 The methodology, the parameters, the acceptance rules and how to reproduce a run are described in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Source layout
-- [src/kinfu](src/kinfu): the reconstruction library `kinfu` on an OpenCL device. It depends on OpenCL (through the Khronos C++ bindings) and Eigen only; its public headers are in [include/kinfu](src/kinfu/include/kinfu).
+- [src/kinfu](src/kinfu): the reconstruction library `kinfu` on an OpenCL device. It depends on OpenCL (through the Khronos C++ bindings) and Eigen only, and builds with its tests without the program (`library` preset); its public headers are in [include/kinfu](src/kinfu/include/kinfu).
   - `kinfu::Pipeline` ([pipeline.hpp](src/kinfu/include/kinfu/pipeline.hpp)) runs the reconstruction: for each frame it measures the surface, fuses the frame into the volume at the pose of its camera and predicts the model from that pose. The pose of a frame is given to `processFrame`; without one, the first frame places the volume. Its input, a `DepthFrameView` of the raw images ([depth_frame.hpp](src/kinfu/include/kinfu/depth_frame.hpp)), and its parameters, the `Settings` ([settings.hpp](src/kinfu/include/kinfu/settings.hpp)), are plain types that do not need the OpenCL headers.
   - Its components own their kernels and device buffers: `InputFrame` (upload of the raw 16-bit depth and 8-bit color images, converted on the device), `SurfaceMeasurement` (vertex and normal maps), `TsdfVolume` (TSDF integration) and `Raycaster` (model prediction).
   - The poses are kept in double precision on the host ([pose.hpp](src/kinfu/include/kinfu/pose.hpp)) and rounded to float only for the kernels.

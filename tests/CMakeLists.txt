@@ -16,11 +16,14 @@ kinfu_timeout(longTimeout 600)
 # 5 s was exceeded on a loaded machine.
 set(discoveryTimeout 60)
 
-# Host only unit tests
-add_executable(kinfu_host_tests test_camera_tracking.cpp test_host.cpp test_pose.cpp)
-target_link_libraries(kinfu_host_tests PRIVATE kinfu_app kinfu_trajectory_evaluation opencv_imgcodecs opencv_imgproc
-                                               GTest::gtest_main)
-gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
+# A sanitizer report fails a test through the exit code, which CTest ignores for tests with a
+# PASS_REGULAR_EXPRESSION, so the tests below fail on the report itself.
+set(SANITIZER_REPORT "ERROR: [A-Za-z]+Sanitizer|runtime error:")
+
+# Host only unit tests of the library
+add_executable(kinfu_library_tests test_pose.cpp)
+target_link_libraries(kinfu_library_tests PRIVATE kinfu GTest::gtest_main)
+gtest_discover_tests(kinfu_library_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
 
 add_executable(kinfu_trajectory_tests test_trajectory.cpp)
@@ -28,8 +31,8 @@ target_link_libraries(kinfu_trajectory_tests PRIVATE kinfu_trajectory_evaluation
 gtest_discover_tests(kinfu_trajectory_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
 
-# Tests of the GPU layer, the components of the reconstruction with their kernels and the pipeline,
-# they need an OpenCL device (PoCL in CI)
+# Tests of the GPU layer and the components of the reconstruction with their kernels, they need an
+# OpenCL device (PoCL in CI)
 add_executable(kinfu_kernel_tests test_gpu.cpp test_components.cpp test_kernel_helpers.cpp)
 target_link_libraries(kinfu_kernel_tests PRIVATE kinfu GTest::gtest_main)
 # The private headers of the library (gpu/*.hpp)
@@ -44,6 +47,46 @@ kinfu_embed_kernels(kinfu_kernel_tests NAMESPACE kinfu::test::kernels BASE_DIR $
 gtest_discover_tests(kinfu_kernel_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${mediumTimeout} LABELS opencl)
 
+# The golden comparison has to detect differences, not only accept equal outputs. The test expects
+# compare_golden to exit with 1, which is also the exit code of a sanitizer report, so it fails on
+# the report itself.
+add_executable(compare_golden compare_golden.cpp)
+target_link_libraries(compare_golden PRIVATE kinfu_trajectory_evaluation)
+add_test(NAME golden.detects_differences
+    COMMAND ${CMAKE_COMMAND}
+        -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden>
+        -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden
+        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/golden_detects_differences
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_compare_golden.cmake)
+set_tests_properties(golden.detects_differences PROPERTIES
+    FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}" TIMEOUT ${shortTimeout} LABELS e2e)
+
+# The comparison of benchmark runs, on generated benchmark outputs
+add_test(NAME benchmark.compare
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_compare_benchmark.sh ${PROJECT_SOURCE_DIR}/tools/compare_benchmark.sh
+            ${PROJECT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/benchmark_compare)
+set_tests_properties(benchmark.compare PROPERTIES TIMEOUT ${mediumTimeout} LABELS scripts)
+
+# Dataset download and association scripts
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME scripts.dataset COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_dataset_scripts.py)
+    set_tests_properties(scripts.dataset PROPERTIES TIMEOUT ${shortTimeout} LABELS scripts)
+endif()
+
+# The tests below need the application and OpenCV
+if(NOT KINFU_BUILD_APP)
+    return()
+endif()
+
+# Host only unit tests of the application
+add_executable(kinfu_host_tests test_camera_tracking.cpp test_host.cpp)
+target_link_libraries(kinfu_host_tests PRIVATE kinfu_app kinfu_trajectory_evaluation opencv_imgcodecs opencv_imgproc
+                                               GTest::gtest_main)
+gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
+                     PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
+
+# Tests of the pipeline on an analytic scene, rendered with OpenCV
 add_executable(kinfu_pipeline_tests test_pipeline.cpp)
 target_link_libraries(kinfu_pipeline_tests PRIVATE kinfu_app opencv_imgproc GTest::gtest_main)
 gtest_discover_tests(kinfu_pipeline_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
@@ -52,8 +95,6 @@ gtest_discover_tests(kinfu_pipeline_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIME
 # End to end tests of the executable on synthetic TUM sequences
 add_executable(make_synthetic_tum make_synthetic_tum.cpp)
 target_link_libraries(make_synthetic_tum PRIVATE Eigen3::Eigen opencv_core opencv_imgcodecs)
-add_executable(compare_golden compare_golden.cpp)
-target_link_libraries(compare_golden PRIVATE kinfu_trajectory_evaluation)
 
 add_test(NAME e2e.generate_dataset COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum 6)
 set_tests_properties(e2e.generate_dataset PROPERTIES FIXTURES_SETUP synthetic_tum TIMEOUT ${longTimeout} LABELS e2e)
@@ -69,10 +110,6 @@ add_test(NAME e2e.generate_millimetre_dataset
          COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_millimetres 6 --depth-scale 1000)
 set_tests_properties(e2e.generate_millimetre_dataset PROPERTIES
     FIXTURES_SETUP synthetic_tum_millimetres TIMEOUT ${longTimeout} LABELS e2e)
-
-# A sanitizer report fails a test through the exit code, which CTest ignores for tests with a
-# PASS_REGULAR_EXPRESSION, so the tests below fail on the report itself.
-set(SANITIZER_REPORT "ERROR: [A-Za-z]+Sanitizer|runtime error:")
 
 add_test(NAME e2e.help COMMAND kinect_fusion --help)
 set_tests_properties(e2e.help PROPERTIES
@@ -177,18 +214,6 @@ add_test(NAME e2e.relocated_executable
 set_tests_properties(e2e.relocated_executable PROPERTIES
     FIXTURES_REQUIRED synthetic_tum TIMEOUT ${mediumTimeout} LABELS e2e)
 
-# The golden comparison has to detect differences, not only accept equal outputs. The test expects
-# compare_golden to exit with 1, which is also the exit code of a sanitizer report, so it fails on
-# the report itself.
-add_test(NAME golden.detects_differences
-    COMMAND ${CMAKE_COMMAND}
-        -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden>
-        -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden
-        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/golden_detects_differences
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_compare_golden.cmake)
-set_tests_properties(golden.detects_differences PROPERTIES
-    FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}" TIMEOUT ${shortTimeout} LABELS e2e)
-
 # The generated sequence is the input of the golden outputs. make_synthetic_tum is built with the
 # toolchain under test, which can change the sequence, so it is checked against reference values
 # (see golden/README.md).
@@ -222,16 +247,3 @@ add_test(NAME benchmark.synthetic
         -DMAX_ATE=5e-4
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_benchmark.cmake)
 set_tests_properties(benchmark.synthetic PROPERTIES FIXTURES_REQUIRED synthetic_tum_13 TIMEOUT ${longTimeout} LABELS e2e)
-
-# The comparison of benchmark runs, on generated benchmark outputs
-add_test(NAME benchmark.compare
-    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_compare_benchmark.sh ${PROJECT_SOURCE_DIR}/tools/compare_benchmark.sh
-            ${PROJECT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/benchmark_compare)
-set_tests_properties(benchmark.compare PROPERTIES TIMEOUT ${mediumTimeout} LABELS scripts)
-
-# Dataset download and association scripts
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME scripts.dataset COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_dataset_scripts.py)
-    set_tests_properties(scripts.dataset PROPERTIES TIMEOUT ${shortTimeout} LABELS scripts)
-endif()
