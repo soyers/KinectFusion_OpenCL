@@ -44,7 +44,7 @@ The build configurations are CMake presets ([CMakePresets.json](CMakePresets.jso
 | `library`       | Release build of the library and its tests only, without the program, OpenCV and CLI11 |
 
 All presets except `debug` are built in CI and treat compiler warnings as errors (`-DKINFU_WARNINGS_AS_ERRORS=OFF` turns this off).
-`-DKINFU_BUILD_TESTS=OFF` leaves out the tests, `-DKINFU_BUILD_APP=OFF` the program and the tests that need it, like the `library` preset: the library and its tests need neither OpenCV nor CLI11.
+`-DKINFU_BUILD_TESTS=OFF` leaves out the tests, `-DKINFU_BUILD_APP=OFF` the program and the tests that need it or OpenCV, like the `library` preset: the library and its other tests need neither OpenCV nor CLI11.
 
 ## Run
 

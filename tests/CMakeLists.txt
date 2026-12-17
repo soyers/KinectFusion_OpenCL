@@ -47,6 +47,10 @@ kinfu_embed_kernels(kinfu_kernel_tests NAMESPACE kinfu::test::kernels BASE_DIR $
 gtest_discover_tests(kinfu_kernel_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${mediumTimeout} LABELS opencl)
 
+# Tests of the OpenCL tracking core and of the noise model of the synthetic scene, see
+# tracking/CMakeLists.txt; the tests that render the scene need OpenCV
+add_subdirectory(tracking)
+
 # The golden comparison has to detect differences, not only accept equal outputs. The test expects
 # compare_golden to exit with 1, which is also the exit code of a sanitizer report, so it fails on
 # the report itself.
