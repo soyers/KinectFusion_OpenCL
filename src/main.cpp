@@ -271,11 +271,12 @@ int main(int argc, char * argv[])
                             depthDiffSum += std::fabs(r - d);
                         }
                     }
-                    std::cout << std::fixed << std::setprecision(5)
-                              << "Model agreement: coverage=" << (validMeasurements ? (double)covered / validMeasurements : 0.0)
-                              << " mean_abs_depth_diff=" << (covered ? depthDiffSum / covered : 0.0) << std::endl;
-                    std::cout.unsetf(std::ios_base::floatfield);
-                    std::cout << std::setprecision(6);
+                    //8 significant digits, so that comparisons of runs are not limited by the printed precision
+                    std::ostringstream agreementLine;
+                    agreementLine << std::setprecision(8)
+                                  << "Model agreement: coverage=" << (validMeasurements ? (double)covered / validMeasurements : 0.0)
+                                  << " mean_abs_depth_diff=" << (covered ? depthDiffSum / covered : 0.0);
+                    std::cout << agreementLine.str() << std::endl;
                 }
             }
             else

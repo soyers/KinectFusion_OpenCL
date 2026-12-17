@@ -82,7 +82,7 @@ foreach(frame IN LISTS failures)
 endforeach()
 
 list(GET agreement -1 last)
-if(NOT last MATCHES "^Model agreement: coverage=([0-9.]+) mean_abs_depth_diff=([0-9.]+)$")
+if(NOT last MATCHES "^Model agreement: coverage=([0-9.e+-]+) mean_abs_depth_diff=([0-9.e+-]+)$")
     message(FATAL_ERROR "No model agreement was reported for the last frame: ${last}")
 endif()
 set(coverage ${CMAKE_MATCH_1})
