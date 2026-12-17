@@ -40,7 +40,7 @@ The build configurations are CMake presets ([CMakePresets.json](CMakePresets.jso
 | `asan-ubsan`    | Debug build with AddressSanitizer and UndefinedBehaviorSanitizer     |
 | `clang-release` | Release build with Clang                                             |
 
-All presets except `debug` treat compiler warnings as errors (`-DKINFU_WARNINGS_AS_ERRORS=OFF` turns this off).
+All presets except `debug` are built in CI and treat compiler warnings as errors (`-DKINFU_WARNINGS_AS_ERRORS=OFF` turns this off).
 
 The kernels are loaded from `src/cl` of the source tree, so the program can be started from any directory (set `KINFU_KERNEL_DIR` to use a different location).
 Without arguments the reconstruction runs on the downloaded fr1/xyz sequence. `--help` lists all options, for example:
@@ -71,7 +71,7 @@ The `gpu` target of [ci/Dockerfile](ci/Dockerfile) additionally contains the Mes
 The methodology, the parameters, the acceptance rules and how to reproduce a run are described in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Contributing
-`main` is protected: changes are merged through pull requests only, and the `Build and test` job of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged.
+`main` is protected: changes are merged through pull requests only, and the `Build and test` check of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged. It passes only if the jobs `gcc-release`, `clang-release` and `asan-ubsan` (one per CI preset) all succeed.
 
 # References
 - [KinectFusion Paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/ismar2011.pdf)

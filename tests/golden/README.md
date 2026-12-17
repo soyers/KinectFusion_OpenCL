@@ -21,6 +21,11 @@ differences together with the tolerances:
 | `coverage` | absolute difference of the coverage of the model agreement |
 | `depth_difference_m` | absolute difference of the mean absolute depth difference in m |
 
+CTest shows this output only for failing tests. The output of all tests is in
+`Testing/Temporary/LastTest.log` of the build directory. CI uploads it for every job as the
+artifact `test-results-<job>`, together with the outputs of the end-to-end runs
+(`tests/e2e_<name>/trajectory.txt` and `model_agreement.txt`).
+
 The number of frames, the timestamps and the frames whose tracking failed
 (`Model agreement: skipped (tracking failed)`) must match exactly. The test
 `golden.detects_differences` checks that `compare_golden` fails for differences in the trajectory

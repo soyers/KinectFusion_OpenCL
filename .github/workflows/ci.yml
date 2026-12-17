@@ -9,21 +9,24 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the runs of its older commits. Every other run, in
+# particular of a push to main, gets a group of its own and is never cancelled: within a group,
+# GitHub also cancels a pending run when another one is queued.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The build jobs test one preset of CMakePresets.json each, in a plain Ubuntu container that
+# ci/install-deps.sh sets up like the image of ci/Dockerfile, without the tools preinstalled on
+# the runner (such as a newer CMake).
 jobs:
-  build-and-test:
-    # This name is the required status check of the main branch protection.
-    # Renaming it requires updating the branch protection as well.
-    name: Build and test
+  gcc-release:
     runs-on: ubuntu-26.04
-    # Set up by ci/install-deps.sh like the image of ci/Dockerfile, without the tools that are
-    # preinstalled on the runner (such as a newer CMake)
     container: ubuntu:26.04
     timeout-minutes: 30
-    steps:
+    env:
+      PRESET: release
+    steps: &build-steps
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -34,14 +37,52 @@ jobs:
         run: clinfo -l
 
       - name: Build and test
-        run: ci/build-and-test.sh release
+        run: ci/build-and-test.sh "$PRESET"
         env:
           JOBS: 4
 
-      - name: Upload test log
-        if: failure()
+      # Always, also after passing tests: the log holds the output of every test, including the
+      # largest differences from the golden outputs, which CTest prints only for failing tests,
+      # and the outputs of the end-to-end runs allow measuring these differences per frame.
+      # After a cancellation, for example by the timeout of the job, it shows how far the tests
+      # came. A re-run of the job replaces the artifact of the earlier attempt.
+      - name: Upload test log and end-to-end outputs
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-log
-          path: build/release/Testing/Temporary/LastTest.log
+          name: test-results-${{ github.job }}
+          path: |
+            build/${{ env.PRESET }}/Testing/Temporary/LastTest.log
+            build/${{ env.PRESET }}/tests/e2e_*/trajectory.txt
+            build/${{ env.PRESET }}/tests/e2e_*/model_agreement.txt
           if-no-files-found: ignore
+          overwrite: true
+
+  clang-release:
+    runs-on: ubuntu-26.04
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    env:
+      PRESET: clang-release
+    steps: *build-steps
+
+  asan-ubsan:
+    runs-on: ubuntu-26.04
+    container: ubuntu:26.04
+    timeout-minutes: 45
+    env:
+      PRESET: asan-ubsan
+    steps: *build-steps
+
+  build-and-test:
+    # This name is the required status check of the main branch protection.
+    # Renaming it requires updating the branch protection as well.
+    # The job runs even if a job above failed, because GitHub treats a skipped required check
+    # as passed; it fails unless every job above succeeded.
+    name: Build and test
+    if: always()
+    needs: [gcc-release, clang-release, asan-ubsan]
+    runs-on: ubuntu-26.04
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
