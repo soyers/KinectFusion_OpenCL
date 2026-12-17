@@ -490,6 +490,36 @@ TEST(TsdfVolume, FusesTheVoxelsWhoseNearestPixelIsInTheImage)
     EXPECT_EQ(weight(5), 0.f);
 }
 
+TEST(TsdfVolume, ColorsAreTheWeightedMeanOfTheFrames)
+{
+    // Voxel (4, 4, 6) of an 8^3 volume of 2 m lies at (0, 0, 0.5) and projects onto pixel (8, 8). It
+    // is 5 cm behind the surface at 0.45 m (weight 0.8) and 10 cm in front of the surface at 0.6 m
+    // (weight 1), each seen in another color.
+    const int res = 8, w = 16, h = 16;
+    const float trunc = 0.25f;
+    TsdfVolume volume = makeTsdfVolume({res, 2.f, trunc, trunc, 128.f});
+    const auto image = [&](float value) { return bufferOf(std::vector<float>(w * h, value)); };
+    const auto colors = [&](float red, float green, float blue) {
+        std::vector<float> planes(3 * w * h, red);
+        std::fill(planes.begin() + w * h, planes.begin() + 2 * w * h, green);
+        std::fill(planes.begin() + 2 * w * h, planes.end(), blue);
+        return bufferOf(planes);
+    };
+    const Intrinsics intrinsics = camera(16.f, 8.f, 8.f, w, h);
+    volume.integrate(image(0.45f), colors(0.9f, 0.4f, 0.2f), intrinsics, Eigen::Isometry3d::Identity());
+    volume.integrate(image(0.6f), colors(0.1f, 0.7f, 0.5f), intrinsics, Eigen::Isometry3d::Identity());
+
+    const int idx = 4 + res * (4 + res * 6), n = res * res * res;
+    const std::vector<float> weights = downloaded(volume.weights());
+    const std::vector<float> values = downloaded(volume.values());
+    const std::vector<float> fused = downloaded(volume.colors());
+    EXPECT_NEAR(weights[idx], 1.8f, 1e-5f);
+    EXPECT_NEAR(values[idx], (0.8f * 0.2f + 1.f * -0.4f) / 1.8f, 1e-5f);
+    EXPECT_NEAR(fused[idx], (0.8f * 0.9f + 1.f * 0.1f) / 1.8f, 1e-5f);
+    EXPECT_NEAR(fused[idx + n], (0.8f * 0.4f + 1.f * 0.7f) / 1.8f, 1e-5f);
+    EXPECT_NEAR(fused[idx + 2 * n], (0.8f * 0.2f + 1.f * 0.5f) / 1.8f, 1e-5f);
+}
+
 TEST(TsdfVolume, IgnoresAPoseThatIsNotFinite)
 {
     const float inf = std::numeric_limits<float>::infinity();
@@ -646,6 +676,49 @@ TEST(Raycaster, NormalsMatchAnalyticNormals)
     EXPECT_LT(maxPlaneError, 1.f);
     EXPECT_LT(maxSphereError, 1.f);
     EXPECT_EQ(nanErrors, 0);
+}
+
+TEST(Raycaster, FindsTheSurfaceBetweenUnobservedVoxels)
+{
+    // A fronto-parallel plane 0.53 m in front of the camera, of which the voxels with odd x were never
+    // observed: every sample of the rays has unobserved corners. The surface search interpolates the
+    // observed ones and finds the plane, while the normals, which require completely observed
+    // neighbourhoods, stay undefined.
+    const int res = 32, w = 16, h = 12;
+    const float size = 2.f, planeDepth = 0.53f, band = 4.f * size / res;
+    const TsdfVolume volume = makeTsdfVolume({res, size, 0.1f, 0.1f, 128.f});
+    setValues(volume, [&](int x, int, int z) {
+        return x % 2 == 1 ? kNaN : std::clamp((voxelZ(z, res, size) - planeDepth) / band, -1.f, 1.f);
+    });
+    Raycaster rc = makeRaycaster(camera(20.f, 7.5f, 5.5f, w, h));
+    rc.raycast(volume, Eigen::Isometry3d::Identity());
+
+    const std::vector<float> depth = downloaded(rc.depth());
+    const std::vector<float> normals = downloaded(rc.normals());
+    for (size_t i = 0; i < depth.size(); ++i) {
+        EXPECT_NEAR(depth[i], planeDepth, 1e-4f) << "pixel " << i;
+        EXPECT_TRUE(std::isnan(normals[i])) << "pixel " << i;
+    }
+}
+
+TEST(Raycaster, FindsOnlySurfacesSeenFromTheFront)
+{
+    // The camera is behind a surface (positive TSDF), whose back it sees at 0.27 m, and in front of a
+    // surface at 0.53 m (negative TSDF). Only the crossing from negative to positive values is a
+    // surface seen from the front.
+    const int res = 32, w = 16, h = 12;
+    const float size = 2.f, band = 2.f * size / res;
+    const TsdfVolume volume = makeTsdfVolume({res, size, 0.1f, 0.1f, 128.f});
+    setValues(volume, [&](int, int, int z) {
+        const float distance = std::max(0.27f - voxelZ(z, res, size), voxelZ(z, res, size) - 0.53f);
+        return std::clamp(distance / band, -1.f, 1.f);
+    });
+    Raycaster rc = makeRaycaster(camera(20.f, 7.5f, 5.5f, w, h));
+    rc.raycast(volume, Eigen::Isometry3d::Identity());
+
+    const std::vector<float> depth = downloaded(rc.depth());
+    for (size_t i = 0; i < depth.size(); ++i)
+        EXPECT_NEAR(depth[i], 0.53f, 1e-4f) << "pixel " << i;
 }
 
 TEST(Raycaster, NormalsAreNaNWhereTheGradientIsZero)
