@@ -24,7 +24,8 @@ inline constexpr std::size_t kWorkGroupHeight = 8;
 // Throws gpu::Error with CL_INVALID_WORK_GROUP_SIZE unless device can run kernel in work-groups of
 // kWorkGroupWidth x kWorkGroupHeight: within the work-item limits of the device, the limit of the
 // compiled kernel (CL_KERNEL_WORK_GROUP_SIZE, which its register usage lowers) and with the local
-// memory it needs.
+// memory it needs. A kernel that requires a work-group size (reqd_work_group_size, e.g. for a tile
+// in local memory) must require kWorkGroupWidth x kWorkGroupHeight x 1.
 void checkWorkGroup(const cl::Kernel& kernel, const cl::Device& device);
 
 // Appends the event of an enqueued command if the caller collects events (for profiling).

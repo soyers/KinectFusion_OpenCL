@@ -31,6 +31,13 @@ cl::EnqueueArgs overVolume(cl::CommandQueue& queue, int resolution)
 
 void checkWorkGroup(const cl::Kernel& kernel, const cl::Device& device)
 {
+    const auto required = kernel.getWorkGroupInfo<CL_KERNEL_COMPILE_WORK_GROUP_SIZE>(device);
+    if (required[0] != 0 && (required[0] != kWorkGroupWidth || required[1] != kWorkGroupHeight || required[2] != 1))
+        throw Error("the kernel " + kernel.getInfo<CL_KERNEL_FUNCTION_NAME>() + " requires work-groups of " +
+                        std::to_string(required[0]) + " x " + std::to_string(required[1]) + " x " +
+                        std::to_string(required[2]) + ", not of " + std::to_string(kWorkGroupWidth) + " x " +
+                        std::to_string(kWorkGroupHeight),
+                    CL_INVALID_WORK_GROUP_SIZE);
     const std::vector<cl::size_type> maxWorkItems = device.getInfo<CL_DEVICE_MAX_WORK_ITEM_SIZES>();
     const std::size_t maxWorkGroupSize = kernel.getWorkGroupInfo<CL_KERNEL_WORK_GROUP_SIZE>(device);
     const cl_ulong localMemory = kernel.getWorkGroupInfo<CL_KERNEL_LOCAL_MEM_SIZE>(device);
