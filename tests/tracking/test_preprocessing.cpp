@@ -1,9 +1,11 @@
 // Preprocessing kernels against the CPU reference and against explicit expectations. Every stage
 // is compared on the device output of the previous stage, so that differences do not propagate.
-// The input is the depth of an InputFrame, whose conversion test_components.cpp tests.
+// The input is the depth of an InputFrame, whose conversion test_components.cpp tests, and the
+// model's level 0 the maps of a raycast.
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -15,6 +17,8 @@
 #include "kinfu/gpu/error.hpp"
 #include "kinfu/input_frame.hpp"
 #include "kinfu/preprocessing.hpp"
+#include "kinfu/raycaster.hpp"
+#include "kinfu/tsdf_volume.hpp"
 #include "reference.hpp"
 #include "rendered_scenes.hpp"
 #include "tracking_environment.hpp"
@@ -277,6 +281,59 @@ TEST_F(PreprocessingPatternTest, DiscontinuitiesUseTheFocalLengthOfTheirAxis)
         const bool border = x == 0 || y == 0 || x == 63 || y == 47;
         return !border && x != 31 && x != 32;
     });
+}
+
+// The model pyramid on the maps of the raycast: its level 0 is the raycaster's vertex and normal
+// maps themselves, not a copy, so the coarser levels follow every raycast. The scene of
+// synthetic_scene.hpp is fused from three views of a downscaled Kinect into a volume around it, as
+// in the pipeline tests.
+TEST(ModelPyramid, AdoptsTheMapsOfTheRaycastAsLevel0)
+{
+    const TrackingEnvironment& env = trackingEnvironment();
+    const synthetic::Intrinsics camera = synthetic::Intrinsics::tum().scaled(2);
+    const Intrinsics intrinsics = toKinfu(camera);
+    const std::vector<Eigen::Matrix4f> poses = synthetic::trajectory(3);
+    TsdfVolume volume = makeTsdfVolume({128, 2.f, 0.05f, 0.05f, 64.f});
+    InputFrame input = makeInputFrame(intrinsics, DepthRange{.max = 5.f});
+    for (const Eigen::Matrix4f& pose : poses) {
+        const std::vector<std::uint16_t> raw =
+            rawDepth(synthetic::render(synthetic::defaultScene(), camera, pose).depth);
+        input.upload(tumDepthFrame(raw, intrinsics));
+        volume.integrate(input.depth(), input.colors(), intrinsics, toIsometry(pose));
+    }
+    Raycaster raycaster = makeRaycaster(intrinsics);
+    VertexNormalPyramid model(env.context, intrinsics, raycaster.vertices(), raycaster.normals());
+    EXPECT_EQ(model.level(0).vertices.get(), raycaster.vertices().get());
+    EXPECT_EQ(model.level(0).normals.get(), raycaster.normals().get());
+    EXPECT_TRUE(model.fits(intrinsics));
+
+    Preprocessing preprocessing{env.context, env.queue, env.preprocessing, intrinsics};
+    std::vector<float> previousLevel1;
+    for (const std::size_t frame : {0u, 2u}) {
+        SCOPED_TRACE("raycast from view " + std::to_string(frame));
+        raycaster.raycast(volume, toIsometry(poses[frame]));
+        preprocessing.computeModel(model);
+        // Level 0 holds this raycast: many pixels see the surface with a normal.
+        const HostMaps level0 = download(env.queue, model.level(0));
+        EXPECT_GT(countValid(std::span<const float>(level0.normals).first(level0.pixels())), level0.pixels() / 4);
+        for (int l = 1; l < kPyramidLevels; ++l)
+            expectNear(download(env.queue, model.level(l)),
+                       reference::downsampleModel(download(env.queue, model.level(l - 1))), 1e-5f, 1e-5f);
+        // The coarser levels follow the raycast (bitwise: the maps contain NaN).
+        const HostMaps level1 = download(env.queue, model.level(1));
+        if (!previousLevel1.empty()) {
+            EXPECT_NE(std::memcmp(level1.vertices.data(), previousLevel1.data(), sizeof(float) * previousLevel1.size()),
+                      0);
+        }
+        previousLevel1 = level1.vertices;
+    }
+
+    // Maps of another size
+    const Raycaster smaller = makeRaycaster(toKinfu(synthetic::Intrinsics::tum().scaled(4)));
+    EXPECT_THROW(VertexNormalPyramid(env.context, intrinsics, smaller.vertices(), raycaster.normals()),
+                 std::invalid_argument);
+    EXPECT_THROW(VertexNormalPyramid(env.context, intrinsics, raycaster.vertices(), raycaster.depth()),
+                 std::invalid_argument);
 }
 
 // Like the components of the pipeline, the preprocessing checks its arguments.
