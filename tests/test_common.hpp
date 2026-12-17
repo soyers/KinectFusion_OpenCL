@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "kinfu/gpu/device.hpp"
+#include "kinfu/input_frame.hpp"
 #include "kinfu/raycaster.hpp"
 #include "kinfu/surface_measurement.hpp"
 #include "kinfu/tsdf_volume.hpp"
@@ -22,6 +23,7 @@ inline constexpr const char* kProgramOptions = "-Werror";
 // OpenCL objects shared by all tests of a binary (building the programs takes a while on PoCL)
 struct OpenclEnvironment {
     gpu::Device device;
+    cl::Program inputFrame;         // InputFrame::buildProgram
     cl::Program surfaceMeasurement; // SurfaceMeasurement::buildProgram
     cl::Program tsdfVolume;         // TsdfVolume::buildProgram
     cl::Program raycaster;          // Raycaster::buildProgram
@@ -40,6 +42,7 @@ inline const OpenclEnvironment& openclEnvironment()
         const cl::Context context = device.context();
         const cl::Device clDevice = device.device();
         return OpenclEnvironment{std::move(device),
+                                 InputFrame::buildProgram(context, clDevice, kProgramOptions),
                                  SurfaceMeasurement::buildProgram(context, clDevice, kProgramOptions),
                                  TsdfVolume::buildProgram(context, clDevice, kProgramOptions),
                                  Raycaster::buildProgram(context, clDevice, kProgramOptions)};
@@ -57,10 +60,14 @@ inline const cl::CommandQueue& testQueue()
     return openclEnvironment().device.queue();
 }
 
-inline SurfaceMeasurement makeSurfaceMeasurement(const Intrinsics& intrinsics,
-                                                 const SurfaceMeasurementSettings& settings)
+inline InputFrame makeInputFrame(const Intrinsics& intrinsics, float depthTruncation)
 {
-    return {testContext(), testQueue(), openclEnvironment().surfaceMeasurement, intrinsics, settings};
+    return {testContext(), testQueue(), openclEnvironment().inputFrame, intrinsics, depthTruncation};
+}
+
+inline SurfaceMeasurement makeSurfaceMeasurement(const Intrinsics& intrinsics, float derivativeTruncation)
+{
+    return {testContext(), testQueue(), openclEnvironment().surfaceMeasurement, intrinsics, derivativeTruncation};
 }
 
 inline TsdfVolume makeTsdfVolume(const TsdfSettings& settings)

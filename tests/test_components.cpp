@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -80,6 +81,7 @@ constexpr bool movableButNotCopyable = std::is_move_constructible_v<Component> &
 
 TEST(Components, CanBeMovedButNotCopied)
 {
+    static_assert(movableButNotCopyable<InputFrame>);
     static_assert(movableButNotCopyable<SurfaceMeasurement>);
     static_assert(movableButNotCopyable<TsdfVolume>);
     static_assert(movableButNotCopyable<Raycaster>);
@@ -100,19 +102,24 @@ TEST(Components, NeedTheProgramsOfTheirKernels)
                            camera(10.f, 4.f, 3.f, 8, 6)),
                  gpu::Error);
     EXPECT_THROW(SurfaceMeasurement(testContext(), testQueue(), openclEnvironment().tsdfVolume,
-                                    camera(10.f, 4.f, 3.f, 8, 6), {3.f, 0.3f}),
+                                    camera(10.f, 4.f, 3.f, 8, 6), 0.3f),
                  gpu::Error);
+    EXPECT_THROW(
+        InputFrame(testContext(), testQueue(), openclEnvironment().raycaster, camera(10.f, 4.f, 3.f, 8, 6), 3.f),
+        gpu::Error);
 }
 
 TEST(Components, RejectInvalidSettings)
 {
     const Intrinsics valid = camera(10.f, 4.f, 3.f, 8, 6);
-    EXPECT_THROW(makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, 0, 6), {3.f, 0.3f}), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(camera(0.f, 4.f, 3.f, 8, 6), {3.f, 0.3f}), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(valid, {kNaN, 0.3f}), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(valid, {3.f, 0.f}), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(valid, {kInfinity, 0.3f}), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(valid, {3.f, kInfinity}), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(camera(10.f, 4.f, 3.f, 0, 6), 3.f), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(valid, 0.f), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(valid, kNaN), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(valid, kInfinity), std::invalid_argument);
+    EXPECT_THROW(makeSurfaceMeasurement(camera(0.f, 4.f, 3.f, 8, 6), 0.3f), std::invalid_argument);
+    EXPECT_THROW(makeSurfaceMeasurement(valid, kNaN), std::invalid_argument);
+    EXPECT_THROW(makeSurfaceMeasurement(valid, 0.f), std::invalid_argument);
+    EXPECT_THROW(makeSurfaceMeasurement(valid, kInfinity), std::invalid_argument);
     EXPECT_THROW(makeRaycaster(camera(10.f, 4.f, 3.f, 8, -6)), std::invalid_argument);
     // An infinite focal length or principal point would make every pixel ray NaN
     EXPECT_EQ(messageOf<std::invalid_argument>([] { (void)makeRaycaster(camera(kInfinity, 4.f, 3.f, 8, 6)); }),
@@ -126,7 +133,7 @@ TEST(Components, RejectInvalidSettings)
     // The kernels index the planar maps, 3 values per pixel, with 32-bit integers
     EXPECT_EQ(messageOf<std::invalid_argument>([] { (void)makeRaycaster(camera(10.f, 4.f, 3.f, 1431655766, 1)); }),
               "Intrinsics: the image must not have more than 1431655765 pixels");
-    EXPECT_THROW(makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, 65536, 65536), {3.f, 0.3f}), std::invalid_argument);
+    EXPECT_THROW(makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, 65536, 65536), 0.3f), std::invalid_argument);
     EXPECT_NO_THROW(validated(camera(10.f, 4.f, 3.f, 1431655765, 1)));
 
     // The kernels index the voxels with 32-bit integers
@@ -149,7 +156,18 @@ TEST(Components, RejectImagesOfAnotherSize)
     const cl::Buffer colors = bufferOf(std::vector<float>(3 * 8 * 6, 0.5f));
     const cl::Buffer small = bufferOf(std::vector<float>(8 * 5, 1.f));
 
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(intrinsics, {3.f, 0.3f});
+    InputFrame input = makeInputFrame(intrinsics, 3.f);
+    const std::vector<std::uint16_t> raw(8 * 6, 5000);
+    const std::vector<std::uint8_t> bgr(3 * 8 * 6, 128);
+    EXPECT_EQ(messageOf<std::invalid_argument>([&] { input.upload({raw, 5000.f, bgr, 6, 8}); }),
+              "InputFrame: the frame has 6 x 8 pixels instead of 8 x 6");
+    EXPECT_THROW(input.upload({std::span(raw).first(8 * 5), 5000.f, bgr, 8, 6}), std::invalid_argument);
+    EXPECT_THROW(input.upload({raw, 5000.f, std::span(bgr).first(8 * 6), 8, 6}), std::invalid_argument);
+    EXPECT_THROW(input.upload({raw, 0.f, bgr, 8, 6}), std::invalid_argument);
+    EXPECT_THROW(input.upload({raw, kInfinity, bgr, 8, 6}), std::invalid_argument);
+    EXPECT_NO_THROW(input.upload({raw, 5000.f, bgr, 8, 6}));
+
+    SurfaceMeasurement measurement = makeSurfaceMeasurement(intrinsics, 0.3f);
     const std::string message = messageOf<std::invalid_argument>([&] { measurement.compute(small); });
     EXPECT_EQ(message, "the depth image has 160 bytes instead of 192");
 
@@ -159,27 +177,88 @@ TEST(Components, RejectImagesOfAnotherSize)
     EXPECT_NO_THROW(volume.integrate(depth, colors, intrinsics, Eigen::Matrix4f::Identity()));
 }
 
-TEST(SurfaceMeasurement, BackprojectsAndInvalidatesDepth)
+TEST(InputFrame, ConvertsRawDepthToMetresAndInvalidatesLikeIsValidDepth)
+{
+    // Not a multiple of the work-group size
+    const int w = 8, h = 6;
+    const float depthTruncation = 3.f;
+    std::vector<std::uint16_t> raw(w * h);
+    for (size_t i = 0; i < raw.size(); ++i)
+        raw[i] = static_cast<std::uint16_t>(997 * i);   // up to 9.4 m
+    raw[1] = 50;      // 1 cm, too close
+    raw[2] = 51;
+    raw[3] = 15000;   // the truncation
+    raw[4] = 15001;   // beyond the truncation
+
+    InputFrame input = makeInputFrame(camera(10.f, 4.f, 3.f, w, h), depthTruncation);
+    input.upload({raw, 5000.f, {}, w, h});
+    const std::vector<float> depth = downloaded(input.depth());
+
+    EXPECT_TRUE(std::isnan(depth[0])) << "no measurement";
+    EXPECT_TRUE(std::isnan(depth[1]));
+    EXPECT_FLOAT_EQ(depth[2], 0.0102f);
+    EXPECT_EQ(depth[3], 3.f);
+    EXPECT_TRUE(std::isnan(depth[4]));
+    // The same arithmetic as on the host, so that the conversion does not change the results
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const float metres = static_cast<float>(raw[i]) * (1.f / 5000.f);
+        if (metres > 0.01f && metres <= depthTruncation)
+            EXPECT_EQ(depth[i], metres) << i;
+        else
+            EXPECT_TRUE(std::isnan(depth[i])) << i;
+    }
+}
+
+TEST(InputFrame, ConvertsBgrToPlanarRgb)
+{
+    // Every byte value in every channel
+    const int w = 16, h = 16;
+    std::vector<std::uint8_t> bgr(3 * w * h);
+    for (size_t i = 0; i < w * h; ++i) {
+        bgr[3 * i] = static_cast<std::uint8_t>(i);                 // blue
+        bgr[3 * i + 1] = static_cast<std::uint8_t>(255 - i);       // green
+        bgr[3 * i + 2] = static_cast<std::uint8_t>((7 * i) % 256); // red
+    }
+
+    InputFrame input = makeInputFrame(camera(10.f, 8.f, 8.f, w, h), 3.f);
+    input.upload({std::vector<std::uint16_t>(w * h, 5000), 5000.f, bgr, w, h});
+    const std::vector<float> colors = downloaded(input.colors());
+
+    const size_t n = w * h;
+    for (size_t i = 0; i < n; ++i) {
+        EXPECT_EQ(colors[i], static_cast<float>(bgr[3 * i + 2]) * (1.f / 255.f)) << i;
+        EXPECT_EQ(colors[i + n], static_cast<float>(bgr[3 * i + 1]) * (1.f / 255.f)) << i;
+        EXPECT_EQ(colors[i + 2 * n], static_cast<float>(bgr[3 * i]) * (1.f / 255.f)) << i;
+    }
+    // Full intensity is exactly 1
+    EXPECT_EQ(colors[255 + 2 * n], 1.f);
+}
+
+TEST(InputFrame, AFrameWithoutColorsIsBlack)
+{
+    const int w = 8, h = 6;
+    const std::vector<std::uint16_t> raw(w * h, 5000);
+    InputFrame input = makeInputFrame(camera(10.f, 4.f, 3.f, w, h), 3.f);
+    input.upload({raw, 5000.f, std::vector<std::uint8_t>(3 * w * h, 200), w, h});
+    input.upload({raw, 5000.f, {}, w, h});
+    const std::vector<float> colors = downloaded(input.colors());
+    EXPECT_TRUE(std::ranges::all_of(colors, [](float c) { return c == 0.f; }));
+}
+
+TEST(SurfaceMeasurement, BackprojectsDepth)
 {
     const int w = 8, h = 6;
     std::vector<float> depthValues(w * h, 1.5f);
-    depthValues[0] = 0.f;        // no measurement
-    depthValues[1] = kNaN;
-    depthValues[2] = 5.f;        // beyond truncation
-    depthValues[3] = 0.005f;     // too close
+    depthValues[0] = kNaN;   // invalid
 
-    const cl::Buffer depth = bufferOf(depthValues);
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, w, h), {3.f, 0.3f});
-    measurement.compute(depth);
-    const std::vector<float> invalidated = downloaded(depth);
+    SurfaceMeasurement measurement = makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, w, h), 0.3f);
+    measurement.compute(bufferOf(depthValues));
     const std::vector<float> vertices = downloaded(measurement.vertices());
 
-    for (int i = 0; i < 4; ++i) {
-        EXPECT_TRUE(std::isnan(invalidated[i])) << i;
-        EXPECT_TRUE(std::isnan(at(vertices, i, w * h).z)) << i;
-    }
+    const Vec3 invalid = at(vertices, 0, w * h);
+    EXPECT_TRUE(std::isnan(invalid.x) && std::isnan(invalid.y) && std::isnan(invalid.z));
     for (int y = 0; y < h; ++y) {
-        for (int x = (y == 0 ? 4 : 0); x < w; ++x) {
+        for (int x = (y == 0 ? 1 : 0); x < w; ++x) {
             const Vec3 v = at(vertices, x + w * y, w * h);
             EXPECT_NEAR(v.x, (x - 4.f) / 10.f * 1.5f, 1e-5f);
             EXPECT_NEAR(v.y, (y - 3.f) / 10.f * 1.5f, 1e-5f);
@@ -191,7 +270,7 @@ TEST(SurfaceMeasurement, BackprojectsAndInvalidatesDepth)
 TEST(SurfaceMeasurement, NormalsOfPlanes)
 {
     const int w = 16, h = 12;
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(camera(20.f, 8.f, 6.f, w, h), {10.f, 0.3f});
+    SurfaceMeasurement measurement = makeSurfaceMeasurement(camera(20.f, 8.f, 6.f, w, h), 0.3f);
 
     // Plane z = a * x + c in camera coordinates, its normal is (-a, 0, 1) (pointing away from the camera)
     for (float a : {0.f, 0.5f, -0.8f}) {

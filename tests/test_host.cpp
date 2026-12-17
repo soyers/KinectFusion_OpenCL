@@ -81,30 +81,24 @@ TEST(PlanarImage, CentroidIgnoresInvalidVerticesAndHandlesEmptyMaps)
     EXPECT_EQ(origin, Eigen::Vector3f::Zero());
 }
 
-TEST(PlanarImage, LayerAndInterleaveAreInverseAndSwapChannelOrder)
+TEST(PlanarImage, InterleaveSwapsTheChannelOrder)
 {
+    // 5 x 7 pixels, planes in RGB order: red 0..34, green 100..134, blue 200..234
+    std::vector<float> planes(5 * 7 * 3);
+    for (size_t i = 0; i < planes.size(); ++i)
+        planes[i] = static_cast<float>(i / 35 * 100 + i % 35);
     cv::Mat img(5, 7, CV_32FC3);
-    cv::randu(img, cv::Scalar::all(0.f), cv::Scalar::all(1.f));
-    std::vector<float> planes(img.total() * 3);
-    layer(planes.data(), img);
+    interleave(img, planes.data());
 
-    // BGR pixel -> planes in RGB order
-    const cv::Vec3f px = img.at<cv::Vec3f>(2, 3);
-    const size_t pos = 3 + 7 * 2;
-    EXPECT_EQ(planes[pos], px[2]);
-    EXPECT_EQ(planes[pos + img.total()], px[1]);
-    EXPECT_EQ(planes[pos + 2 * img.total()], px[0]);
-
-    cv::Mat back(5, 7, CV_32FC3);
-    interleave(back, planes.data());
-    EXPECT_EQ(cv::norm(img, back, cv::NORM_INF), 0.0);
+    // Pixel (x 3, y 2) in BGR order
+    EXPECT_EQ(img.at<cv::Vec3f>(2, 3), cv::Vec3f(217.f, 117.f, 17.f));
 }
 
-TEST(PlanarImage, LayerRejectsNonFloatImages)
+TEST(PlanarImage, InterleaveRejectsNonFloatImages)
 {
     cv::Mat img(4, 4, CV_8UC1, cv::Scalar(1));
     std::vector<float> planes(16);
-    EXPECT_THROW(layer(planes.data(), img), std::invalid_argument);
+    EXPECT_THROW(interleave(img, planes.data()), std::invalid_argument);
 }
 
 // ------------------------------------------------------------------ TUM dataset reader
@@ -157,19 +151,27 @@ TEST_F(TumReaderTest, ParsesFramesSkippingCommentsBlankLinesAndCRLF)
     ASSERT_EQ(reader.size(), 2u);
     ASSERT_TRUE(reader.fetchData(0));
 
+    // The images as read, converted on the device
     const cv::Mat d = reader.currentDepth();
-    ASSERT_EQ(d.type(), CV_32FC1);
+    ASSERT_EQ(d.type(), CV_16UC1);
     EXPECT_EQ(d.cols, 6);
     EXPECT_EQ(d.rows, 4);
-    EXPECT_FLOAT_EQ(d.at<float>(2, 2), 1.f);
-    EXPECT_FLOAT_EQ(d.at<float>(1, 2), 2.f);
-    EXPECT_FLOAT_EQ(d.at<float>(0, 0), 0.f);
-
+    EXPECT_EQ(d.at<uint16_t>(1, 2), 10000);
     const cv::Mat c = reader.currentColor();
-    ASSERT_EQ(c.type(), CV_32FC3);
-    const cv::Vec3f px = c.at<cv::Vec3f>(1, 1);
-    EXPECT_FLOAT_EQ(px[0], 1.f);
-    EXPECT_NEAR(px[2], 0.2f, 1e-6f);
+    ASSERT_EQ(c.type(), CV_8UC3);
+    EXPECT_EQ(c.at<cv::Vec3b>(1, 1), cv::Vec3b(255, 0, 51));
+
+    const DepthFrameView frame = reader.currentFrame();
+    EXPECT_EQ(frame.width, 6);
+    EXPECT_EQ(frame.height, 4);
+    EXPECT_EQ(frame.depthScale, 5000.f);
+    ASSERT_EQ(frame.depth.size(), 24u);
+    EXPECT_EQ(frame.depth[2 * 6 + 2], 5000);   // 1 m
+    EXPECT_EQ(frame.depth[1 * 6 + 2], 10000);  // 2 m
+    EXPECT_EQ(frame.depth[0], 0);              // no measurement
+    ASSERT_EQ(frame.bgr.size(), 72u);
+    EXPECT_EQ(frame.bgr[3 * 7], 255);
+    EXPECT_EQ(frame.bgr[3 * 7 + 2], 51);
 
     Eigen::Matrix4f expected = Eigen::Matrix4f::Identity();
     expected.topLeftCorner<3, 3>() << 0, -1, 0,

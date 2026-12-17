@@ -1,5 +1,6 @@
-# The reconstruction library: depth maps, TSDF integration and raycasting on an OpenCL device. It
-# depends on OpenCL and Eigen only, image input and output are left to the application.
+# The reconstruction library: input conversion, depth maps, TSDF integration and raycasting on an
+# OpenCL device. It depends on OpenCL and Eigen only, reading and showing images is left to the
+# application.
 add_library(kinfu STATIC
     camera.cpp
     gpu/buffer.cpp
@@ -9,6 +10,7 @@ add_library(kinfu STATIC
     gpu/launch.cpp
     gpu/program.cpp
     gpu/stopwatch.cpp
+    input_frame.cpp
     raycaster.cpp
     surface_measurement.cpp
     tsdf_volume.cpp
@@ -19,6 +21,7 @@ target_include_directories(kinfu PUBLIC include PRIVATE ${CMAKE_CURRENT_SOURCE_D
 # library, so that programs using it need no files of the source tree.
 kinfu_embed_kernels(kinfu NAMESPACE kinfu::kernels SOURCES
     kernels/common.cl
+    kernels/input_frame.cl
     kernels/normal_map.cl
     kernels/raycast_volume.cl
     kernels/tsdf_integration.cl

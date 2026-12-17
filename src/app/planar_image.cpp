@@ -17,17 +17,6 @@ void requireContinuousFloatImage(const cv::Mat& image, const char* function)
 
 } // namespace
 
-void layer(float* dst, const cv::Mat& src)
-{
-    requireContinuousFloatImage(src, "layer");
-    const float* pixels = reinterpret_cast<const float*>(src.data);
-    const std::size_t pixelCount = src.total();
-    const std::size_t channels = static_cast<std::size_t>(src.channels());
-    for (std::size_t c = 0; c < channels; ++c)
-        for (std::size_t i = 0; i < pixelCount; ++i)
-            dst[i + pixelCount * c] = pixels[channels * i + channels - 1 - c];
-}
-
 void interleave(cv::Mat& dst, const float* src)
 {
     requireContinuousFloatImage(dst, "interleave");

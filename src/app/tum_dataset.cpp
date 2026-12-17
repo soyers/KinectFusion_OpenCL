@@ -1,5 +1,6 @@
 #include "tum_dataset.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -74,7 +75,7 @@ bool TumDataset::fetchData(std::size_t lineNumber)
     if (depthImg.channels() != 1 || depthImg.depth() != CV_16U)
         throw std::runtime_error("Depth image " + depthPath + " must be a single channel 16 bit image");
 
-    //Load Color image and scale to [0..1]
+    //Load Color image
     const std::string colorPath = joinPath(inputFolder, parts[11]);
     cv::Mat colorImg = cv::imread(colorPath, cv::IMREAD_COLOR);
     if (colorImg.empty())
@@ -93,8 +94,8 @@ bool TumDataset::fetchData(std::size_t lineNumber)
     pose.topLeftCorner<3, 3>() = rotation.toRotationMatrix();
     pose.topRightCorner<3, 1>() = Eigen::Vector3f(std::stof(parts[1]), std::stof(parts[2]), std::stof(parts[3]));
 
-    depthImg.convertTo(currDepth, CV_32FC1, (1.0 / 5000.0));
-    colorImg.convertTo(currColor, CV_32FC3, 1.0f / 255.0f);
+    currDepth = depthImg;
+    currColor = colorImg;
     currPos = pose;
     currDepthTimestamp = parts[8];
 
@@ -120,6 +121,15 @@ cv::Mat TumDataset::currentColor()
 {
     checkFrameLoaded();
     return currColor;
+}
+
+DepthFrameView TumDataset::currentFrame()
+{
+    checkFrameLoaded();
+    // imread returns continuous images
+    const std::size_t pixels = currDepth.total();
+    return {{currDepth.ptr<std::uint16_t>(), pixels}, kDepthScale, {currColor.ptr<std::uint8_t>(), 3 * pixels},
+            currDepth.cols, currDepth.rows};
 }
 
 Eigen::Matrix4f TumDataset::currentPos()

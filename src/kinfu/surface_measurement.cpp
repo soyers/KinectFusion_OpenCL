@@ -17,12 +17,11 @@
 namespace kinfu {
 namespace {
 
-const SurfaceMeasurementSettings& validated(const SurfaceMeasurementSettings& settings)
+float validatedTruncation(float derivativeTruncation)
 {
-    const auto positiveAndFinite = [](float value) { return value > 0.f && std::isfinite(value); };
-    if (!positiveAndFinite(settings.depthTruncation) || !positiveAndFinite(settings.derivativeTruncation))
-        throw std::invalid_argument("SurfaceMeasurement: the truncations must be positive and finite");
-    return settings;
+    if (!(derivativeTruncation > 0.f && std::isfinite(derivativeTruncation)))
+        throw std::invalid_argument("SurfaceMeasurement: the derivative truncation must be positive and finite");
+    return derivativeTruncation;
 }
 
 } // namespace
@@ -35,10 +34,10 @@ cl::Program SurfaceMeasurement::buildProgram(const cl::Context& context, const c
 }
 
 SurfaceMeasurement::SurfaceMeasurement(const cl::Context& context, cl::CommandQueue queue, const cl::Program& program,
-                                       const Intrinsics& intrinsics, const SurfaceMeasurementSettings& settings)
+                                       const Intrinsics& intrinsics, float derivativeTruncation)
 try : queue_(std::move(queue)),
       intrinsics_(validated(intrinsics)),
-      settings_(validated(settings)),
+      derivativeTruncation_(validatedTruncation(derivativeTruncation)),
       inverseCameraMatrix_(gpu::toFloat16(Eigen::Matrix3f(cameraMatrix(intrinsics).inverse()))),
       vertexMap_(program, "vertex_map"),
       normalMap_(program, "normal_map"),
@@ -60,9 +59,9 @@ void SurfaceMeasurement::compute(const cl::Buffer& depth)
     const auto height = static_cast<cl_uint>(intrinsics_.height);
     try {
         vertexMap_(gpu::overGrid(queue_, intrinsics_.width, intrinsics_.height), vertices_, depth,
-                   inverseCameraMatrix_, settings_.depthTruncation, width, height);
+                   inverseCameraMatrix_, width, height);
         normalMap_(gpu::overGrid(queue_, intrinsics_.width, intrinsics_.height), normals_, vertices_,
-                   settings_.derivativeTruncation, width, height);
+                   derivativeTruncation_, width, height);
     } catch (const cl::Error& error) {
         gpu::rethrow("computing the vertex and normal maps", error);
     }

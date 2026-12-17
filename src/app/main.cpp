@@ -18,6 +18,7 @@
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/device.hpp"
 #include "kinfu/gpu/stopwatch.hpp"
+#include "kinfu/input_frame.hpp"
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/raycaster.hpp"
 #include "kinfu/surface_measurement.hpp"
@@ -106,7 +107,8 @@ int run(int argc, char * argv[])
 
         //load first frame to determine width and height of our images and initial pose
         benchProvider.fetchData(0);
-        const Intrinsics intrinsics = fr1Camera(benchProvider.currentDepth().cols, benchProvider.currentDepth().rows);
+        const DepthFrameView firstFrame = benchProvider.currentFrame();
+        const Intrinsics intrinsics = fr1Camera(firstFrame.width, firstFrame.height);
         const int w = intrinsics.width;
         const int h = intrinsics.height;
         const std::size_t pixels = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
@@ -125,29 +127,30 @@ int run(int argc, char * argv[])
             initialPoseInv = initialPose.inverse();
         }
 
-        //Components of the reconstruction and the buffers of the input frame
+        //Components of the reconstruction
+        InputFrame input(context, queue, InputFrame::buildProgram(context, device.device()), intrinsics,
+                         paramProv.depthTruncation());
         SurfaceMeasurement surfaceMeasurement(context, queue,
                                               SurfaceMeasurement::buildProgram(context, device.device()), intrinsics,
-                                              {paramProv.depthTruncation(), paramProv.normalDerivTrunc()});
+                                              paramProv.normalDerivTrunc());
         const TsdfSettings tsdfSettings{static_cast<int>(paramProv.volumeRes()), paramProv.volumeSize(),
                                         paramProv.tsdfMaxTrunc(), paramProv.tsdfMinTrunc(), paramProv.tsdfMaxWeight()};
         TsdfVolume tsdfInstance(context, queue, TsdfVolume::buildProgram(context, device.device()), tsdfSettings);
         Raycaster rc(context, queue, Raycaster::buildProgram(context, device.device()), intrinsics);
-        const cl::Buffer depth = gpu::createBuffer(context, CL_MEM_READ_WRITE, sizeof(float) * pixels, "the depth image");
-        const cl::Buffer colorImage =
-            gpu::createBuffer(context, CL_MEM_READ_ONLY, 3 * sizeof(float) * pixels, "the color image");
-        std::vector<float> hostDepth(pixels);
-        std::vector<float> hostColors(3 * pixels);
         std::vector<float> hostMap(3 * pixels);
 
         //Fuse every frame into TSDF
         Eigen::Matrix4f centroidTrans = Eigen::Matrix4f(Eigen::Matrix4f::Identity());
 
-        //Define variables for icp
+        //Depth of the frame in metres with NaN where it is invalid, the model prediction of the
+        //previous frame for the ICP, and the next image for the ICP
+        cv::Mat measuredDepth(h, w, CV_32FC1);
         cv::Mat raycastDepth(h, w, CV_32FC1);
         cv::Mat raycastColor(h, w, CV_32FC3);
-        cv::Mat nextDepth(h, w, CV_32FC1);
-        cv::Mat nextColor(h, w, CV_32FC3);
+        cv::Mat nextGray;
+        const auto downloadDepth = [&queue, pixels](const cl::Buffer& buffer, cv::Mat& image) {
+            gpu::download(queue, buffer, std::span<float>(image.ptr<float>(), pixels));
+        };
 
         //Define maximum number of frames
         std::size_t maxNumFrames = benchProvider.size();
@@ -173,17 +176,8 @@ int run(int argc, char * argv[])
 
             //Fetch current frame
             benchProvider.fetchData(frameNumber);
-            if (benchProvider.currentDepth().cols != w || benchProvider.currentDepth().rows != h)
-                throw std::runtime_error("All frames of a sequence must have the same size");
-
-            //Copy depth and color to buffer
-            layer(hostDepth.data(), benchProvider.currentDepth());
-            gpu::upload(queue, depth, std::span<const float>(hostDepth));
-            layer(hostColors.data(), benchProvider.currentColor());
-            gpu::upload(queue, colorImage, std::span<const float>(hostColors));
-
-            //Vertex and normal map, sets invalid depth to nan which is needed by ICP algorithm in OpenCV
-            surfaceMeasurement.compute(depth);
+            input.upload(benchProvider.currentFrame());
+            surfaceMeasurement.compute(input.depth());
 
             //Calculate centroid of first frame fo center volume around desired object
             if (frameNumber == 0) {
@@ -198,15 +192,14 @@ int run(int argc, char * argv[])
             if (paramProv.isUseICP())
             {
                 icpTime.start();
-                //Depth with nan for invalid values
-                gpu::download(queue, depth, std::span<float>(hostDepth));
-                interleave(nextDepth, hostDepth.data());
+                //Depth with nan for invalid values, as the ICP of OpenCV expects it
+                downloadDepth(input.depth(), measuredDepth);
 
-                cv::cvtColor(benchProvider.currentColor(), nextColor, cv::COLOR_BGR2GRAY);
+                cv::cvtColor(benchProvider.currentColor(), nextGray, cv::COLOR_BGR2GRAY);
                 //Approximate new pose using ICP
                 if (frameNumber > 0)
                 {
-                    tracked = icpInstance.calculateTransform(raycastColor, raycastDepth, nextColor, nextDepth);
+                    tracked = icpInstance.calculateTransform(raycastColor, raycastDepth, nextGray, measuredDepth);
                 }
 
                 pose = icpInstance.getCurrPos();
@@ -214,6 +207,7 @@ int run(int argc, char * argv[])
             }
             else
             {
+                downloadDepth(input.depth(), measuredDepth);
                 pose = initialPoseInv * benchProvider.currentPos();
             }
 
@@ -227,7 +221,7 @@ int run(int argc, char * argv[])
             if (tracked)
             {
                 tsdfIntegrationTime.start();
-                tsdfInstance.integrate(depth, colorImage, intrinsics, trans);
+                tsdfInstance.integrate(input.depth(), input.colors(), intrinsics, trans);
                 tsdfIntegrationMilliseconds = tsdfIntegrationTime.elapsedMilliseconds();
 
                 raycastTime.start();
@@ -235,13 +229,12 @@ int run(int argc, char * argv[])
                 raycastMilliseconds = raycastTime.elapsedMilliseconds();
 
                 //Set raycast depth and color for the next frame (model prediction for ICP)
-                gpu::download(queue, rc.depth(), std::span<float>(hostDepth));
-                interleave(raycastDepth, hostDepth.data());
-                gpu::download(queue, rc.colors(), std::span<float>(hostColors));
-                interleave(raycastColor, hostColors.data());
+                downloadDepth(rc.depth(), raycastDepth);
+                gpu::download(queue, rc.colors(), std::span<float>(hostMap));
+                interleave(raycastColor, hostMap.data());
 
                 //Report how well the model predicted from the current pose explains the measured depth
-                const ModelAgreement agreement = modelAgreement(benchProvider.currentDepth(), raycastDepth, paramProv.depthTruncation());
+                const ModelAgreement agreement = modelAgreement(measuredDepth, raycastDepth, paramProv.depthTruncation());
                 //8 significant digits, so that comparisons of runs are not limited by the printed precision
                 std::ostringstream agreementLine;
                 agreementLine << std::setprecision(8)
@@ -274,7 +267,7 @@ int run(int argc, char * argv[])
 
                 displayImage(raycastDepth, "Raycast Depth", 100+w, 50+h);
 
-                displayImage(benchProvider.currentDepth(), "Depth", 100+w*2, 50+h);
+                displayImage(measuredDepth, "Depth", 100+w*2, 50+h);
                 updateWindows(FRAME_TIME);
             }
 

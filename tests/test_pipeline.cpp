@@ -1,8 +1,8 @@
 // Integration tests: fusion of several frames of an analytic scene and ICP pose estimation.
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
-#include <span>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -18,7 +18,6 @@ namespace kinfu::test {
 
 using app::CpuIcp;
 using app::interleave;
-using app::layer;
 
 namespace
 {
@@ -35,30 +34,30 @@ struct FusionFixture
     int volumeRes = 128;
     float trunc = 0.05f;
 
-    cl::Buffer depth = gpu::createBuffer(testContext(), CL_MEM_READ_WRITE, sizeof(float) * pixels, "the depth image");
-    cl::Buffer color = gpu::createBuffer(testContext(), CL_MEM_READ_ONLY, 3 * sizeof(float) * pixels, "the colors");
-    std::vector<float> hostDepth = std::vector<float>(pixels);
-    std::vector<float> hostColor = std::vector<float>(3 * pixels);
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(intrinsics, {5.f, 0.3f});
+    InputFrame input = makeInputFrame(intrinsics, 5.f);
+    SurfaceMeasurement measurement = makeSurfaceMeasurement(intrinsics, 0.3f);
     TsdfVolume volume = makeTsdfVolume({volumeRes, volumeSize, trunc, trunc, 64.f});
     Raycaster rc = makeRaycaster(intrinsics);
 
     float voxelSize() const { return volumeSize / volumeRes; }
 
-    // Uploads a rendered frame and computes its vertex and normal map
+    // Uploads a rendered frame as a sensor delivers it, 16-bit depth in units of 1 / 5000 m and
+    // 8-bit colors, and computes its vertex and normal map
     void upload(const synthetic::Rendering& r)
     {
-        layer(hostDepth.data(), r.depth);
-        gpu::upload(testQueue(), depth, std::span<const float>(hostDepth));
-        layer(hostColor.data(), r.color);
-        gpu::upload(testQueue(), color, std::span<const float>(hostColor));
-        measurement.compute(depth);
+        cv::Mat depth = r.depth.clone();
+        cv::patchNaNs(depth, 0.);
+        cv::Mat rawDepth, bgr;
+        depth.convertTo(rawDepth, CV_16U, 5000.);
+        r.color.convertTo(bgr, CV_8U, 255.);
+        input.upload({{rawDepth.ptr<std::uint16_t>(), pixels}, 5000.f, {bgr.ptr<std::uint8_t>(), 3 * pixels}, w, h});
+        measurement.compute(input.depth());
     }
 
     void integrate(const Eigen::Matrix4f& pose)
     {
         upload(synthetic::render(scene, intr, pose));
-        volume.integrate(depth, color, intrinsics, pose);
+        volume.integrate(input.depth(), input.colors(), intrinsics, pose);
     }
 
     // True if the surface seen at pixel (u, v) lies well inside the volume
