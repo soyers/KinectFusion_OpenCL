@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs KinectFusion_OpenCL on a pinned frame set of a TUM RGB-D sequence with the fixed
+# Runs kinect_fusion on a pinned frame set of a TUM RGB-D sequence with the fixed
 # parameters of the benchmarks and evaluates the run (see docs/benchmarks.md).
 #
 #   tools/benchmark.sh [options] <dataset dir> <frame set> <output dir>
@@ -90,7 +90,7 @@ if [ "$baseline" = yes ]; then
     fi
 fi
 
-executable="$build_dir/KinectFusion_OpenCL"
+executable="$build_dir/kinect_fusion"
 evaluate="$build_dir/tools/kinfu_evaluate_trajectory"
 for file in "$executable" "$evaluate"; do
     [ -x "$file" ] || { echo "$file not found, build the project first" >&2; exit 1; }

@@ -220,7 +220,7 @@ namespace
 {
 paramProvider parse(std::vector<std::string> args)
 {
-    args.insert(args.begin(), "KinectFusion_OpenCL");
+    args.insert(args.begin(), "kinect_fusion");
     std::vector<const char*> argv;
     for (const std::string& a : args) argv.push_back(a.c_str());
     return paramProvider((int)argv.size(), argv.data());

@@ -31,7 +31,7 @@ The build configurations are CMake presets ([CMakePresets.json](CMakePresets.jso
 
     cmake --preset release
     cmake --build --preset release
-    ./build/release/KinectFusion_OpenCL
+    ./build/release/kinect_fusion
 
 | Preset          | Configuration                                                        |
 |-----------------|----------------------------------------------------------------------|

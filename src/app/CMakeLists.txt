@@ -22,7 +22,7 @@ target_link_libraries(kinfu_app PUBLIC
     opencv_rgbd
 )
 
-add_executable(KinectFusion_OpenCL main.cpp)
-target_link_libraries(KinectFusion_OpenCL PRIVATE kinfu_app)
+add_executable(kinect_fusion main.cpp)
+target_link_libraries(kinect_fusion PRIVATE kinfu_app)
 # In the root of the build directory, where the scripts and the documentation expect it
-set_target_properties(KinectFusion_OpenCL PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+set_target_properties(kinect_fusion PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

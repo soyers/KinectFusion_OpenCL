@@ -1,4 +1,4 @@
-# Runs the KinectFusion_OpenCL executable on a dataset and checks
+# Runs kinect_fusion on a dataset and checks
 # - that tracking fails exactly for the frames in TRACKING_FAILURES (default: none), and that
 #   these frames keep the pose of the previous frame and are not fused,
 # - the reported model quality of the last frame,
@@ -37,7 +37,7 @@ if(errors)
     message("stderr:\n${errors}")
 endif()
 if(NOT result EQUAL 0)
-    message(FATAL_ERROR "KinectFusion_OpenCL failed with exit code ${result}")
+    message(FATAL_ERROR "kinect_fusion failed with exit code ${result}")
 endif()
 
 # One model agreement line per frame

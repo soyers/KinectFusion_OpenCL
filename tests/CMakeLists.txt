@@ -45,12 +45,12 @@ set_tests_properties(e2e.generate_untrackable_dataset PROPERTIES FIXTURES_SETUP 
 # PASS_REGULAR_EXPRESSION, so the tests below fail on the report itself.
 set(SANITIZER_REPORT "ERROR: [A-Za-z]+Sanitizer|runtime error:")
 
-add_test(NAME e2e.help COMMAND KinectFusion_OpenCL --help)
+add_test(NAME e2e.help COMMAND kinect_fusion --help)
 set_tests_properties(e2e.help PROPERTIES PASS_REGULAR_EXPRESSION "--use-icp" FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}" LABELS e2e)
 
 # Checks the error message instead of WILL_FAIL, which would also pass a run aborted by a
 # sanitizer. main prints the message only right before it returns 1.
-add_test(NAME e2e.missing_dataset_fails COMMAND KinectFusion_OpenCL --headless --input ${CMAKE_CURRENT_BINARY_DIR}/does_not_exist)
+add_test(NAME e2e.missing_dataset_fails COMMAND kinect_fusion --headless --input ${CMAKE_CURRENT_BINARY_DIR}/does_not_exist)
 set_tests_properties(e2e.missing_dataset_fails PROPERTIES
     PASS_REGULAR_EXPRESSION "Error: Unable to read input file" FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}" LABELS e2e)
 
@@ -69,7 +69,7 @@ function(add_e2e_test name)
     endif()
     add_test(NAME e2e.${name}
         COMMAND ${CMAKE_COMMAND}
-            -DEXE=$<TARGET_FILE:KinectFusion_OpenCL>
+            -DEXE=$<TARGET_FILE:kinect_fusion>
             -DEVALUATE=$<TARGET_FILE:kinfu_evaluate_trajectory>
             -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/${arg_DATASET}
             -DUSE_ICP=${arg_USE_ICP}
@@ -100,7 +100,7 @@ add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1
 # A copy of the executable runs anywhere, the OpenCL programs are compiled into it
 add_test(NAME e2e.relocated_executable
     COMMAND ${CMAKE_COMMAND}
-        -DEXE=$<TARGET_FILE:KinectFusion_OpenCL>
+        -DEXE=$<TARGET_FILE:kinect_fusion>
         -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum
         -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/e2e_relocated_executable
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_relocated.cmake)
