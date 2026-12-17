@@ -40,12 +40,12 @@ try : queue_(std::move(queue)),
     gpu::rethrow("setting up the raycaster", error);
 }
 
-void Raycaster::raycast(const TsdfVolume& volume, const Eigen::Matrix4f& T_volume_camera)
+void Raycaster::raycast(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera)
 try {
     const TsdfSettings& settings = volume.settings();
     raycast_(gpu::overGrid(queue_, intrinsics_.width, intrinsics_.height), vertices_, normals_, depth_, colors_,
              volume.colors(), volume.values(), inverseCameraMatrix_, gpu::toFloat16(T_volume_camera),
-             gpu::toFloat16(Eigen::Matrix4f(T_volume_camera.inverse())), static_cast<cl_uint>(intrinsics_.width),
+             gpu::toFloat16(T_volume_camera.inverse()), static_cast<cl_uint>(intrinsics_.width),
              static_cast<cl_uint>(intrinsics_.height), static_cast<cl_uint>(settings.resolution), settings.size);
 } catch (const cl::Error& error) {
     gpu::rethrow("raycasting the TSDF volume", error);

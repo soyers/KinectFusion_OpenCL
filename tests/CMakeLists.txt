@@ -2,7 +2,7 @@ find_package(GTest REQUIRED)
 include(GoogleTest)
 
 # Host only unit tests
-add_executable(kinfu_host_tests test_host.cpp)
+add_executable(kinfu_host_tests test_host.cpp test_pose.cpp)
 target_link_libraries(kinfu_host_tests PRIVATE kinfu_app GTest::gtest_main)
 gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 60 LABELS host)
 
@@ -97,11 +97,12 @@ function(add_e2e_test name)
     set_tests_properties(e2e.${name} PROPERTIES FIXTURES_REQUIRED ${arg_DATASET} TIMEOUT 600 LABELS e2e)
 endfunction()
 
-# Limits with a margin over the values measured with PoCL. In ground truth mode the poses are only
-# rounded to float (ATE 6e-8 m, RPE 1.1e-7 m and 1.8e-6 degrees). The ICP tracks the noise-free
-# sequence with an ATE of 7.4e-5 m and an RPE of 8.8e-5 m and 0.063 degrees (7.4e-5 m, 9.7e-5 m and
-# 0.060 degrees on the sequence with an untrackable frame).
-add_e2e_test(groundtruth DATASET synthetic_tum USE_ICP 0 MAX_ATE 1e-6 MAX_RPE_TRANSLATION 1e-6 MAX_RPE_ROTATION 1e-4 GOLDEN)
+# Limits with a margin over the values measured with PoCL. In ground truth mode the poses are the
+# ground truth up to the rounding of double (ATE 4.1e-13 m, RPE 1.7e-16 m and 3.4e-14 degrees);
+# poses rounded to float on their way would give an ATE of about 6e-8 m. The ICP tracks the
+# noise-free sequence with an ATE of 7.4e-5 m and an RPE of 8.8e-5 m and 0.063 degrees (7.4e-5 m,
+# 9.7e-5 m and 0.060 degrees on the sequence with an untrackable frame).
+add_e2e_test(groundtruth DATASET synthetic_tum USE_ICP 0 MAX_ATE 1e-9 MAX_RPE_TRANSLATION 1e-9 MAX_RPE_ROTATION 1e-7 GOLDEN)
 add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 GOLDEN)
 # A frame whose tracking fails must not be fused, the following frames are tracked as before
 add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1

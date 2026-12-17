@@ -3,7 +3,7 @@
 #include <string_view>
 
 #include <CL/opencl.hpp>
-#include <Eigen/Core>
+#include <Eigen/Geometry>
 
 #include "kinfu/intrinsics.hpp"
 
@@ -44,7 +44,7 @@ public:
     // Fuses a depth image in metres (NaN where invalid) and its colors (planar RGB in [0, 1]),
     // seen by a camera with intrinsics at the pose T_volume_camera.
     void integrate(const cl::Buffer& depth, const cl::Buffer& colors, const Intrinsics& intrinsics,
-                   const Eigen::Matrix4f& T_volume_camera);
+                   const Eigen::Isometry3d& T_volume_camera);
 
     [[nodiscard]] const TsdfSettings& settings() const { return settings_; }
     [[nodiscard]] const cl::Buffer& values() const { return values_; }

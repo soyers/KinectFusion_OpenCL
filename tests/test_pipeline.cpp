@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
+#include <optional>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -57,7 +59,7 @@ struct FusionFixture
     void integrate(const Eigen::Matrix4f& pose)
     {
         upload(synthetic::render(scene, intr, pose));
-        volume.integrate(input.depth(), input.colors(), intrinsics, pose);
+        volume.integrate(input.depth(), input.colors(), intrinsics, Eigen::Isometry3d(pose.cast<double>()));
     }
 
     // True if the surface seen at pixel (u, v) lies well inside the volume
@@ -85,7 +87,7 @@ Comparison compareWithGroundTruth(FusionFixture& f, const Eigen::Matrix4f& pose)
     const synthetic::Rendering truth = synthetic::render(f.scene, f.intr, pose);
     f.upload(truth);   // normal map of the ground truth depth for comparison
     const std::vector<float> tn = gpu::download<float>(testQueue(), f.measurement.normals());
-    f.rc.raycast(f.volume, pose);
+    f.rc.raycast(f.volume, Eigen::Isometry3d(pose.cast<double>()));
     const std::vector<float> raycastDepth = gpu::download<float>(testQueue(), f.rc.depth());
     const std::vector<float> rn = gpu::download<float>(testQueue(), f.rc.normals());
     cv::Mat raycastColor(f.h, f.w, CV_32FC3);
@@ -173,26 +175,26 @@ TEST(Pipeline, IcpRecoversSmallCameraMotion)
     cv::Mat nextGray;
     cv::cvtColor(next.color, nextGray, cv::COLOR_BGR2GRAY);
 
-    CpuIcp tracker(3.f, intr.matrix());
-    ASSERT_TRUE(tracker.calculateTransform(prev.color, prev.depth, nextGray, next.depth));
+    const CpuIcp tracker({intr.fx, intr.fy, intr.cx, intr.cy, intr.width, intr.height}, 3.f);
+    const std::optional<Eigen::Isometry3d> estimated = tracker.estimateMotion(prev.color, prev.depth, nextGray, next.depth);
+    ASSERT_TRUE(estimated.has_value());
 
-    const Eigen::Matrix4f estimated = tracker.getCurrPos();
-    const Eigen::Vector3f translationError = estimated.topRightCorner<3, 1>() - motion.topRightCorner<3, 1>();
-    const Eigen::AngleAxisf rotationError(Eigen::Matrix3f(estimated.topLeftCorner<3, 3>() * motion.topLeftCorner<3, 3>().transpose()));
-    EXPECT_LT(translationError.norm(), 0.002f) << "estimated\n" << estimated << "\nexpected\n" << motion;
-    EXPECT_LT(std::fabs(rotationError.angle()) * 180.f / 3.14159265f, 0.2f);
+    const Eigen::Isometry3d expected(motion.cast<double>());
+    const Eigen::Vector3d translationError = estimated->translation() - expected.translation();
+    const Eigen::AngleAxisd rotationError(estimated->linear() * expected.linear().transpose());
+    EXPECT_LT(translationError.norm(), 0.002) << "estimated\n" << estimated->matrix() << "\nexpected\n" << motion;
+    EXPECT_LT(std::fabs(rotationError.angle()) * 180. / std::numbers::pi, 0.2);
 }
 
-TEST(Pipeline, IcpFailureKeepsPose)
+TEST(Pipeline, IcpFailsWithoutValidDepth)
 {
     const synthetic::Intrinsics intr = synthetic::Intrinsics::tum().scaled(4);
     const synthetic::Rendering prev = synthetic::render(synthetic::defaultScene(), intr, synthetic::trajectory(2)[0]);
     cv::Mat invalid(intr.height, intr.width, CV_32FC1, cv::Scalar(kNaN));
     cv::Mat gray(intr.height, intr.width, CV_32FC1, cv::Scalar(0.f));
 
-    CpuIcp tracker(3.f, intr.matrix());
-    EXPECT_FALSE(tracker.calculateTransform(prev.color, prev.depth, gray, invalid));
-    EXPECT_TRUE(tracker.getCurrPos().isApprox(Eigen::Matrix4f::Identity()));
+    const CpuIcp tracker({intr.fx, intr.fy, intr.cx, intr.cy, intr.width, intr.height}, 3.f);
+    EXPECT_FALSE(tracker.estimateMotion(prev.color, prev.depth, gray, invalid).has_value());
 }
 
 } // namespace kinfu::test

@@ -71,14 +71,10 @@ TEST(PlanarImage, CentroidIgnoresInvalidVerticesAndHandlesEmptyMaps)
         2.f, 4.f, kNaN, 0.f,
         5.f, 7.f, kNaN, kNaN,
     };
-    const Eigen::Vector3f c = calculateCentroid(vertices.data(), w, h);
-    EXPECT_FLOAT_EQ(c.x(), 2.f);
-    EXPECT_FLOAT_EQ(c.y(), 3.f);
-    EXPECT_FLOAT_EQ(c.z(), 6.f);
+    EXPECT_EQ(calculateCentroid(vertices.data(), w, h), Eigen::Vector3d(2., 3., 6.));
 
     std::vector<float> invalid(w * h * 3, kNaN);
-    const Eigen::Vector3f origin = calculateCentroid(invalid.data(), w, h);
-    EXPECT_EQ(origin, Eigen::Vector3f::Zero());
+    EXPECT_EQ(calculateCentroid(invalid.data(), w, h), Eigen::Vector3d::Zero());
 }
 
 TEST(PlanarImage, InterleaveSwapsTheChannelOrder)
@@ -188,12 +184,12 @@ TEST_F(TumDatasetTest, ParsesFramesSkippingCommentsBlankLinesAndCRLF)
     EXPECT_EQ(view.bgr[3 * 7], 255);
     EXPECT_EQ(view.bgr[3 * 7 + 2], 51);
 
-    Eigen::Matrix4f expected = Eigen::Matrix4f::Identity();
-    expected.topLeftCorner<3, 3>() << 0, -1, 0,
-                                      1, 0, 0,
-                                      0, 0, 1;
-    expected.topRightCorner<3, 1>() << 1, 2, 3;
-    EXPECT_TRUE(frame.T_world_camera.isApprox(expected, 1e-5f)) << frame.T_world_camera;
+    Eigen::Isometry3d expected = Eigen::Isometry3d::Identity();
+    expected.linear() << 0, -1, 0,
+                         1, 0, 0,
+                         0, 0, 1;
+    expected.translation() << 1, 2, 3;
+    EXPECT_TRUE(frame.T_world_camera.isApprox(expected, 1e-6)) << frame.T_world_camera.matrix();
     EXPECT_EQ(frame.depthTimestamp, "1305031102.160407");
 
     EXPECT_EQ(dataset.frame(1).depthTimestamp, "2.1");
@@ -217,14 +213,14 @@ TEST_F(TumDatasetTest, RejectsMalformedLines)
               "Malformed line 1 of " + path + ": \"-nan\" is not a finite number");
     EXPECT_EQ(errorOf("1.0 0 0 0 0 0 0 infinity 1.1 depth/0.png 1.2 rgb/0.png\n"),
               "Malformed line 1 of " + path + ": \"infinity\" is not a finite number");
-    EXPECT_EQ(errorOf("1.0 0 0 0 1e20 0 0 1e20 1.1 depth/0.png 1.2 rgb/0.png\n"),
+    EXPECT_EQ(errorOf("1.0 0 0 0 1e200 0 0 1e200 1.1 depth/0.png 1.2 rgb/0.png\n"),
               "Malformed line 1 of " + path + ": the rotation quaternion is too long to be normalized");
     // A long quaternion whose squared norm does not overflow: the rotation by 90 degrees about z
-    writeAssoc("1.0 0 0 0 0 0 1e18 1e18 1.1 depth/0.png 1.2 rgb/0.png\n");
-    Eigen::Matrix3f expected;
-    expected << 0.f, -1.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f;
-    const Eigen::Matrix3f rotation = TumDataset(dir, "assoc.txt").frame(0).T_world_camera.topLeftCorner<3, 3>();
-    EXPECT_TRUE(rotation.isApprox(expected, 1e-6f)) << rotation;
+    writeAssoc("1.0 0 0 0 0 0 1e150 1e150 1.1 depth/0.png 1.2 rgb/0.png\n");
+    Eigen::Matrix3d expected;
+    expected << 0., -1., 0., 1., 0., 0., 0., 0., 1.;
+    const Eigen::Matrix3d rotation = TumDataset(dir, "assoc.txt").frame(0).T_world_camera.linear();
+    EXPECT_TRUE(rotation.isApprox(expected, 1e-12)) << rotation;
 }
 
 TEST_F(TumDatasetTest, RejectsMissingImagesAndFramesBeyondTheEnd)

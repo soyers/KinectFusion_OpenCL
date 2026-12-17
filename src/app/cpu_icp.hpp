@@ -1,26 +1,32 @@
 #pragma once
 
-#include <Eigen/Core>
+#include <optional>
+
+#include <Eigen/Geometry>
 #include <opencv2/core.hpp>
 #include <opencv2/rgbd.hpp>
 
+#include "kinfu/intrinsics.hpp"
+
 namespace kinfu::app {
 
-// Tracks the camera with the ICP odometry of OpenCV (rgbd module of opencv_contrib)
-class CpuIcp
-{
-    private:
-        cv::Mat cameraMatrix;
-        cv::Ptr<cv::rgbd::ICPOdometry> cvICP;
-        Eigen::Matrix4f currentPos;
-    public:
-        CpuIcp(float depthTrunc, Eigen::Matrix3f k);
-        // Estimates the motion from the previous frame (model prediction) to the next frame and
-        // accumulates it into the current pose. Depth maps are CV_32FC1 in meters with NaN for
-        // invalid pixels. Returns false and keeps the pose unchanged if the alignment fails.
-        bool calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth);
-        Eigen::Matrix4f getCurrPos();
-        ~CpuIcp();
+// Estimates the motion of the camera between two depth images with the ICP odometry of OpenCV (rgbd
+// module of opencv_contrib), on the CPU.
+class CpuIcp {
+public:
+    // Depths beyond maxDepth [m] are not used
+    CpuIcp(const Intrinsics& intrinsics, float maxDepth);
+
+    // The pose of the current camera relative to the previous one, T_previous_current, or nothing if
+    // the alignment fails. The depth images are CV_32FC1 in metres with NaN where invalid, the
+    // previous one is usually the model predicted from the previous pose.
+    [[nodiscard]] std::optional<Eigen::Isometry3d> estimateMotion(const cv::Mat& previousImage,
+                                                                  const cv::Mat& previousDepth,
+                                                                  const cv::Mat& currentImage,
+                                                                  const cv::Mat& currentDepth) const;
+
+private:
+    cv::Ptr<cv::rgbd::ICPOdometry> odometry_;
 };
 
 } // namespace kinfu::app

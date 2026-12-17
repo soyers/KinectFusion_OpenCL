@@ -2,71 +2,40 @@
 
 #include <iostream>
 
-#include <Eigen/Core>
 #include <opencv2/core/eigen.hpp>
 
 namespace kinfu::app {
 
-CpuIcp::CpuIcp(float depthTrunc, Eigen::Matrix3f k) : currentPos(Eigen::Matrix4f::Identity())
+CpuIcp::CpuIcp(const Intrinsics& intrinsics, float maxDepth)
+    : odometry_(cv::rgbd::ICPOdometry::create(
+          cv::Mat(cv::Matx33f(intrinsics.fx, 0.f, intrinsics.cx, 0.f, intrinsics.fy, intrinsics.cy, 0.f, 0.f, 1.f)),
+          cv::rgbd::Odometry::DEFAULT_MIN_DEPTH(), maxDepth))
 {
-    eigen2cv(k, cameraMatrix);
-    cvICP = cv::rgbd::ICPOdometry::create(cameraMatrix, cv::rgbd::Odometry::DEFAULT_MIN_DEPTH(), depthTrunc);
 }
 
-
-bool CpuIcp::calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth)
+std::optional<Eigen::Isometry3d> CpuIcp::estimateMotion(const cv::Mat& previousImage, const cv::Mat& previousDepth,
+                                                        const cv::Mat& currentImage,
+                                                        const cv::Mat& currentDepth) const
 {
-    cv::Ptr<cv::rgbd::OdometryFrame> frame_prev = cv::makePtr<cv::rgbd::OdometryFrame>(),
-                                     frame_curr = cv::makePtr<cv::rgbd::OdometryFrame>();
-
-    frame_curr->image = nextColor;
-    frame_curr->depth = nextDepth;
-    frame_prev->image = currColor;
-    frame_prev->depth = currDepth;
-
-    // Rt maps points of the source (next) frame into the destination (previous) frame,
-    // i.e. it is the pose of the next camera relative to the previous one.
-    cv::Mat nextPos;
-    bool success = false;
-    try
-    {
-        success = cvICP->compute(frame_curr, frame_prev, nextPos);
-    }
-    catch (const cv::Exception& e)
-    {
-        std::cerr << "ICP failed: " << e.what() << std::endl;
-        success = false;
+    // compute() stores the pyramids of the images in the frames
+    auto previous = cv::makePtr<cv::rgbd::OdometryFrame>(previousImage, previousDepth);
+    auto current = cv::makePtr<cv::rgbd::OdometryFrame>(currentImage, currentDepth);
+    // Rt maps points of the source (current) frame into the destination (previous) frame
+    cv::Mat Rt;
+    try {
+        if (!odometry_->compute(current, previous, Rt))
+            return std::nullopt;
+    } catch (const cv::Exception& error) {
+        // Input that the ICP cannot align fails the tracking of the frame, not the program
+        std::cerr << "ICP failed: " << error.what() << std::endl;
+        return std::nullopt;
     }
 
-    if (success && nextPos.rows == 4 && nextPos.cols == 4)
-    {
-        Eigen::Matrix4d nextPosEigen;
-        cv2eigen(nextPos, nextPosEigen);
-        if (nextPosEigen.allFinite())
-            currentPos = currentPos * nextPosEigen.cast<float>();
-        else
-            success = false;
-    }
-    else
-    {
-        success = false;
-    }
-
-    if (!success)
-        std::cerr << "ICP did not converge, keeping the previous pose" << std::endl;
-
-    frame_prev->release();
-    frame_curr->release();
-    return success;
-}
-
-Eigen::Matrix4f CpuIcp::getCurrPos()
-{
-    return currentPos;
-}
-
-CpuIcp::~CpuIcp()
-{
+    Eigen::Matrix4d motion;
+    cv::cv2eigen(Rt, motion);
+    if (!motion.allFinite())
+        return std::nullopt;
+    return Eigen::Isometry3d(motion);
 }
 
 } // namespace kinfu::app

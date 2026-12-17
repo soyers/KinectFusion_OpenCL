@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -11,7 +12,6 @@
 #include <vector>
 
 #include <Eigen/Geometry>
-#include <Eigen/LU>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -20,6 +20,7 @@
 #include "kinfu/gpu/stopwatch.hpp"
 #include "kinfu/input_frame.hpp"
 #include "kinfu/intrinsics.hpp"
+#include "kinfu/pose.hpp"
 #include "kinfu/raycaster.hpp"
 #include "kinfu/surface_measurement.hpp"
 #include "kinfu/tsdf_volume.hpp"
@@ -44,15 +45,6 @@ Intrinsics fr1Camera(int width, int height)
     return {517.3f, 516.5f, 318.6f, 255.3f, width, height};
 }
 
-Eigen::Matrix3f cameraMatrix(const Intrinsics& intrinsics)
-{
-    Eigen::Matrix3f k;
-    k << intrinsics.fx, 0.f, intrinsics.cx,
-         0.f, intrinsics.fy, intrinsics.cy,
-         0.f, 0.f, 1.f;
-    return k;
-}
-
 // The device named by --opencl-device, otherwise by KINFU_OPENCL_DEVICE (see gpu::selectDevice)
 gpu::Device openclDevice(paramProvider& parameters)
 {
@@ -72,11 +64,12 @@ void printDevice(const gpu::Device& device)
 
 // Writes a pose as one line of a TUM RGB-D trajectory: timestamp tx ty tz qx qy qz qw.
 // The pose is written with enough digits to be read back exactly.
-void writeTumPose(std::ostream& out, const std::string& timestamp, const Eigen::Matrix4f& pose)
+void writeTumPose(std::ostream& out, const std::string& timestamp, const Eigen::Isometry3d& pose)
 {
-    const Eigen::Quaternionf q = Eigen::Quaternionf(Eigen::Matrix3f(pose.topLeftCorner<3, 3>())).normalized();
-    out << timestamp << std::setprecision(std::numeric_limits<float>::max_digits10)
-        << " " << pose(0, 3) << " " << pose(1, 3) << " " << pose(2, 3)
+    const Eigen::Quaterniond q = Eigen::Quaterniond(pose.linear()).normalized();
+    const Eigen::Vector3d t = pose.translation();
+    out << timestamp << std::setprecision(std::numeric_limits<double>::max_digits10)
+        << " " << t.x() << " " << t.y() << " " << t.z()
         << " " << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << "\n";
 }
 
@@ -111,20 +104,13 @@ int run(int argc, char * argv[])
         const int w = intrinsics.width;
         const int h = intrinsics.height;
         const std::size_t pixels = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
-        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
-        Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
-        Eigen::Matrix4f initialPoseInv = Eigen::Matrix4f::Identity();
-
-         //Init ICP
-        CpuIcp icpInstance(paramProv.depthTruncation(), cameraMatrix(intrinsics));
-
-        if (!paramProv.isUseICP())
-        {
-            //Use groundtruth poses relative to the first frame, so that the first camera is
-            //placed at the origin like in the ICP case and the volume is centered on its view
-            initialPose = firstFrame.T_world_camera;
-            initialPoseInv = initialPose.inverse();
-        }
+        //The pose of the camera relative to the camera of the first frame, from the ICP or the
+        //ground truth, and the pose of the first camera in the volume, which is centered on the
+        //surface seen in the first frame
+        const Eigen::Isometry3d T_world_camera0 = firstFrame.T_world_camera;
+        Eigen::Isometry3d T_camera0_camera = Eigen::Isometry3d::Identity();
+        Eigen::Isometry3d T_volume_camera0 = Eigen::Isometry3d::Identity();
+        const CpuIcp icp(intrinsics, paramProv.depthTruncation());
 
         //Components of the reconstruction
         InputFrame input(context, queue, InputFrame::buildProgram(context, device.device()), intrinsics,
@@ -137,9 +123,6 @@ int run(int argc, char * argv[])
         TsdfVolume tsdfInstance(context, queue, TsdfVolume::buildProgram(context, device.device()), tsdfSettings);
         Raycaster rc(context, queue, Raycaster::buildProgram(context, device.device()), intrinsics);
         std::vector<float> hostMap(3 * pixels);
-
-        //Fuse every frame into TSDF
-        Eigen::Matrix4f centroidTrans = Eigen::Matrix4f(Eigen::Matrix4f::Identity());
 
         //Depth of the frame in metres with NaN where it is invalid, the model prediction of the
         //previous frame for the ICP, and the next image for the ICP
@@ -181,8 +164,7 @@ int run(int argc, char * argv[])
             //Calculate centroid of first frame fo center volume around desired object
             if (frameNumber == 0) {
                 gpu::download(queue, surfaceMeasurement.vertices(), std::span<float>(hostMap));
-                const Eigen::Vector3f cent = calculateCentroid(hostMap.data(), w, h);
-                centroidTrans.topRightCorner<3, 1>() = -cent;
+                T_volume_camera0.translation() = -calculateCentroid(hostMap.data(), w, h);
             }
 
             //Find new pose
@@ -198,33 +180,37 @@ int run(int argc, char * argv[])
                 //Approximate new pose using ICP
                 if (frameNumber > 0)
                 {
-                    tracked = icpInstance.calculateTransform(raycastColor, raycastDepth, nextGray, measuredDepth);
+                    const std::optional<Eigen::Isometry3d> motion =
+                        icp.estimateMotion(raycastColor, raycastDepth, nextGray, measuredDepth);
+                    tracked = motion.has_value();
+                    if (tracked)
+                        T_camera0_camera = compose(T_camera0_camera, *motion);
+                    else
+                        std::cerr << "ICP did not converge, keeping the previous pose" << std::endl;
                 }
-
-                pose = icpInstance.getCurrPos();
                 icpMilliseconds = icpTime.elapsedMilliseconds();
             }
             else
             {
                 downloadDepth(input.depth(), measuredDepth);
-                pose = initialPoseInv * frame.T_world_camera;
+                T_camera0_camera = compose(T_world_camera0.inverse(), frame.T_world_camera);
             }
 
             //calculate current pose, the previous one if tracking failed
-            Eigen::Matrix4f trans = centroidTrans * pose;
+            const Eigen::Isometry3d T_volume_camera = compose(T_volume_camera0, T_camera0_camera);
             if (trajectory.is_open())
-                writeTumPose(trajectory, frame.depthTimestamp, trans);
+                writeTumPose(trajectory, frame.depthTimestamp, T_volume_camera);
 
             double tsdfIntegrationMilliseconds = 0.;
             double raycastMilliseconds = 0.;
             if (tracked)
             {
                 tsdfIntegrationTime.start();
-                tsdfInstance.integrate(input.depth(), input.colors(), intrinsics, trans);
+                tsdfInstance.integrate(input.depth(), input.colors(), intrinsics, T_volume_camera);
                 tsdfIntegrationMilliseconds = tsdfIntegrationTime.elapsedMilliseconds();
 
                 raycastTime.start();
-                rc.raycast(tsdfInstance, trans);
+                rc.raycast(tsdfInstance, T_volume_camera);
                 raycastMilliseconds = raycastTime.elapsedMilliseconds();
 
                 //Set raycast depth and color for the next frame (model prediction for ICP)

@@ -172,9 +172,9 @@ TEST(Components, RejectImagesOfAnotherSize)
     EXPECT_EQ(message, "the depth image has 160 bytes instead of 192");
 
     TsdfVolume volume = makeTsdfVolume({8, 2.f, 0.1f, 0.1f, 128.f});
-    EXPECT_THROW(volume.integrate(small, colors, intrinsics, Eigen::Matrix4f::Identity()), std::invalid_argument);
-    EXPECT_THROW(volume.integrate(depth, depth, intrinsics, Eigen::Matrix4f::Identity()), std::invalid_argument);
-    EXPECT_NO_THROW(volume.integrate(depth, colors, intrinsics, Eigen::Matrix4f::Identity()));
+    EXPECT_THROW(volume.integrate(small, colors, intrinsics, Eigen::Isometry3d::Identity()), std::invalid_argument);
+    EXPECT_THROW(volume.integrate(depth, depth, intrinsics, Eigen::Isometry3d::Identity()), std::invalid_argument);
+    EXPECT_NO_THROW(volume.integrate(depth, colors, intrinsics, Eigen::Isometry3d::Identity()));
 }
 
 TEST(InputFrame, ConvertsRawDepthToMetresAndInvalidatesLikeIsValidDepth)
@@ -309,7 +309,7 @@ struct PlaneSetup {
         color = bufferOf(colors);
     }
 
-    void integrate(TsdfVolume& volume, const Eigen::Matrix4f& cameraToWorld = Eigen::Matrix4f::Identity()) const
+    void integrate(TsdfVolume& volume, const Eigen::Isometry3d& cameraToWorld = Eigen::Isometry3d::Identity()) const
     {
         volume.integrate(depth, color, intrinsics, cameraToWorld);
     }
@@ -378,7 +378,7 @@ TEST(TsdfVolume, ZeroWeightSampleDoesNotPoisonVoxel)
 
     std::vector<float> values, weights, colors;
     auto integrateDepth = [&](float d) {
-        volume.integrate(bufferOf(std::vector<float>(w * h, d)), color, intrinsics, Eigen::Matrix4f::Identity());
+        volume.integrate(bufferOf(std::vector<float>(w * h, d)), color, intrinsics, Eigen::Isometry3d::Identity());
         values = downloaded(volume.values());
         weights = downloaded(volume.weights());
         colors = downloaded(volume.colors());
@@ -430,7 +430,7 @@ TEST(TsdfVolume, FusesTheVoxelsWhoseNearestPixelIsInTheImage)
     const int res = 8, w = 16, h = 16;
     TsdfVolume volume = makeTsdfVolume({res, 2.f, 0.25f, 0.25f, 128.f});
     volume.integrate(bufferOf(std::vector<float>(w * h, 0.5f)), bufferOf(std::vector<float>(3 * w * h, 0.5f)),
-                     {16.f, 16.f, 7.5f, 7.5f, w, h}, Eigen::Matrix4f::Identity());
+                     {16.f, 16.f, 7.5f, 7.5f, w, h}, Eigen::Isometry3d::Identity());
 
     const std::vector<float> weights = downloaded(volume.weights());
     const auto weight = [&](int x) { return weights[x + res * (4 + res * 6)]; };
@@ -445,11 +445,11 @@ TEST(TsdfVolume, IgnoresAPoseThatIsNotFinite)
     TsdfVolume volume = makeTsdfVolume({32, 2.f, 0.1f, 0.1f, 128.f});
     PlaneSetup plane(0.5f);
     for (const float value : {kNaN, inf}) {
-        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+        Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
         pose(0, 3) = value;
         plane.integrate(volume, pose);
     }
-    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
     pose(1, 1) = kNaN;
     plane.integrate(volume, pose);
 
@@ -469,7 +469,7 @@ TEST(Raycaster, RecoversIntegratedPlane)
         plane.integrate(volume);
 
     Raycaster rc = makeRaycaster(plane.intrinsics);
-    rc.raycast(volume, Eigen::Matrix4f::Identity());
+    rc.raycast(volume, Eigen::Isometry3d::Identity());
     const std::vector<float> depth = downloaded(rc.depth());
     const std::vector<float> normalMap = downloaded(rc.normals());
     const std::vector<float> colorMap = downloaded(rc.colors());
@@ -548,12 +548,13 @@ TEST(Raycaster, NormalsMatchAnalyticNormals)
     gpu::upload(testQueue(), volume.values(), std::span<const float>(values));
 
     // Looks at the sphere from 1.2 m, the optical axis is 48 degrees off the plane normal
-    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     const Eigen::Matrix3f rotation = (Eigen::AngleAxisf(30.f * degree, Eigen::Vector3f::UnitY()) *
                                       Eigen::AngleAxisf(-25.f * degree, Eigen::Vector3f::UnitX()))
                                          .toRotationMatrix();
-    pose.topLeftCorner<3, 3>() = rotation;
-    pose.topRightCorner<3, 1>() = center - 1.2f * rotation.col(2);
+    const Eigen::Vector3f position = center - 1.2f * rotation.col(2);
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    pose.linear() = rotation.cast<double>();
+    pose.translation() = position.cast<double>();
     Raycaster rc = makeRaycaster(camera(100.f, w / 2.f, h / 2.f, w, h));
     rc.raycast(volume, pose);
     const std::vector<float> vertexMap = downloaded(rc.vertices());
@@ -569,8 +570,7 @@ TEST(Raycaster, NormalsMatchAnalyticNormals)
         // incomplete, here only at the volume border. Only some NaN components are an error.
         if (std::isnan(vertex.z) || (std::isnan(normal.x) && std::isnan(normal.y) && std::isnan(normal.z)))
             continue;
-        const Eigen::Vector3f p =
-            rotation * Eigen::Vector3f(vertex.x, vertex.y, vertex.z) + pose.topRightCorner<3, 1>();
+        const Eigen::Vector3f p = rotation * Eigen::Vector3f(vertex.x, vertex.y, vertex.z) + position;
         const bool onSphere = std::fabs(sphereDistance(p)) < std::fabs(planeDistance(p));
         // In the camera frame and pointing away from the camera, like the raycast normals
         const Eigen::Vector3f expected =
@@ -604,7 +604,7 @@ TEST(Raycaster, FindsNoSurfaceFromAPoseThatIsNotFinite)
     plane.integrate(volume);
     Raycaster rc = makeRaycaster(plane.intrinsics);
     for (const float value : {kNaN, std::numeric_limits<float>::infinity()}) {
-        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+        Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
         pose(2, 3) = value;
         rc.raycast(volume, pose);
         const std::vector<float> depth = downloaded(rc.depth());
@@ -627,11 +627,12 @@ TEST(Raycaster, TerminatesForEveryRayDirection)
         Eigen::Vector3f(-1.f, 0.f, 0.f)};
     for (const Eigen::Vector3f& dir : viewDirs) {
         for (float distance : {0.f, 3.f}) {
-            Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
-            pose.topLeftCorner<3, 3>() =
-                Eigen::Quaternionf::FromTwoVectors(Eigen::Vector3f::UnitZ(), dir.normalized()).toRotationMatrix();
+            Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+            pose.linear() = Eigen::Quaternionf::FromTwoVectors(Eigen::Vector3f::UnitZ(), dir.normalized())
+                                .toRotationMatrix()
+                                .cast<double>();
             // distance 3: camera outside of the volume looking away from it
-            pose.topRightCorner<3, 1>() = distance * dir.normalized();
+            pose.translation() = (distance * dir.normalized()).cast<double>();
             rc.raycast(volume, pose);
             const std::vector<float> depth = downloaded(rc.depth());
             EXPECT_TRUE(std::ranges::all_of(depth, [](float d) { return std::isnan(d); }));

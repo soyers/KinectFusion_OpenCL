@@ -3,7 +3,7 @@
 #include <string_view>
 
 #include <CL/opencl.hpp>
-#include <Eigen/Core>
+#include <Eigen/Geometry>
 
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/tsdf_volume.hpp"
@@ -35,7 +35,7 @@ public:
     ~Raycaster() = default;
 
     // Predicts the surface of volume seen by the camera at the pose T_volume_camera
-    void raycast(const TsdfVolume& volume, const Eigen::Matrix4f& T_volume_camera);
+    void raycast(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera);
 
     [[nodiscard]] const cl::Buffer& vertices() const { return vertices_; }
     [[nodiscard]] const cl::Buffer& normals() const { return normals_; }

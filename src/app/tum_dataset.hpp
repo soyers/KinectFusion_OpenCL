@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include <Eigen/Core>
+#include <Eigen/Geometry>
 #include <opencv2/core.hpp>
 
 #include "kinfu/input_frame.hpp"
@@ -17,10 +17,10 @@ struct TumFrame {
     // Of the depth image, in seconds as written in the association file. It identifies the frame in
     // trajectory files.
     std::string depthTimestamp;
-    cv::Mat depth;                  // CV_16UC1, 1 / depthScale m per unit, 0 where there is no measurement
-    cv::Mat bgr;                    // CV_8UC3, colors in BGR order, of the size of depth
-    float depthScale;               // raw depth units per metre
-    Eigen::Matrix4f T_world_camera; // ground truth pose of the camera
+    cv::Mat depth;                    // CV_16UC1, 1 / depthScale m per unit, 0 where there is no measurement
+    cv::Mat bgr;                      // CV_8UC3, colors in BGR order, of the size of depth
+    float depthScale;                 // raw depth units per metre
+    Eigen::Isometry3d T_world_camera; // ground truth pose of the camera
 
     // The images as the reconstruction reads them, valid as long as this frame
     [[nodiscard]] DepthFrameView view() const;
@@ -51,7 +51,7 @@ private:
         std::string depthTimestamp;
         std::filesystem::path depthFile;
         std::filesystem::path colorFile;
-        Eigen::Matrix4f T_world_camera;
+        Eigen::Isometry3d T_world_camera;
     };
 
     std::filesystem::path folder_;

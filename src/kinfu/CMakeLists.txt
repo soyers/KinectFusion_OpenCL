@@ -11,6 +11,7 @@ add_library(kinfu STATIC
     gpu/program.cpp
     gpu/stopwatch.cpp
     input_frame.cpp
+    pose.cpp
     raycaster.cpp
     surface_measurement.cpp
     tsdf_volume.cpp

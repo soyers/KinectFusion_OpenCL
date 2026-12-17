@@ -123,9 +123,9 @@ TEST(KernelHelpers, ThreeByThreeMatrixArgumentIsTheUpperLeftBlock)
 TEST(KernelHelpers, TransformsWithRowMajorMatrices)
 {
     // 90 degrees about z and a translation
-    Eigen::Matrix4f t = Eigen::Matrix4f::Identity();
-    t.topLeftCorner<3, 3>() << 0, -1, 0, 1, 0, 0, 0, 0, 1;
-    t.topRightCorner<3, 1>() << 1.f, 2.f, 3.f;
+    Eigen::Isometry3d t = Eigen::Isometry3d::Identity();
+    t.linear() << 0, -1, 0, 1, 0, 0, 0, 0, 1;
+    t.translation() << 1., 2., 3.;
     EXPECT_EQ(evaluate("transform_vector", {1.f, 2.f, 3.f}, 3, 3, gpu::toFloat16(t)),
               (std::vector<float>{-1.f, 3.f, 6.f}));
 

@@ -19,6 +19,6 @@ void calcMinMax(const float* data, std::size_t count, float& minVal, float& maxV
 
 // Centroid of the valid (not NaN) vertices of a w x h vertex map in planes, the origin if no vertex
 // is valid
-Eigen::Vector3f calculateCentroid(const float* vertexMap, std::size_t w, std::size_t h);
+Eigen::Vector3d calculateCentroid(const float* vertexMap, std::size_t w, std::size_t h);
 
 } // namespace kinfu::app

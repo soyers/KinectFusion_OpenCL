@@ -19,9 +19,9 @@ namespace kinfu::app {
 namespace {
 
 // A finite number: from_chars also reads "inf" and "nan"
-float parseNumber(const std::string& text)
+double parseNumber(const std::string& text)
 {
-    float value = 0.f;
+    double value = 0.;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (error != std::errc() || end != text.data() + text.size())
         throw std::runtime_error("\"" + text + "\" is not a number");
@@ -31,22 +31,21 @@ float parseNumber(const std::string& text)
 }
 
 // The pose of the fields tx ty tz qx qy qz qw. The quaternion need not be normalized.
-Eigen::Matrix4f parsePose(std::span<const std::string, 7> fields)
+Eigen::Isometry3d parsePose(std::span<const std::string, 7> fields)
 {
     // Eigen expects (w, x, y, z)
-    Eigen::Quaternionf rotation(parseNumber(fields[6]), parseNumber(fields[3]), parseNumber(fields[4]),
+    Eigen::Quaterniond rotation(parseNumber(fields[6]), parseNumber(fields[3]), parseNumber(fields[4]),
                                 parseNumber(fields[5]));
-    if (!(rotation.norm() > 0.f))
+    if (!(rotation.norm() > 0.))
         throw std::runtime_error("the rotation quaternion is zero");
     // normalize() would divide by an infinite norm and return zero
     if (!std::isfinite(rotation.norm()))
         throw std::runtime_error("the rotation quaternion is too long to be normalized");
     rotation.normalize();
 
-    const Eigen::Vector3f translation(parseNumber(fields[0]), parseNumber(fields[1]), parseNumber(fields[2]));
-    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
-    pose.topLeftCorner<3, 3>() = rotation.toRotationMatrix();
-    pose.topRightCorner<3, 1>() = translation;
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    pose.linear() = rotation.toRotationMatrix();
+    pose.translation() = Eigen::Vector3d(parseNumber(fields[0]), parseNumber(fields[1]), parseNumber(fields[2]));
     return pose;
 }
 

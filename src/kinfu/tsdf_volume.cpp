@@ -7,8 +7,6 @@
 #include <string>
 #include <utility>
 
-#include <Eigen/LU>
-
 #include "camera.hpp"
 #include "embedded_kernels.hpp"
 #include "gpu/kernel_arguments.hpp"
@@ -79,17 +77,17 @@ try : queue_(std::move(queue)),
 }
 
 void TsdfVolume::integrate(const cl::Buffer& depth, const cl::Buffer& colors, const Intrinsics& intrinsics,
-                           const Eigen::Matrix4f& T_volume_camera)
+                           const Eigen::Isometry3d& T_volume_camera)
 {
     gpu::requireSize(depth, sizeof(float) * pixelCount(validated(intrinsics)), "the depth image");
     gpu::requireSize(colors, 3 * sizeof(float) * pixelCount(intrinsics), "the color image");
     const auto resolution = static_cast<cl_uint>(settings_.resolution);
     try {
         integrate_(gpu::overVolume(queue_, settings_.resolution), values_, weights_, colors_, depth,
-                   colors, gpu::toFloat16(cameraMatrix(intrinsics)),
-                   gpu::toFloat16(Eigen::Matrix4f(T_volume_camera.inverse())), settings_.maxTruncation,
-                   settings_.minTruncation, settings_.maxWeight, static_cast<cl_uint>(intrinsics.width),
-                   static_cast<cl_uint>(intrinsics.height), resolution, settings_.size);
+                   colors, gpu::toFloat16(cameraMatrix(intrinsics)), gpu::toFloat16(T_volume_camera.inverse()),
+                   settings_.maxTruncation, settings_.minTruncation, settings_.maxWeight,
+                   static_cast<cl_uint>(intrinsics.width), static_cast<cl_uint>(intrinsics.height), resolution,
+                   settings_.size);
     } catch (const cl::Error& error) {
         gpu::rethrow("integrating a frame into the TSDF volume", error);
     }
