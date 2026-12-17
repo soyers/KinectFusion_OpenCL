@@ -39,9 +39,10 @@ outputs in the same commit, and the commit message explains the differences.
 
 ## Tolerances
 
-The tolerances are provisional. They were derived from runs with PoCL 5.0 on the CPU
-(Ubuntu 24.04, OpenCV 4.6), with the model agreement printed with 8 significant digits, which
-resolves about `1e-8` of the coverage and `1e-10` m of the mean absolute depth difference:
+The golden outputs were recorded with PoCL 5.0 on the CPU (Ubuntu 24.04, GCC 13, OpenCV 4.6,
+Eigen 3.4 without vectorization), with the model agreement printed with 8 significant digits,
+which resolves about `1e-8` of the coverage and `1e-10` m of the mean absolute depth difference.
+The tolerances were derived from runs on this stack:
 
 * Repeated runs, runs with `POCL_WORK_GROUP_METHOD=cbs` and `POCL_WORK_GROUP_METHOD=loopvec` and a
   run with `POCL_CPU_MAX_CU_NUM=1` all reproduced the golden outputs bit for bit. On this stack
@@ -50,11 +51,13 @@ resolves about `1e-8` of the coverage and `1e-10` m of the mean absolute depth d
   up to `4.8e-5` m and `0.032` degrees, the coverage by up to `4.2e-5` and the mean absolute depth
   difference by up to `1.06e-4` m (`4.2e-5` and `1.04e-4` m in the ground truth run).
 
-Every tolerance is set 4.2 to 6.4 times below that effect, so that such a change is detected:
+Every tolerance was set 4.2 to 6.4 times below that effect, so that such a change is detected:
 `position_m` `1e-5`, `rotation_deg` `0.005`, `coverage` `1e-5` and `depth_difference_m` `2e-5`.
 Other OpenCL implementations, library versions or compilers round differently; their
 differences are measured when the toolchain changes, and the tolerances may then be raised with
-the measured differences as justification.
+the measured differences as justification. Since the move to Ubuntu 26.04 (see below), the ICP
+run allows `0.01` degrees and a mean absolute depth difference of `4e-5` m, 3.2 and 2.6 times
+below the effect of halving the raycast step.
 
 The poses of the ICP run are most sensitive in the rotation about the optical axis. The scene,
 two spheres in front of a fronto-parallel plane, constrains that rotation only weakly: the plane
@@ -65,6 +68,46 @@ halving the raycast step changes the rotation about the optical axis by up to 0.
 about the other axes by at most 0.0005 degrees. Rounding differences, for example of another
 toolchain, are amplified in this rotation as well, so a difference in `rotation_deg` is first of
 all one about the optical axis.
+
+### Ubuntu 24.04 to 26.04
+
+Ubuntu 26.04 brings GCC 15, OpenCV 4.10 and PoCL 6.0, and the project lets Eigen vectorize.
+Largest differences per frame from the golden outputs on Ubuntu 26.04, on an AMD Ryzen 5 7430U
+with 2 PoCL threads:
+
+| Run | Position | Rotation | Coverage | Mean absolute depth difference |
+|-----|----------|----------|----------|--------------------------------|
+| ground truth | `1.9e-7` m | `5.1e-6`° | 0 | `3.7e-8` m |
+| ICP | `1.7e-6` m | `0.0054`° (frame 4) | 0 | `2.0e-5` m (frame 4) |
+| ICP, Eigen not vectorized | `2.6e-6` m | `0.0057`° (frame 4) | 0 | `1.5e-5` m (frame 4) |
+
+Clang 21 (Release) and GCC 15 with AddressSanitizer and UndefinedBehaviorSanitizer (Debug) give the
+same outputs as GCC 15 (Release), and so do repeated runs, runs with `POCL_WORK_GROUP_METHOD=cbs`
+and `POCL_WORK_GROUP_METHOD=loopvec` and a run with `POCL_CPU_MAX_CU_NUM=1`.
+
+* The ground truth run differs only through the vectorization of Eigen: built with it on Ubuntu
+  24.04, it gives the same outputs as on 26.04, and built without it on 26.04, it reproduces the
+  golden outputs bit for bit. The OpenCL kernels compute the same model with PoCL 6.0 as with 5.0.
+* The differences of the ICP run arise in the tracking on the host, the CPU ICP of OpenCV and the
+  code around it. The vectorization of Eigen is only a small part of them: it changes the ICP run
+  by at most `4.5e-7` m, `3.2e-4`° and `1.9e-6` m of mean absolute depth difference on Ubuntu
+  24.04 and by `1.2e-6` m, `3.6e-4`° and `4.7e-6` m on 26.04, and without it the differences from
+  the golden outputs are as large.
+* The rotation of the ICP run, about the optical axis, and its mean absolute depth difference in
+  frame 4 (`0.0024015725` m on Ubuntu 24.04, `0.0023815136` m on 26.04) exceeded the tolerances
+  `0.005`° and `2e-5` m. These two tolerances of the ICP run were raised to `0.01`° and `4e-5` m,
+  1.9 and 2.0 times the measured differences. The measured differences of the other quantities
+  are at least 6 times below their tolerances, which stay.
+
+The margin of the ICP rotation is not large. `e2e.icp_tracking_failure`, which has no golden
+outputs, moved by up to `9.1e-6` m and `0.0147`° between the two stacks (frame 5, two frames after
+the frame whose tracking fails), more than the rotation tolerance of the ICP run, its coverage by
+`3.3e-6` and its mean absolute depth difference by `6.5e-6` m. Only the CPU above was measured, not
+those of the CI runners.
+
+The generated sequence (see [The input](#the-input)) differs from the reference values in one
+pose value, the x coordinate of the camera in frame 1, by `1e-7` (`0.7816841` instead of
+`0.7816840`), also a rounding difference of the vectorized Eigen. The images are identical.
 
 ## The input
 

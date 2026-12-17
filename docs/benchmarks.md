@@ -326,8 +326,8 @@ the same CPU limits. `summary.txt` records the CPUs available to the run (`host.
 image limited to 2 CPUs, with as many PoCL threads, gives a reproducible environment:
 
 ```sh
-docker build -t kinfu-ci -f ci/Dockerfile ci
-docker run --rm --cpus=2 -e POCL_CPU_MAX_CU_NUM=2 -e KINFU_REVISION -v "$PWD":/src -w /src kinfu-ci sh -c '
+docker build -t kinfu-ci:26.04 --target base -f ci/Dockerfile ci
+docker run --rm --cpus=2 -e POCL_CPU_MAX_CU_NUM=2 -e KINFU_REVISION -v "$PWD":/src -w /src kinfu-ci:26.04 sh -c '
     cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release && cmake --build build-ci &&
     tools/benchmark.sh --build-dir build-ci data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build-ci/benchmarks/fr1_xyz_icp'
 ```

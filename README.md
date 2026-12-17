@@ -15,7 +15,7 @@ This repository is a development repository for creating an OpenCL implementatio
 - Eigen 3.4
 - GoogleTest for the test suite
 
-On Ubuntu 24.04 everything is installed by [ci/install-deps.sh](ci/install-deps.sh).
+On Ubuntu 26.04 everything is installed by [ci/install-deps.sh](ci/install-deps.sh).
 If your system does not provide OpenCV with the contrib modules, [setup_external.sh](setup_external.sh) builds a pinned OpenCV release into `libs/opencv`, which is then found automatically.
 
 ## Datasets
@@ -47,10 +47,12 @@ A frame whose tracking fails keeps the pose of the previous frame and is not fus
     ctest --test-dir build --output-on-failure
 
 The suite contains host unit tests, tests of every OpenCL kernel, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence, compared with [golden outputs](tests/golden/README.md), and tests of the dataset scripts.
-The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubuntu 24.04 with PoCL) locally:
+The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubuntu 26.04 with PoCL) locally:
 
-    docker build -t kinfu-ci -f ci/Dockerfile ci
-    docker run --rm --cpus=2 -v "$PWD":/src -w /src kinfu-ci ci/build-and-test.sh
+    docker build -t kinfu-ci:26.04 --target base -f ci/Dockerfile ci
+    docker run --rm --cpus=2 -v "$PWD":/src -w /src kinfu-ci:26.04 ci/build-and-test.sh
+
+The `gpu` target of [ci/Dockerfile](ci/Dockerfile) additionally contains the Mesa OpenCL driver for runs on a local GPU.
 
 ## Benchmarks
 [tools/benchmark.sh](tools/benchmark.sh) runs the program on pinned frame sets of fr1/xyz and fr1/desk and evaluates the estimated trajectory against the ground truth (absolute trajectory error and relative pose error, computed by `kinfu_evaluate_trajectory`) together with the runtime of every stage.
