@@ -75,9 +75,6 @@ target_compile_definitions(kinfu_core PUBLIC
     # The host code uses the OpenCL 1.2 API
     CL_TARGET_OPENCL_VERSION=120
 )
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(kinfu_core PUBLIC -funroll-loops)
-endif()
 
 add_executable(${PROJECT_NAME} src/main.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE kinfu_core)
