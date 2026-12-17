@@ -20,6 +20,7 @@ target_include_directories(kinfu_kernel_tests PRIVATE $<TARGET_PROPERTY:kinfu,SO
 kinfu_embed_kernels(kinfu_kernel_tests NAMESPACE kinfu::test::kernels BASE_DIR ${PROJECT_SOURCE_DIR} SOURCES
     ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/common.cl
     ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/normal_map.cl
+    ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/raycast_volume.cl
     kernel_helpers.cl
 )
 gtest_discover_tests(kinfu_kernel_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 300 LABELS opencl)

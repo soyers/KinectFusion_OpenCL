@@ -25,7 +25,7 @@ inline float trilinearTSDFValues(__global const float* restrict values, const fl
             for (uint dx = 0; dx < 2; ++dx) {
                 const float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) *
                                      (dz ? posInside.z : 1.f - posInside.z);
-                if (weight <= 0.f)
+                if (!(weight > 0.f))
                     continue;
                 const float value = values[voxelIndex(floored + (uint3)(dx, dy, dz), volumeRes)];
                 if (isnan(value)) {
@@ -55,7 +55,7 @@ inline float3 trilinearTSDFColors(__global const float* restrict colors, __globa
             for (uint dx = 0; dx < 2; ++dx) {
                 const float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) *
                                      (dz ? posInside.z : 1.f - posInside.z);
-                if (weight <= 0.f)
+                if (!(weight > 0.f))
                     continue;
                 const uint corner = voxelIndex(floored + (uint3)(dx, dy, dz), volumeRes);
                 if (isnan(values[corner]))
@@ -68,11 +68,12 @@ inline float3 trilinearTSDFColors(__global const float* restrict colors, __globa
     return weightSum > 0.f ? sum / weightSum : (float3)(0.f, 0.f, 0.f);
 }
 
-// Whether the trilinear interpolations are defined at pos: inside the volume, off its border voxels
+// Whether the trilinear interpolations are defined at pos: inside the volume, off its border
+// voxels. False for NaN, which would index the volume out of its bounds.
 inline bool isInterpolable(const float3 pos, const uint volumeRes)
 {
-    return !(pos.x <= 0 || pos.x + 1 >= volumeRes || pos.y <= 0 || pos.y + 1 >= volumeRes || pos.z <= 0 ||
-             pos.z + 1 >= volumeRes);
+    return pos.x > 0 && pos.x + 1 < volumeRes && pos.y > 0 && pos.y + 1 < volumeRes && pos.z > 0 &&
+           pos.z + 1 < volumeRes;
 }
 
 // The color at pos, black outside of the volume
@@ -117,11 +118,19 @@ inline float safeInverse(float v)
     return 1.0f / v;
 }
 
-// Slab test of a ray against the axis aligned box [boxMin, boxMax]^3.
-// tNear is clamped to 0 so rays starting inside the box start at their origin.
+// Slab test of a ray against the axis aligned box [boxMin, boxMax]^3, false if the ray misses the
+// box or its origin or direction is not finite. For a direction of unit length, tFar - tNear is
+// at most the diagonal of the box. tNear is clamped to 0 so rays starting inside the box start at
+// their origin.
 inline bool intersectBox(const float3 origin, const float3 dir, const float boxMin, const float boxMax,
                          float* restrict tNear, float* restrict tFar)
 {
+    // fmin and fmax ignore NaN, so only the slabs of its other components would bound a ray with a
+    // NaN component, those of zero components at 1 / RAYCASTER_DIR_MIN_VALUE times the box: tens of
+    // millions of steps, which hung a GPU. normalize() does not make every component NaN on every
+    // device: rusticl kept the zero components of (0, 0, NaN).
+    if (!all(isfinite(origin)) || !all(isfinite(dir)))
+        return false;
     const float3 invDir = (float3)(safeInverse(dir.x), safeInverse(dir.y), safeInverse(dir.z));
     const float3 t0 = (boxMin - origin) * invDir;
     const float3 t1 = (boxMax - origin) * invDir;

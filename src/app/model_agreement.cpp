@@ -34,7 +34,7 @@ ModelAgreement modelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predi
 
 bool isValidDepth(float v, float depthTrunc)
 {
-    return !(std::isnan(v) || v <= 0.01f || v > depthTrunc);
+    return v > 0.01f && v <= depthTrunc;
 }
 
 } // namespace kinfu::app

@@ -20,13 +20,15 @@ namespace {
 
 const float kNaN = std::numeric_limits<float>::quiet_NaN();
 
-// The functions under test, built like a program of the reconstruction: common.cl in front of a
-// kernel source, here normal_map.cl, which defines truncateDerivative, followed by the test kernels.
+// The functions under test, built like a program of the reconstruction: common.cl in front of the
+// kernel sources, here normal_map.cl and raycast_volume.cl, which define truncateDerivative and
+// intersectBox, followed by the test kernels.
 const cl::Program& helperProgram()
 {
-    static const cl::Program program =
-        gpu::buildProgram(testContext(), openclEnvironment().device.device(), "the test kernels",
-                          {kernels::common_cl, kernels::normal_map_cl, kernels::kernel_helpers_cl}, kProgramOptions);
+    static const cl::Program program = gpu::buildProgram(
+        testContext(), openclEnvironment().device.device(), "the test kernels",
+        {kernels::common_cl, kernels::normal_map_cl, kernels::raycast_volume_cl, kernels::kernel_helpers_cl},
+        kProgramOptions);
     return program;
 }
 
@@ -60,6 +62,27 @@ TEST(KernelHelpers, TruncateDerivativeKeepsSign)
 {
     const std::vector<float> truncated = evaluate("truncate_derivative", {0.5f, -0.5f, -0.1f, 0.3f, -0.3f}, 1, 1, 0.3f);
     EXPECT_EQ(truncated, (std::vector<float>{0.3f, -0.3f, -0.1f, 0.3f, -0.3f}));
+}
+
+TEST(KernelHelpers, IntersectBoxRejectsRaysThatAreNotFinite)
+{
+    // Rays in voxels against the box that the raycast marches through, a step per voxel from tNear
+    // to tFar, in a volume of 64 voxels. Since fmin and fmax ignore NaN, the slab test alone let
+    // (0, 0, NaN) from (32, 32, NaN) through with tFar 3e7, from the clamped inverses of the zero
+    // components. rusticl's normalize() returned that direction for a pose with a NaN translation,
+    // and the raycast hung the GPU.
+    const auto intersect = [](const std::vector<float>& originAndDirection) {
+        return evaluate("intersect_box", originAndDirection, 6, 3, 1.f, 62.f);
+    };
+    EXPECT_EQ(intersect({32.f, 32.f, 32.f, 0.f, 0.f, 1.f}), (std::vector<float>{1.f, 0.f, 30.f}));
+    EXPECT_EQ(intersect({32.f, 32.f, -10.f, 0.f, 0.f, 1.f}), (std::vector<float>{1.f, 11.f, 72.f}));
+
+    const float inf = std::numeric_limits<float>::infinity();
+    const std::vector<float> miss{0.f, 0.f, 0.f};
+    EXPECT_EQ(intersect({32.f, 32.f, kNaN, 0.f, 0.f, kNaN}), miss);
+    EXPECT_EQ(intersect({32.f, 32.f, inf, 0.f, 0.f, kNaN}), miss);
+    EXPECT_EQ(intersect({32.f, 32.f, 32.f, kNaN, 0.f, 0.f}), miss);
+    EXPECT_EQ(intersect({32.f, 32.f, inf, 0.f, 0.f, 1.f}), miss);
 }
 
 TEST(KernelHelpers, VoxelGlobalConversionRoundTrip)

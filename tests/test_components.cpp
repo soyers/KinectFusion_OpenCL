@@ -421,6 +421,44 @@ TEST(TsdfVolume, WeightsAreLimitedToMaxWeight)
     EXPECT_FLOAT_EQ(values[idx], -1.f);
 }
 
+TEST(TsdfVolume, FusesTheVoxelsWhoseNearestPixelIsInTheImage)
+{
+    // Voxels (3, 4, 6), (4, 4, 6) and (5, 4, 6) of an 8^3 volume of 2 m lie at x = -0.25, 0 and 0.25
+    // m and z = 0.5 m. In a 16 pixel wide image they project onto u = -0.5, the left border of the
+    // first column, u = 7.5 and u = 15.5, the right border of the last column, which belongs to the
+    // pixel after it.
+    const int res = 8, w = 16, h = 16;
+    TsdfVolume volume = makeTsdfVolume({res, 2.f, 0.25f, 0.25f, 128.f});
+    volume.integrate(bufferOf(std::vector<float>(w * h, 0.5f)), bufferOf(std::vector<float>(3 * w * h, 0.5f)),
+                     {16.f, 16.f, 7.5f, 7.5f, w, h}, Eigen::Matrix4f::Identity());
+
+    const std::vector<float> weights = downloaded(volume.weights());
+    const auto weight = [&](int x) { return weights[x + res * (4 + res * 6)]; };
+    EXPECT_EQ(weight(3), 1.f);
+    EXPECT_EQ(weight(4), 1.f);
+    EXPECT_EQ(weight(5), 0.f);
+}
+
+TEST(TsdfVolume, IgnoresAPoseThatIsNotFinite)
+{
+    const float inf = std::numeric_limits<float>::infinity();
+    TsdfVolume volume = makeTsdfVolume({32, 2.f, 0.1f, 0.1f, 128.f});
+    PlaneSetup plane(0.5f);
+    for (const float value : {kNaN, inf}) {
+        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+        pose(0, 3) = value;
+        plane.integrate(volume, pose);
+    }
+    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+    pose(1, 1) = kNaN;
+    plane.integrate(volume, pose);
+
+    const std::vector<float> values = downloaded(volume.values());
+    const std::vector<float> weights = downloaded(volume.weights());
+    EXPECT_TRUE(std::ranges::all_of(values, [](float v) { return std::isnan(v); }));
+    EXPECT_TRUE(std::ranges::all_of(weights, [](float w) { return w == 0.f; }));
+}
+
 TEST(Raycaster, RecoversIntegratedPlane)
 {
     const int res = 64;
@@ -557,6 +595,23 @@ TEST(Raycaster, NormalsMatchAnalyticNormals)
     EXPECT_LT(maxPlaneError, 1.f);
     EXPECT_LT(maxSphereError, 1.f);
     EXPECT_EQ(nanErrors, 0);
+}
+
+TEST(Raycaster, FindsNoSurfaceFromAPoseThatIsNotFinite)
+{
+    TsdfVolume volume = makeTsdfVolume({64, 2.f, 0.1f, 0.1f, 128.f});
+    PlaneSetup plane(0.6f);
+    plane.integrate(volume);
+    Raycaster rc = makeRaycaster(plane.intrinsics);
+    for (const float value : {kNaN, std::numeric_limits<float>::infinity()}) {
+        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+        pose(2, 3) = value;
+        rc.raycast(volume, pose);
+        const std::vector<float> depth = downloaded(rc.depth());
+        const std::vector<float> colors = downloaded(rc.colors());
+        EXPECT_TRUE(std::ranges::all_of(depth, [](float d) { return std::isnan(d); })) << value;
+        EXPECT_TRUE(std::ranges::all_of(colors, [](float c) { return c == 0.f; })) << value;
+    }
 }
 
 TEST(Raycaster, TerminatesForEveryRayDirection)

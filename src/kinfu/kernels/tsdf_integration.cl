@@ -23,53 +23,58 @@ __kernel void tsdf_integration(__global float* restrict values, __global float* 
     const float3 vGlobalCoord = convertVoxelGlobal((float3)((float)x, (float)y, (float)z), volumeRes, volumeSize);
     const float3 vertex = transformVector(transInv, vGlobalCoord);
 
+    // Every test below also rejects NaN, which a pose that is not finite produces.
+
     // Voxels behind or too close to the camera can not be observed
-    if (vertex.z < 0.01f)
+    if (!(vertex.z >= 0.01f))
         return;
 
+    // Outside of the camera frustum: the nearest pixel is not in the image. Tested before the
+    // conversion to int, which is undefined for values out of its range.
     const float2 vProjected = projectPoint(vertex, k);
-    const int2 p = (int2)((int)floor(vProjected.x + 0.5f), (int)floor(vProjected.y + 0.5f));
-
-    // Outside of the camera frustum
-    if (p.x < 0 || p.y < 0 || p.x >= (int)w || p.y >= (int)h)
+    if (!(vProjected.x >= -0.5f && vProjected.x < (float)w - 0.5f && vProjected.y >= -0.5f &&
+          vProjected.y < (float)h - 0.5f))
         return;
+    const int2 p = (int2)((int)floor(vProjected.x + 0.5f), (int)floor(vProjected.y + 0.5f));
 
     const uint pixel = (uint)p.x + (uint)p.y * w;
     const float depth = depthMap[pixel];
-    if (isnan(depth) || depth <= 0.f)
+    if (!(depth > 0.f))
         return;
 
+    // Not fused farther than maxTrunc behind the surface
     const float sdf = vertex.z - depth;
-    if (sdf <= maxTrunc) {
-        float tsdfNew;
-        float weightNew;
-        if (sdf > 0) {
-            weightNew = 1.0f - sdf / maxTrunc;
-            tsdfNew = min(1.0f, sdf / maxTrunc);
-        } else {
-            weightNew = 1.0f;
-            tsdfNew = max(-1.0f, sdf / minTrunc);
-        }
+    if (!(sdf <= maxTrunc))
+        return;
 
-        // A zero weight carries no information. Integrating it into a voxel that was never
-        // observed would compute 0/0 and poison the voxel with NaN forever.
-        if (!(weightNew > 0.f))
-            return;
-
-        const float weightOld = weights[ind];
-        const float weightSum = weightOld + weightNew;
-
-        // Unobserved voxels (weight 0) store NaN
-        const float valueOld = weightOld > 0.f ? values[ind] : 0.f;
-        values[ind] = (valueOld * weightOld + tsdfNew * weightNew) / weightSum;
-
-        const uint voxelCount = volumeRes * volumeRes * volumeRes;
-        const float3 oldColor = load3(colors, ind, voxelCount);
-        float3 color = load3(colorImage, pixel, w * h);
-        color = (oldColor * weightOld + color * weightNew) / weightSum;
-        store3(colors, ind, voxelCount, color);
-
-        // Limited to maxWeight, so that the model can still adapt to changes
-        weights[ind] = min(weightSum, maxWeight);
+    float tsdfNew;
+    float weightNew;
+    if (sdf > 0) {
+        weightNew = 1.0f - sdf / maxTrunc;
+        tsdfNew = min(1.0f, sdf / maxTrunc);
+    } else {
+        weightNew = 1.0f;
+        tsdfNew = max(-1.0f, sdf / minTrunc);
     }
+
+    // A zero weight carries no information. Integrating it into a voxel that was never observed
+    // would compute 0/0 and poison the voxel with NaN forever.
+    if (!(weightNew > 0.f))
+        return;
+
+    const float weightOld = weights[ind];
+    const float weightSum = weightOld + weightNew;
+
+    // Unobserved voxels (weight 0) store NaN
+    const float valueOld = weightOld > 0.f ? values[ind] : 0.f;
+    values[ind] = (valueOld * weightOld + tsdfNew * weightNew) / weightSum;
+
+    const uint voxelCount = volumeRes * volumeRes * volumeRes;
+    const float3 oldColor = load3(colors, ind, voxelCount);
+    float3 color = load3(colorImage, pixel, w * h);
+    color = (oldColor * weightOld + color * weightNew) / weightSum;
+    store3(colors, ind, voxelCount, color);
+
+    // Limited to maxWeight, so that the model can still adapt to changes
+    weights[ind] = min(weightSum, maxWeight);
 }
