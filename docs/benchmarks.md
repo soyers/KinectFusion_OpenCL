@@ -92,6 +92,54 @@ baseline on the same frame set. The common acceptance rule is
 
 It is only meaningful on a frame set that the baseline tracks completely.
 
+## Baselines
+
+The baselines of the CPU ICP (OpenCV `cv::rgbd::ICPOdometry`) were recorded with
+`tools/benchmark.sh --baseline` in the CI image (Ubuntu 24.04, OpenCV 4.6, PoCL 5.0 on an AMD
+Ryzen 5 7430U), limited to 2 CPUs with 2 PoCL threads.
+[benchmarks/baseline](benchmarks/baseline) holds the trajectory, the per-frame CSV and the
+summary of every run; `revision` in `summary.txt` names the source revision of a run.
+
+The three runs below were recorded at revision 879ee1c, the first version of the commit that
+added `tools/benchmark.sh`, before the pull request was revised; the tag
+`benchmark-baselines-879ee1c` keeps this revision. Their executable differs from the revised one
+only in the printed precision of the model agreement: 5 decimals instead of 8 significant digits,
+which is what their `frames.csv` contains. Poses, failures and the model itself are the same.
+
+| Run | Frames | Tracking failures | ATE RMSE | RPE (1 frame) translation RMSE | RPE (1 frame) rotation RMSE | Frame time median / p95 |
+|-----|--------|-------------------|----------|--------------------------------|-----------------------------|-------------------------|
+| [fr1/xyz, ICP](benchmarks/baseline/fr1_xyz_icp/summary.txt) | 757 | 0 | 15.69 mm | 3.153 mm | 0.4759° | 1429 / 2014 ms |
+| [fr1/xyz, ground truth](benchmarks/baseline/fr1_xyz_groundtruth/summary.txt) | 757 | - | 1.1e-4 mm | 1.4e-4 mm | 6.9e-6° | 1436 / 2153 ms |
+| [fr1/desk, ICP](benchmarks/baseline/fr1_desk_icp/summary.txt) | 551 | 141 | 686.6 mm | 32.26 mm | 2.115° | 1299 / 2013 ms |
+
+In ground truth mode the ATE and the RPE only show the rounding of the poses to float.
+
+The CPU ICP does not track fr1/desk through. From frame 134 on it accepts wrong poses: the
+motion from frame 133 to 134 is off by 74 mm and 4.1 degrees, the first error of more than 5 cm
+or 5 degrees between two tracked frames, while the errors of frames 1 to 133 are at most 20 mm
+and 2.3 degrees. Its tracking fails for 141 frames in 16 runs between frames 151 and 460, and
+after the failures of frames 301 to 356 the model no longer matches the depth images: from frame
+357 on, the mean absolute depth difference of the model agreement is 0.47 to 0.70 m, against at
+most 31 mm with ICP on fr1/xyz. The ATE of 0.69 m therefore measures a lost camera rather than
+the accuracy of the tracking.
+
+The fr1/xyz ICP run reproduces an earlier measurement of the code before the benchmark tools
+were added (ATE RMSE 15.7 mm): no frame failed tracking, so not fusing such frames changes
+nothing here, and all 757 positions and the model agreement of every frame are identical. The
+orientations differ by at most 7e-7 degrees, because the trajectory is written with quaternions
+normalized in float, while the earlier measurement printed them with norms up to 3.9e-7 off 1.
+
+The merge commit that adds these baselines to `main` is tagged `baseline-cpu-icp`. The CI image
+of the baselines can be rebuilt from it when `ci/Dockerfile` has moved on to a newer system:
+
+```sh
+git checkout baseline-cpu-icp
+docker build -t kinfu-ci -f ci/Dockerfile ci
+```
+
+The image installs the Ubuntu 24.04 packages that are current when it is built; `summary.txt`
+records the OpenCL platform and driver versions to compare with the baselines.
+
 ## Running a benchmark
 
 Download the sequences and build the project in release mode:

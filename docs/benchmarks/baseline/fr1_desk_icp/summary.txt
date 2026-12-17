@@ -1,0 +1,64 @@
+revision 879ee1c
+baseline yes
+date 2026-12-17T02:35:35Z
+build.type Release
+host.cpus 2
+host.cpu_max 200000 100000
+env.POCL_CPU_MAX_CU_NUM 2
+dataset rgbd_dataset_freiburg1_desk
+frame_set docs/benchmarks/associations/fr1_desk.txt
+frame_set.cksum 1302833970
+opencl.platform Portable Computing Language
+opencl.platform_version OpenCL 3.0 PoCL 5.0+debian  Linux, None+Asserts, RELOC, SPIR, LLVM 16.0.6, SLEEF, DISTRO, POCL_DEBUG
+opencl.device cpu-haswell-AMD Ryzen 5 7430U with Radeon Graphics
+opencl.device_version OpenCL 3.0 PoCL HSTR: cpu-x86_64-pc-linux-gnu-haswell
+opencl.driver_version 5.0+debian
+parameters.use_icp 1
+parameters.max_frames 0
+parameters.volume_res 256
+parameters.volume_size_m 3
+parameters.depth_truncation_m 3
+parameters.normal_deriv_trunc_m 0.3
+parameters.tsdf_max_trunc_m 0.03
+parameters.tsdf_min_trunc_m 0.03
+parameters.tsdf_max_weight 128
+frames.processed 551
+frames.tracking_failures 141
+poses.estimated 551
+poses.associated 551
+ate.rmse_m 0.686608547
+ate.mean_m 0.636398916
+ate.median_m 0.611090261
+ate.p99_m 1.17334336
+ate.max_m 1.23343055
+rpe.1frame.pairs 550
+rpe.1frame.translation.rmse_m 0.0322638335
+rpe.1frame.translation.mean_m 0.0184997016
+rpe.1frame.translation.median_m 0.010161009
+rpe.1frame.translation.p99_m 0.144228553
+rpe.1frame.translation.max_m 0.170098844
+rpe.1frame.rotation.rmse_deg 2.1145474
+rpe.1frame.rotation.mean_deg 1.27265942
+rpe.1frame.rotation.median_deg 0.774438764
+rpe.1frame.rotation.p99_deg 11.4891218
+rpe.1frame.rotation.max_deg 15.0205219
+rpe.1s.pairs 520
+rpe.1s.translation.rmse_m 0.398330495
+rpe.1s.translation.mean_m 0.279921069
+rpe.1s.translation.median_m 0.172841348
+rpe.1s.translation.p99_m 1.14802863
+rpe.1s.translation.max_m 1.22745424
+rpe.1s.rotation.rmse_deg 16.7491195
+rpe.1s.rotation.mean_deg 12.2081248
+rpe.1s.rotation.median_deg 8.00434714
+rpe.1s.rotation.p99_deg 38.9741072
+rpe.1s.rotation.max_deg 40.6821083
+timing.frames 541
+timing.frame.median_ms 1298.61
+timing.frame.p95_ms 2012.99
+timing.icp.median_ms 38.1149
+timing.icp.p95_ms 85.1126
+timing.tsdf_integration.median_ms 184.091
+timing.tsdf_integration.p95_ms 287.968
+timing.raycast.median_ms 1194.88
+timing.raycast.p95_ms 1657.13
