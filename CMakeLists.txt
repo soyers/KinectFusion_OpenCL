@@ -29,14 +29,8 @@ option(KINFU_BUILD_TESTS "Build the test suite" ON)
 #############################################################################
 ############################# Include libraries #############################
 #############################################################################
-# Eigen: prefer an installed Eigen, fall back to the copy in libs/
-find_package(Eigen3 3.3 QUIET NO_MODULE)
-if(NOT TARGET Eigen3::Eigen)
-    message(STATUS "Using bundled Eigen from ${PROJECT_SOURCE_DIR}/libs")
-    add_library(kinfu_eigen INTERFACE)
-    target_include_directories(kinfu_eigen SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/libs)
-    add_library(Eigen3::Eigen ALIAS kinfu_eigen)
-endif()
+# Eigen
+find_package(Eigen3 3.4 REQUIRED NO_MODULE)
 
 # Boost
 find_package(Boost REQUIRED COMPONENTS program_options)

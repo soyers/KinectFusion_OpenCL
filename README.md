@@ -12,7 +12,7 @@ This repository is a development repository for creating an OpenCL implementatio
 - OpenCL 1.2 headers, ICD loader and a driver (any GPU driver, or [PoCL](https://portablecl.org) for CPUs)
 - [OpenCV](https://github.com/opencv/opencv) 3.1 or newer (4.x recommended) with the `rgbd` module from [OpenCV Contrib](https://github.com/opencv/opencv_contrib)
 - Boost.Program_options
-- Eigen 3 (a copy is bundled in [libs](libs/) and used if no system installation is found)
+- Eigen 3.4
 - GoogleTest for the test suite
 
 On Ubuntu 24.04 everything is installed by [ci/install-deps.sh](ci/install-deps.sh).

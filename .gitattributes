@@ -1,8 +1,2 @@
 # Normalize line endings in the repository
 * text=auto eol=lf
-*.png binary
-*.so binary
-*.jar binary
-*.bmp binary
-# Vendored third-party code is kept byte-for-byte as shipped
-libs/** -text
