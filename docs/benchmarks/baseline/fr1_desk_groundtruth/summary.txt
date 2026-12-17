@@ -1,0 +1,64 @@
+revision ae3c52f
+baseline yes
+date 2026-12-17T05:11:45Z
+build.type Release
+host.cpus 2
+host.cpu_max 200000 100000
+env.POCL_CPU_MAX_CU_NUM 2
+dataset rgbd_dataset_freiburg1_desk
+frame_set docs/benchmarks/associations/fr1_desk.txt
+frame_set.cksum 1302833970
+opencl.platform Portable Computing Language
+opencl.platform_version OpenCL 3.0 PoCL 5.0+debian  Linux, None+Asserts, RELOC, SPIR, LLVM 16.0.6, SLEEF, DISTRO, POCL_DEBUG
+opencl.device cpu-haswell-AMD Ryzen 5 7430U with Radeon Graphics
+opencl.device_version OpenCL 3.0 PoCL HSTR: cpu-x86_64-pc-linux-gnu-haswell
+opencl.driver_version 5.0+debian
+parameters.use_icp 0
+parameters.max_frames 0
+parameters.volume_res 256
+parameters.volume_size_m 3
+parameters.depth_truncation_m 3
+parameters.normal_deriv_trunc_m 0.3
+parameters.tsdf_max_trunc_m 0.03
+parameters.tsdf_min_trunc_m 0.03
+parameters.tsdf_max_weight 128
+frames.processed 551
+frames.tracking_failures 0
+poses.estimated 551
+poses.associated 551
+ate.rmse_m 1.14801043e-07
+ate.mean_m 1.04449363e-07
+ate.median_m 9.79945197e-08
+ate.p99_m 2.55097536e-07
+ate.max_m 2.82894357e-07
+rpe.1frame.pairs 550
+rpe.1frame.translation.rmse_m 1.24813488e-07
+rpe.1frame.translation.mean_m 1.14265374e-07
+rpe.1frame.translation.median_m 1.08707755e-07
+rpe.1frame.translation.p99_m 2.37673585e-07
+rpe.1frame.translation.max_m 2.80139897e-07
+rpe.1frame.rotation.rmse_deg 8.21913082e-06
+rpe.1frame.rotation.mean_deg 7.18674182e-06
+rpe.1frame.rotation.median_deg 6.44504189e-06
+rpe.1frame.rotation.p99_deg 1.9274237e-05
+rpe.1frame.rotation.max_deg 2.78606881e-05
+rpe.1s.pairs 520
+rpe.1s.translation.rmse_m 1.40578559e-07
+rpe.1s.translation.mean_m 1.28369643e-07
+rpe.1s.translation.median_m 1.21686647e-07
+rpe.1s.translation.p99_m 2.74480914e-07
+rpe.1s.translation.max_m 3.28731948e-07
+rpe.1s.rotation.rmse_deg 8.55498671e-06
+rpe.1s.rotation.mean_deg 7.57300393e-06
+rpe.1s.rotation.median_deg 6.84873437e-06
+rpe.1s.rotation.p99_deg 1.92705031e-05
+rpe.1s.rotation.max_deg 2.35573152e-05
+timing.frames 541
+timing.frame.median_ms 1303.76
+timing.frame.p95_ms 1706.35
+timing.icp.median_ms nan
+timing.icp.p95_ms nan
+timing.tsdf_integration.median_ms 201.009
+timing.tsdf_integration.p95_ms 252.32
+timing.raycast.median_ms 1080.78
+timing.raycast.p95_ms 1484.86

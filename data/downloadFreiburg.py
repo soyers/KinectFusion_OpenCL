@@ -1,23 +1,45 @@
 #!/usr/bin/env python3
 #Copyright (c) 2016, Sebastian Soyer
-"""Downloads the TUM RGB-D fr1/xyz sequence and writes the association file
-rgbd_assoc_poses.txt that is read by KinectFusion_OpenCL.
+"""Downloads a fr1 sequence of the TUM RGB-D benchmark (default fr1/xyz) into data/ and writes the
+association file rgbd_assoc_poses.txt that is read by KinectFusion_OpenCL.
+
+    downloadFreiburg.py [sequence]      e.g. fr1/desk
+
+KinectFusion_OpenCL uses the intrinsics of the fr1 camera, so the sequences of the fr2 and fr3
+cameras are refused.
 
 Every line of the association file has the format
     <pose time> tx ty tz qx qy qz qw <depth time> <depth file> <color time> <color file>
 """
 
+import argparse
 import os
+import re
 import sys
 import tarfile
 import urllib.request
 
 import associate
 
-DATASET_NAME = "rgbd_dataset_freiburg1_xyz"
-DATASET_URL = "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/" + DATASET_NAME + ".tgz"
+DATASET_BASE_URL = "https://cvg.cit.tum.de/rgbd/dataset/"
+DEFAULT_SEQUENCE = "fr1/xyz"
 ASSOC_FILENAME = "rgbd_assoc_poses.txt"
 MAX_TIME_DIFFERENCE = 0.02
+
+
+def dataset(sequence):
+    """Returns the dataset name and the archive URL of a fr1 sequence named as in the benchmark,
+    e.g. fr1/desk -> rgbd_dataset_freiburg1_desk."""
+    match = re.fullmatch(r"fr([1-3])/(\w+)", sequence)
+    if match is None:
+        raise ValueError("Unknown sequence %r, expected a name like fr1/xyz" % sequence)
+    camera, scene = match.groups()
+    if camera != "1":
+        raise ValueError("Unsupported sequence %r: KinectFusion_OpenCL uses the intrinsics of the fr1 camera, "
+                         "sequences of the fr%s camera would be reconstructed with wrong intrinsics. "
+                         "Use a fr1 sequence such as fr1/desk." % (sequence, camera))
+    name = "rgbd_dataset_freiburg%s_%s" % (camera, scene)
+    return name, "%sfreiburg%s/%s.tgz" % (DATASET_BASE_URL, camera, name)
 
 
 def reporthook(blocknum, blocksize, totalsize):
@@ -85,12 +107,22 @@ def write_association(dataset_dir, output_name=ASSOC_FILENAME, max_difference=MA
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Downloads a sequence of the TUM RGB-D benchmark into "
+                                                 "data/ and writes its association file " + ASSOC_FILENAME + ".")
+    parser.add_argument("sequence", nargs="?", default=DEFAULT_SEQUENCE,
+                        help="fr1 sequence as named in the benchmark, e.g. fr1/desk (default: %(default)s)")
+    args = parser.parse_args()
+    try:
+        name, url = dataset(args.sequence)
+    except ValueError as e:
+        parser.error(str(e))
+
     data_dir = os.path.dirname(os.path.abspath(__file__))
-    archive = os.path.join(data_dir, DATASET_NAME + ".tgz")
+    archive = os.path.join(data_dir, name + ".tgz")
     if not os.path.exists(archive):
-        download(DATASET_URL, archive)
+        download(url, archive)
     extract(archive, data_dir)
-    write_association(os.path.join(data_dir, DATASET_NAME))
+    write_association(os.path.join(data_dir, name))
 
 
 if __name__ == "__main__":

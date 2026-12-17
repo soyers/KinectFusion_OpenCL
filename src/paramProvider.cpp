@@ -13,7 +13,7 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
         ("input,i", po::value<std::string>(&m_inputPath)->default_value(std::string(PROJECT_DIR) + "/data/rgbd_dataset_freiburg1_xyz/"),
             "Input directory")
         ("filename,f", po::value<std::string>(&m_assocFilename)->default_value("rgbd_assoc_poses.txt"),
-            "Name of association file inside input directory")
+            "Association file, relative to the input directory or absolute")
         ("volume-res", po::value<cl_uint>(&m_volumeRes)->default_value(256),
             "Resolution of the voxel grid (1..1024)")
         ("volume-size", po::value<cl_float>(&m_volumeSize)->default_value(3.0f),
@@ -35,7 +35,9 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
         ("max-frames", po::value<cl_uint>(&m_maxFrames)->default_value(0),
             "Maximum number of frames to process (0 processes all frames)")
         ("slices-dir", po::value<std::string>(&m_slicesDir)->default_value(std::string(PROJECT_DIR) + "/slices"),
-            "Directory for the TSDF slice images written at the end (empty string disables the output)");
+            "Directory for the TSDF slice images written at the end (empty string disables the output)")
+        ("trajectory", po::value<std::string>(&m_trajectoryPath)->default_value(""),
+            "File for the estimated camera pose of every frame in the TUM RGB-D format (empty string disables the output)");
 
     po::variables_map vm;
     try
@@ -83,6 +85,7 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
     std::cout << "    m_headless: " << m_headless << std::endl;
     std::cout << "    m_maxFrames: " << m_maxFrames << std::endl;
     std::cout << "    m_slicesDir: " << m_slicesDir << std::endl;
+    std::cout << "    m_trajectoryPath: " << m_trajectoryPath << std::endl;
 }
 
 void paramProvider::validate() const
@@ -165,4 +168,9 @@ cl_uint paramProvider::maxFrames()
 std::string paramProvider::slicesDir()
 {
     return m_slicesDir;
+}
+
+std::string paramProvider::trajectoryPath()
+{
+    return m_trajectoryPath;
 }

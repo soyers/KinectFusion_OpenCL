@@ -19,10 +19,12 @@ On Ubuntu 24.04 everything is installed by [ci/install-deps.sh](ci/install-deps.
 If your system does not provide OpenCV with the contrib modules, [setup_external.sh](setup_external.sh) builds a pinned OpenCV release into `libs/opencv`, which is then found automatically.
 
 ## Datasets
-The project is able to read the associated rgb and depth files from all sequences in the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset).
-The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads the [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz) sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt`:
+The project reads the associated rgb and depth files of a sequence in the format of the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset), but it has the intrinsics of the fr1 camera built in, so only the fr1 sequences are supported.
+The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads a fr1 sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt` into its dataset folder.
+Without an argument it downloads [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz), other fr1 sequences are named as in the benchmark (fr2 and fr3 sequences are refused):
 
     python3 data/downloadFreiburg.py
+    python3 data/downloadFreiburg.py fr1/desk    # into data/rgbd_dataset_freiburg1_desk
 
 ## Build and run
     cmake -S . -B build
@@ -32,21 +34,28 @@ The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads the [fr1/xy
 The kernels are loaded from `src/cl` of the source tree, so the program can be started from any directory (set `KINFU_KERNEL_DIR` to use a different location).
 Without arguments the reconstruction runs on the downloaded fr1/xyz sequence. `--help` lists all options, for example:
 
-- `--input <dir>` and `--filename <file>`: dataset folder and association file
+- `--input <dir>` and `--filename <file>`: dataset folder and association file (relative to the dataset folder or absolute)
 - `--use-icp 0`: use the ground truth poses of the dataset instead of ICP tracking
 - `--headless`: do not open any windows, `--max-frames <n>`: stop after n frames
 - `--slices-dir <dir>`: where the TSDF slices are written at the end (empty string disables them)
+- `--trajectory <file>`: write the estimated camera pose of every frame in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`)
 
 For every frame the program reports how well the raycasted model explains the measured depth (`Model agreement: coverage=... mean_abs_depth_diff=...`).
+A frame whose tracking fails keeps the pose of the previous frame and is not fused into the model (`Model agreement: skipped (tracking failed)`); the number of such frames is reported at the end.
 
 ## Tests
     ctest --test-dir build --output-on-failure
 
-The suite contains host unit tests, tests of every OpenCL kernel, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence and tests of the dataset scripts.
+The suite contains host unit tests, tests of every OpenCL kernel, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence, compared with [golden outputs](tests/golden/README.md), and tests of the dataset scripts.
 The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubuntu 24.04 with PoCL) locally:
 
     docker build -t kinfu-ci -f ci/Dockerfile ci
     docker run --rm --cpus=2 -v "$PWD":/src -w /src kinfu-ci ci/build-and-test.sh
+
+## Benchmarks
+[tools/benchmark.sh](tools/benchmark.sh) runs the program on pinned frame sets of fr1/xyz and fr1/desk and evaluates the estimated trajectory against the ground truth (absolute trajectory error and relative pose error, computed by `kinfu_evaluate_trajectory`) together with the runtime of every stage.
+[tools/compare_benchmark.sh](tools/compare_benchmark.sh) judges a run against the committed baselines by the acceptance rules.
+The methodology, the parameters, the acceptance rules and how to reproduce a run are described in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Contributing
 `main` is protected: changes are merged through pull requests only, and the `Build and test` job of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged.

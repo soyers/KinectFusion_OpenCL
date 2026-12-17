@@ -26,6 +26,24 @@ std::string buildLog(cl_program program, cl_device_id device)
     return std::string(log.data());
 }
 
+std::string platformInfo(cl_platform_id platform, cl_platform_info name)
+{
+    size_t size = 0;
+    CHECK_OPENCL_CALL(clGetPlatformInfo(platform, name, 0, NULL, &size));
+    std::vector<char> value(size + 1, '\0');
+    CHECK_OPENCL_CALL(clGetPlatformInfo(platform, name, size, value.data(), NULL));
+    return value.data();
+}
+
+std::string deviceInfo(cl_device_id device, cl_device_info name)
+{
+    size_t size = 0;
+    CHECK_OPENCL_CALL(clGetDeviceInfo(device, name, 0, NULL, &size));
+    std::vector<char> value(size + 1, '\0');
+    CHECK_OPENCL_CALL(clGetDeviceInfo(device, name, size, value.data(), NULL));
+    return value.data();
+}
+
 cl_program createProgramFromSource(cl_context context, const std::string& kernelDir, const std::string& fileName, cl_device_id device)
 {
     cl_int error;
@@ -113,6 +131,13 @@ void OpenclFrame::initOpenclFrame()
         throw std::runtime_error("No OpenCL device found");
     }
     device = devices[0];
+
+    //Identify the device in the output, results and timings depend on it
+    std::cout << "OpenCL platform: " << platformInfo(platform, CL_PLATFORM_NAME) << std::endl;
+    std::cout << "OpenCL platform version: " << platformInfo(platform, CL_PLATFORM_VERSION) << std::endl;
+    std::cout << "OpenCL device: " << deviceInfo(device, CL_DEVICE_NAME) << std::endl;
+    std::cout << "OpenCL device version: " << deviceInfo(device, CL_DEVICE_VERSION) << std::endl;
+    std::cout << "OpenCL driver version: " << deviceInfo(device, CL_DRIVER_VERSION) << std::endl;
 
     //Create context
     const cl_context_properties contextProps [] = {CL_CONTEXT_PLATFORM, reinterpret_cast<cl_context_properties> (platform), 0, 0};

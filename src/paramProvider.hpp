@@ -44,6 +44,7 @@ class paramProvider
         bool isHeadless();
         cl_uint maxFrames();
         std::string slicesDir();
+        std::string trajectoryPath();
     private:
         po::options_description desc;
         std::string m_inputPath;
@@ -59,6 +60,7 @@ class paramProvider
         bool m_headless;
         cl_uint m_maxFrames;
         std::string m_slicesDir;
+        std::string m_trajectoryPath;
         void validate() const;
 };
 

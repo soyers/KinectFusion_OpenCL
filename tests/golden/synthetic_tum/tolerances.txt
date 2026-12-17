@@ -1,0 +1,5 @@
+# Largest allowed differences, see ../README.md
+pose_value 1e-6
+depth_block_sums 10000
+color_value 1
+color_count 10
