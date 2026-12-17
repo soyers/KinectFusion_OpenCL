@@ -49,6 +49,8 @@ endif()
 # OpenCL (module shipped with CMake)
 find_package(OpenCL REQUIRED)
 
+include(cmake/EmbedKernels.cmake)
+
 
 #############################################################################
 ########################### set compiler options ############################
@@ -75,13 +77,17 @@ target_link_libraries(kinfu_core PUBLIC
     Boost::program_options
     Eigen3::Eigen
 )
-target_compile_definitions(kinfu_core PUBLIC
-    # Pass project directory to C++ program (default dataset and output locations)
-    PROJECT_DIR="${PROJECT_SOURCE_DIR}"
-    # Absolute kernel location, so the program can be started from any directory
-    KINFU_KERNEL_DIR="${PROJECT_SOURCE_DIR}/src"
-    # The host code uses the OpenCL 1.2 API
-    CL_TARGET_OPENCL_VERSION=120
+# The host code uses the OpenCL 1.2 API
+target_compile_definitions(kinfu_core PUBLIC CL_TARGET_OPENCL_VERSION=120)
+# The sources of the OpenCL programs are compiled into the library, so the executable needs no
+# files of the source tree at run time
+kinfu_embed_kernels(kinfu_core NAMESPACE kinfu::kernels BASE_DIR src SOURCES
+    src/clMath.hpp
+    src/helpers.hpp
+    src/cl/normalMap.cl
+    src/cl/raycastVolume.cl
+    src/cl/tsdfIntegration.cl
+    src/cl/vertexMap.cl
 )
 
 add_executable(${PROJECT_NAME} src/main.cpp)

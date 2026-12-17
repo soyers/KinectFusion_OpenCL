@@ -42,13 +42,13 @@ The build configurations are CMake presets ([CMakePresets.json](CMakePresets.jso
 
 All presets except `debug` are built in CI and treat compiler warnings as errors (`-DKINFU_WARNINGS_AS_ERRORS=OFF` turns this off).
 
-The kernels are loaded from `src/cl` of the source tree, so the program can be started from any directory (set `KINFU_KERNEL_DIR` to use a different location).
-Without arguments the reconstruction runs on the downloaded fr1/xyz sequence. `--help` lists all options, for example:
+The OpenCL kernels are compiled into the executable, so it does not need the source tree and can be started from any directory.
+Without arguments, started from the repository root, the reconstruction runs on the downloaded fr1/xyz sequence. `--help` lists all options, for example:
 
 - `--input <dir>` and `--filename <file>`: dataset folder and association file (relative to the dataset folder or absolute)
 - `--use-icp 0`: use the ground truth poses of the dataset instead of ICP tracking
 - `--headless`: do not open any windows, `--max-frames <n>`: stop after n frames
-- `--slices-dir <dir>`: where the TSDF slices are written at the end (empty string disables them)
+- `--slices-dir <dir>`: where the TSDF slices are written at the end (default: `slices` in the working directory, an empty string disables them)
 - `--trajectory <file>`: write the estimated camera pose of every frame in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`)
 
 For every frame the program reports how well the raycasted model explains the measured depth (`Model agreement: coverage=... mean_abs_depth_diff=...`).

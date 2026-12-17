@@ -1,6 +1,3 @@
-#include "clMath.hpp"
-#include "helpers.hpp"
-
 #define RAYCASTER_DIR_MIN_VALUE       0.000001f
 #define RAYCASTER_STEP                1.0f   // ray marching step in voxels
 

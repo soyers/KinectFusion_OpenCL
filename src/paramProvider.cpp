@@ -10,7 +10,7 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
     desc.add_options()
         ("help,h",
             "Print help message")
-        ("input,i", po::value<std::string>(&m_inputPath)->default_value(std::string(PROJECT_DIR) + "/data/rgbd_dataset_freiburg1_xyz/"),
+        ("input,i", po::value<std::string>(&m_inputPath)->default_value("data/rgbd_dataset_freiburg1_xyz"),
             "Input directory")
         ("filename,f", po::value<std::string>(&m_assocFilename)->default_value("rgbd_assoc_poses.txt"),
             "Association file, relative to the input directory or absolute")
@@ -34,7 +34,7 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
             "Do not open any windows")
         ("max-frames", po::value<cl_uint>(&m_maxFrames)->default_value(0),
             "Maximum number of frames to process (0 processes all frames)")
-        ("slices-dir", po::value<std::string>(&m_slicesDir)->default_value(std::string(PROJECT_DIR) + "/slices"),
+        ("slices-dir", po::value<std::string>(&m_slicesDir)->default_value("slices"),
             "Directory for the TSDF slice images written at the end (empty string disables the output)")
         ("trajectory", po::value<std::string>(&m_trajectoryPath)->default_value(""),
             "File for the estimated camera pose of every frame in the TUM RGB-D format (empty string disables the output)");

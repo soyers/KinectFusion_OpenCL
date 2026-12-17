@@ -1,5 +1,3 @@
-#include "helpers.hpp"
-
 __kernel void normalMap_kernel(__global float* d_normalMap, __global const float* d_vertexMap, float derivativeTrunc, uint w, uint h)
 {
     // calculate thread indices

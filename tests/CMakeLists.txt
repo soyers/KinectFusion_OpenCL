@@ -87,6 +87,15 @@ add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATIO
 add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1
              MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 TRACKING_FAILURES 3)
 
+# A copy of the executable runs anywhere, the OpenCL programs are compiled into it
+add_test(NAME e2e.relocated_executable
+    COMMAND ${CMAKE_COMMAND}
+        -DEXE=$<TARGET_FILE:KinectFusion_OpenCL>
+        -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum
+        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/e2e_relocated_executable
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/run_relocated.cmake)
+set_tests_properties(e2e.relocated_executable PROPERTIES FIXTURES_REQUIRED synthetic_tum TIMEOUT 300 LABELS e2e)
+
 # The golden comparison has to detect differences, not only accept equal outputs. The test expects
 # compare_golden to exit with 1, which is also the exit code of a sanitizer report, so it fails on
 # the report itself.

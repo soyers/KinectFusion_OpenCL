@@ -1,6 +1,8 @@
 #ifndef HELPERS_HPP
 #define HELPERS_HPP
 
+// The device compiles this file as a kernel source, after clMath.hpp (see OpenclFrame.cpp)
+
 #ifndef __OPENCL_C_VERSION__
     #include <cmath>
     #include <iostream>
@@ -18,8 +20,6 @@
     using std::isnan;
     using std::floor;
     using std::fabs;
-#else
-    #include "clMath.hpp"
 #endif
 
 //Make fuctions containing vector types usable on host and device

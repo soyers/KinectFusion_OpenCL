@@ -1,33 +1,24 @@
 #ifndef OPENCL_FRAME_HPP
 #define OPENCL_FRAME_HPP
 
-#ifndef __OPENCL_C_VERSION__
 #ifdef __APPLE__
     #include "OpenCL/opencl.h"
 #else
     #include "CL/cl.h"
 #endif
-#endif
 
+#include <map>
 #include <string>
 #include <vector>
-#include <fstream>
-#include <map>
 
-#include <iostream>
-#include <cstring>
-
-// Directory that contains the "cl" kernel folder and the headers included by the kernels.
-// It is set by CMake to the absolute source directory so the program can be started from any
-// working directory. It can be overridden at runtime with the KINFU_KERNEL_DIR environment variable.
-#ifndef KINFU_KERNEL_DIR
-    #define KINFU_KERNEL_DIR "src"
-#endif
-
+// OpenCL context and command queue of the first device found, and the kernels of the
+// reconstruction. The kernel sources are compiled into the program (see cmake/EmbedKernels.cmake),
+// so it needs no files at run time and can be started from anywhere.
 class OpenclFrame
 {
     public:
-        OpenclFrame();
+        // extraBuildOptions are appended to the build options of every program, e.g. -Werror
+        explicit OpenclFrame(const std::string& extraBuildOptions = "");
         ~OpenclFrame();
         // Returns the kernel with the given name, throws if it does not exist
         cl_kernel kernel(const std::string& name) const;
@@ -36,17 +27,9 @@ class OpenclFrame
         cl_context context;
         cl_device_id device;
     private:
-        // Kernel source files relative to the kernel directory and the kernels they contain
-        std::map<std::string, std::vector<std::string>> programKernelNameList
-        {
-            {"cl/vertexMap.cl", {"vertexMap_kernel"}},
-            {"cl/normalMap.cl", {"normalMap_kernel"}},
-            {"cl/tsdfIntegration.cl", {"tsdfIntegration_kernel"}},
-            {"cl/raycastVolume.cl", {"raycastVolume_kernel"}}
-        };
         std::vector<cl_program> programs;
         cl_int error;
-        void initOpenclFrame();
+        void initOpenclFrame(const std::string& extraBuildOptions);
 
         //make non-copyable
         OpenclFrame(const OpenclFrame&);

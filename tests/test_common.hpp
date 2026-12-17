@@ -12,10 +12,11 @@
 namespace testing_helpers
 {
 
-// Building all kernels takes a moment, so every test binary shares one OpenCL context
+// Building all kernels takes a moment, so every test binary shares one OpenCL context. The tests
+// build the kernels with warnings as errors.
 inline OpenclFrame& sharedFrame()
 {
-    static OpenclFrame frame;
+    static OpenclFrame frame("-Werror");
     return frame;
 }
 

@@ -1,19 +1,29 @@
 #include "OpenclFrame.hpp"
 #include "helpers.hpp"
 
-#include <cstdlib>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+
+#include "embedded_kernels.hpp"
 
 namespace
 {
-std::string kernelDirectory()
+// A program of the reconstruction: the file it was embedded from, its source and its kernel
+struct ProgramSource
 {
-    const char* fromEnv = std::getenv("KINFU_KERNEL_DIR");
-    if (fromEnv != nullptr && fromEnv[0] != '\0')
-        return fromEnv;
-    return KINFU_KERNEL_DIR;
-}
+    const char* fileName;
+    std::string_view source;
+    const char* kernelName;
+};
+
+const ProgramSource programSources[] = {
+    {"cl/vertexMap.cl", kinfu::kernels::vertexMap_cl, "vertexMap_kernel"},
+    {"cl/normalMap.cl", kinfu::kernels::normalMap_cl, "normalMap_kernel"},
+    {"cl/tsdfIntegration.cl", kinfu::kernels::tsdfIntegration_cl, "tsdfIntegration_kernel"},
+    {"cl/raycastVolume.cl", kinfu::kernels::raycastVolume_cl, "raycastVolume_kernel"},
+};
 
 std::string buildLog(cl_program program, cl_device_id device)
 {
@@ -44,33 +54,33 @@ std::string deviceInfo(cl_device_id device, cl_device_info name)
     return value.data();
 }
 
-cl_program createProgramFromSource(cl_context context, const std::string& kernelDir, const std::string& fileName, cl_device_id device)
+// Builds a program as OpenCL C 1.2. The device functions of clMath.hpp and helpers.hpp are compiled
+// in front of its source. Each embedded source starts with a #line directive, so the build log
+// names the original file and line.
+cl_program createProgram(cl_context context, cl_device_id device, const ProgramSource& program, const std::string& extraBuildOptions)
 {
     cl_int error;
 
-    //Read source file into string
-    const std::string path = kernelDir + "/" + fileName;
-    std::ifstream ifs(path);
-    if (!ifs.is_open())
-        throw std::runtime_error("Unable to open OpenCL kernel source " + path + " (set KINFU_KERNEL_DIR to the src directory)");
-    std::string programSource((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    const std::string_view sources[] = {kinfu::kernels::clMath_hpp, kinfu::kernels::helpers_hpp, program.source};
+    const char* sourceArray[3];
+    size_t lengthArray[3];
+    for (size_t i = 0; i < 3; ++i)
+    {
+        sourceArray[i] = sources[i].data();
+        lengthArray[i] = sources[i].size();
+    }
 
-    // Prepare parameters for program creation
-    const char* sourceArray[1] = {programSource.data()};
-    size_t lengthArray[1] = {programSource.size()};
-
-    // Create program
-    cl_program result = clCreateProgramWithSource(context, 1, sourceArray, lengthArray, &error);
+    cl_program result = clCreateProgramWithSource(context, 3, sourceArray, lengthArray, &error);
     CHECK_OPENCL_CALL(error);
 
-    // Build program, the kernels include headers from the kernel directory
-    const std::string options = "-I " + kernelDir;
+    const std::string options = "-cl-std=CL1.2 " + extraBuildOptions;
     error = clBuildProgram(result, 1, &device, options.c_str(), NULL, NULL);
 
     //Check build process
     if (error != CL_SUCCESS) {
         std::ostringstream ss;
-        ss << "Building OpenCL program " << path << " failed with error " << error << ":\n" << buildLog(result, device);
+        ss << "Building OpenCL program " << program.fileName << " with the options \"" << options << "\" failed with error "
+           << error << ":\n" << buildLog(result, device);
         clReleaseProgram(result);
         throw std::runtime_error(ss.str());
     }
@@ -79,14 +89,11 @@ cl_program createProgramFromSource(cl_context context, const std::string& kernel
 }
 }
 
-OpenclFrame::OpenclFrame() : queue(NULL), context(NULL), device(NULL)
+OpenclFrame::OpenclFrame(const std::string& extraBuildOptions) : queue(NULL), context(NULL), device(NULL)
 {
-    //Disable compiler side source caching for NVidia cards since otherwise kernels are not recompiled if only an include of the kernel changes
-    //See http://stackoverflow.com/questions/31338520/opencl-clbuildprogram-caches-source-and-does-not-recompile-if-included-source
-    setenv("CUDA_CACHE_DISABLE", "1", 1);
     try
     {
-        initOpenclFrame();
+        initOpenclFrame(extraBuildOptions);
     }
     catch (...)
     {
@@ -101,7 +108,7 @@ OpenclFrame::OpenclFrame() : queue(NULL), context(NULL), device(NULL)
     }
 }
 
-void OpenclFrame::initOpenclFrame()
+void OpenclFrame::initOpenclFrame(const std::string& extraBuildOptions)
 {
     //Query for availible platforms
     cl_uint platformCount = 0;
@@ -149,18 +156,14 @@ void OpenclFrame::initOpenclFrame()
     CHECK_OPENCL_CALL(error);
 
     // Build program files
-    const std::string kernelDir = kernelDirectory();
-    for (std::map<std::string, std::vector<std::string>>::iterator programIt = programKernelNameList.begin(); programIt != programKernelNameList.end(); ++programIt) {
-        std::cout << "Creating program: " << programIt->first << std::endl;
-        cl_program program = createProgramFromSource(context, kernelDir, programIt->first, device);
+    for (const ProgramSource& programSource : programSources) {
+        std::cout << "Creating program: " << programSource.fileName << std::endl;
+        cl_program program = createProgram(context, device, programSource, extraBuildOptions);
         programs.push_back(program);
-        // Create kernels of each program
-        for (std::vector<std::string>::iterator kernelIt = programIt->second.begin(); kernelIt != programIt->second.end(); ++kernelIt) {
-            std::cout << "Compiling kernel: " << kernelIt->c_str() << std::endl;
-            cl_kernel kernel = clCreateKernel(program, kernelIt->c_str(), &error);
-            CHECK_OPENCL_CALL(error);
-            kernels[*kernelIt] = kernel;
-        }
+        std::cout << "Compiling kernel: " << programSource.kernelName << std::endl;
+        cl_kernel kernel = clCreateKernel(program, programSource.kernelName, &error);
+        CHECK_OPENCL_CALL(error);
+        kernels[programSource.kernelName] = kernel;
     }
 }
 
