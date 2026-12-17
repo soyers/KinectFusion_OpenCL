@@ -58,8 +58,7 @@ float voxelZ(cl_uint idx, cl_uint res, float size)
 TEST(Kernels, AllKernelsBuild)
 {
     OpenclFrame& frame = sharedFrame();
-    for (const char* name : {"vertexMap_kernel", "normalMap_kernel", "tsdfIntegration_kernel",
-                             "raycastVolume_kernel", "mipmap_kernel", "transformVertNorm_kernel"})
+    for (const char* name : {"vertexMap_kernel", "normalMap_kernel", "tsdfIntegration_kernel", "raycastVolume_kernel"})
     {
         EXPECT_NE(frame.kernel(name), (cl_kernel)NULL) << name;
     }
@@ -426,84 +425,6 @@ TEST(Kernels, RaycastTerminatesForEveryRayDirection)
                 EXPECT_TRUE(std::isnan(rc.depthMapBuffer().hostBuffer()[i]));
         }
     }
-}
-
-TEST(Kernels, MipmapAveragesValidDepthOnly)
-{
-    const cl_uint w = 4, h = 4, radius = 2;   // output size, input is 8x8
-    const cl_uint kernelSize = 2 * radius + 1;
-    std::vector<float> gauss(kernelSize * kernelSize);
-    float sum = 0.f;
-    for (cl_uint y = 0; y < kernelSize; ++y)
-        for (cl_uint x = 0; x < kernelSize; ++x)
-        {
-            const float dx = (float)x - radius, dy = (float)y - radius;
-            gauss[x + kernelSize * y] = std::exp(-(dx * dx + dy * dy) / 2.f);
-            sum += gauss[x + kernelSize * y];
-        }
-    for (float& g : gauss) g /= sum;
-
-    clBuffer<cl_float> gaussBuffer(sharedFrame(), gauss.size(), gauss.data());
-    clBuffer<cl_float> in(sharedFrame(), 4 * w * h);
-    clBuffer<cl_float> out(sharedFrame(), w * h);
-
-    // Constant depth with holes: the result must stay constant (weights are renormalized)
-    in.fillHost(2.f);
-    in.hostBuffer()[1] = kNaN;
-    in.hostBuffer()[2 * w + 3] = 0.f;
-    in.upload();
-    mipMap(sharedFrame(), in.deviceBuffer(), out.deviceBuffer(), gaussBuffer.deviceBuffer(), 0.f, radius, w, h, 5.f);
-    out.download();
-    for (cl_uint i = 0; i < w * h; ++i)
-        EXPECT_NEAR(out.hostBuffer()[i], 2.f, 1e-5f) << "pixel " << i;
-
-    // Invalid center pixel stays invalid
-    in.hostBuffer()[0] = kNaN;
-    in.upload();
-    mipMap(sharedFrame(), in.deviceBuffer(), out.deviceBuffer(), gaussBuffer.deviceBuffer(), 0.f, radius, w, h, 5.f);
-    out.download();
-    EXPECT_TRUE(std::isnan(out.hostBuffer()[0]));
-
-    // Depth edges are preserved when sigmaIcp is set
-    for (cl_uint y = 0; y < 2 * h; ++y)
-        for (cl_uint x = 0; x < 2 * w; ++x)
-            in.hostBuffer()[x + 2 * w * y] = x < w ? 1.f : 3.f;
-    in.upload();
-    mipMap(sharedFrame(), in.deviceBuffer(), out.deviceBuffer(), gaussBuffer.deviceBuffer(), 0.1f, radius, w, h, 5.f);
-    out.download();
-    for (cl_uint y = 0; y < h; ++y)
-        for (cl_uint x = 0; x < w; ++x)
-            EXPECT_NEAR(out.hostBuffer()[x + w * y], x < w / 2 ? 1.f : 3.f, 1e-5f) << x << "," << y;
-}
-
-TEST(Kernels, TransformVertNormAppliesRigidTransform)
-{
-    const cl_uint w = 2, h = 1;
-    clBuffer<cl_float> vertices(sharedFrame(), w * h * 3);
-    clBuffer<cl_float> normals(sharedFrame(), w * h * 3);
-    const float v[] = {1.f, 0.f, 2.f, 1.f, 3.f, 0.f};   // vertices (1,2,3) and (0,1,0)
-    const float nrm[] = {1.f, 0.f, 0.f, 0.f, 0.f, 1.f}; // normals (1,0,0) and (0,0,1)
-    std::copy(v, v + 6, vertices.hostBuffer());
-    std::copy(nrm, nrm + 6, normals.hostBuffer());
-    vertices.upload();
-    normals.upload();
-
-    // 90 degrees about z and translation (1, 0, 0)
-    Eigen::Matrix4f t = Eigen::Matrix4f::Identity();
-    t.topLeftCorner<3, 3>() << 0, -1, 0,
-                               1, 0, 0,
-                               0, 0, 1;
-    t(0, 3) = 1.f;
-    transformVertNorm(sharedFrame(), vertices.deviceBuffer(), normals.deviceBuffer(), t, w, h);
-    vertices.download();
-    normals.download();
-
-    const Vec3 v0 = at(vertices, 0, 2), v1 = at(vertices, 1, 2);
-    EXPECT_NEAR(v0.x, -1.f, 1e-6f); EXPECT_NEAR(v0.y, 1.f, 1e-6f); EXPECT_NEAR(v0.z, 3.f, 1e-6f);
-    EXPECT_NEAR(v1.x, 0.f, 1e-6f);  EXPECT_NEAR(v1.y, 0.f, 1e-6f); EXPECT_NEAR(v1.z, 0.f, 1e-6f);
-    const Vec3 n0 = at(normals, 0, 2), n1 = at(normals, 1, 2);
-    EXPECT_NEAR(n0.x, 0.f, 1e-6f); EXPECT_NEAR(n0.y, 1.f, 1e-6f); EXPECT_NEAR(n0.z, 0.f, 1e-6f);
-    EXPECT_NEAR(n1.z, 1.f, 1e-6f);
 }
 
 TEST(Timer, MeasuresWallClockTime)

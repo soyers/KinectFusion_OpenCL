@@ -201,37 +201,9 @@ inline cl_float2 projectPoint(cl_float3 vert, float3x3 k)
 #endif
 }
 
-inline cl_int3 getVoxelCoords(const cl_float3 pos, const cl_uint volumeRes, const cl_float volumeSize)
-{
-    float voxelSize = volumeSize / volumeRes;
-    cl_float3 p = pos + volumeSize / 2;
-#ifdef __OPENCL_C_VERSION__
-    return (cl_int3){(cl_int)floor(p.x / voxelSize), (cl_int)floor(p.y / voxelSize), (cl_int)floor(p.z / voxelSize)};
-#else
-    return cl_int3{{(cl_int)floor(p.s[0] / voxelSize), (cl_int)floor(p.s[1] / voxelSize), (cl_int)floor(p.s[2] / voxelSize)}};
-#endif
-}
-
 //################################# Device Only functions #################################
 
 #ifdef __OPENCL_C_VERSION__
-inline bool getDepthAndColor(float2 p, __global const float* d_depthMap, __global const float* d_colorMap, uint w, uint h, float* depth, float3* color)
-{
-    // use depth value of nearest neighbour
-    int px = (int)floor(p.x + 0.5f);
-    int py = (int)floor(p.y + 0.5f);
-    if(px < 0 || py < 0 || px >= (int)w || py >= (int)h) return false;
-    *depth = d_depthMap[px + py * w];
-    if(isnan(*depth)) return false;
-    if(*depth <= 0.f) return false;
-    uint nPixels = w*h;
-    // Using this access pattern since "->" is not accepted by the AMD compiler
-    (*color).x = d_colorMap[px + py * w];
-    (*color).y = d_colorMap[px + py * w + nPixels];
-    (*color).z = d_colorMap[px + py * w + nPixels * 2];
-    return true;
-}
-
 inline float loadTSDFValue(__global const float* d_valuesTSDF, const uint3 pos, const uint volumeRes)
 {
   return d_valuesTSDF[pos.x + volumeRes * (pos.y + volumeRes * pos.z)];

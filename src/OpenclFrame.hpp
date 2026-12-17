@@ -42,9 +42,7 @@ class OpenclFrame
             {"cl/vertexMap.cl", {"vertexMap_kernel"}},
             {"cl/normalMap.cl", {"normalMap_kernel"}},
             {"cl/tsdfIntegration.cl", {"tsdfIntegration_kernel"}},
-            {"cl/raycastVolume.cl", {"raycastVolume_kernel"}},
-            {"cl/mipmap.cl", {"mipmap_kernel"}},
-            {"cl/transformVertNorm.cl", {"transformVertNorm_kernel"}}
+            {"cl/raycastVolume.cl", {"raycastVolume_kernel"}}
         };
         std::vector<cl_program> programs;
         cl_int error;

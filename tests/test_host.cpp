@@ -63,19 +63,6 @@ TEST(HostMath, VoxelGlobalConversionRoundTrip)
     EXPECT_FLOAT_EQ(center.s[0], 64.f);
 }
 
-TEST(HostMath, VoxelCoordsFloorNegativePositionsOnAllAxes)
-{
-    // volume size 2 m with 20 voxels: -1.05 m is half a voxel outside the volume
-    const cl_int3 c = getVoxelCoords(cl_float3{{-1.05f, -1.05f, -1.05f}}, 20, 2.f);
-    EXPECT_EQ(c.s[0], -1);
-    EXPECT_EQ(c.s[1], -1);
-    EXPECT_EQ(c.s[2], -1);
-    const cl_int3 inside = getVoxelCoords(cl_float3{{0.01f, -0.01f, 0.95f}}, 20, 2.f);
-    EXPECT_EQ(inside.s[0], 10);
-    EXPECT_EQ(inside.s[1], 9);
-    EXPECT_EQ(inside.s[2], 19);
-}
-
 TEST(HostMath, MatrixVectorProductIgnoresUnusedComponent)
 {
     // cl_float3 is a cl_float4 on the host, the w component must not leak into 3D math

@@ -44,13 +44,6 @@ struct clBuffer
             createDeviceBuffer();
         }
 
-        clBuffer(OpenclFrame& frame, size_t size, const T* data) : frame(frame), bufferSize(size), h_buffer(new T[size]), d_buffer(NULL)
-        {
-            createDeviceBuffer();
-            std::memcpy(h_buffer, data, sizeof(T) * size);
-            upload();
-        }
-
         ~clBuffer()
         {
             delete[] h_buffer;
