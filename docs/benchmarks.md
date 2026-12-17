@@ -3,7 +3,9 @@
 The benchmarks measure the tracking accuracy and the runtime of KinectFusion_OpenCL on fixed
 frame sets of the [TUM RGB-D benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset), so
 that revisions can be compared with each other.
-[tools/benchmark.sh](../tools/benchmark.sh) runs the executable and evaluates the run.
+[tools/benchmark.sh](../tools/benchmark.sh) runs the executable and evaluates the run,
+[tools/compare_benchmark.sh](../tools/compare_benchmark.sh) judges a run against a baseline by
+the acceptance rules.
 
 ## Frame sets
 
@@ -66,7 +68,9 @@ Evaluation of RGB-D SLAM Systems" (IROS 2012). The definitions are documented in
   errors in degrees. It needs no alignment.
 * Every metric is reported as `rmse`, `mean`, `median`, `p99` and `max`.
 * The summary evaluates the trajectory as it is written: a frame whose tracking failed enters
-  the ATE and the RPE with the held pose of the previous frame.
+  the ATE and the RPE with the held pose of the previous frame. `compare_benchmark.sh`
+  evaluates the trajectory of the tracked frames only, without the held poses, where the
+  acceptance rules say so.
 * Model agreement (`coverage`, `mean_abs_depth_diff_m` in `frames.csv`): the fraction of the
   valid measured depths of a frame for which the model has a depth, and the mean absolute
   difference of these depths. The model is raycast from the estimated pose of the frame after
@@ -82,15 +86,66 @@ Evaluation of RGB-D SLAM Systems" (IROS 2012). The definitions are documented in
   image to gray (`cv::cvtColor`). The first 10 frames are excluded, they include the program
   setup; the p95 uses the nearest rank method.
 
-## Acceptance rule
+## Acceptance rules
 
-A change that must not change the tracking behaviour, or not make it worse, is compared with a
-baseline on the same frame set. The common acceptance rule is
+A change that must not change the tracking behaviour, or not make it worse, is compared with the
+[baselines](#baselines) by `tools/compare_benchmark.sh`, which prints PASS or FAIL for every rule
+(see [Comparing runs](#comparing-runs)). The common acceptance rule for the accuracy is
 
 * ATE RMSE <= max(1.1 x baseline, baseline + 3 mm) and
 * RPE (1 frame) translation RMSE and rotation RMSE <= 1.1 x baseline.
 
-It is only meaningful on a frame set that the baseline tracks completely.
+It is only meaningful on a frame set that the baseline tracks completely. The CPU ICP of the
+baselines tracks fr1/xyz completely, but it loses the camera on fr1/desk, so the rules depend on
+the frame set. Both use the jump detector: a jump is a pair of consecutive frames of the
+trajectory of the tracked frames (without the frames whose tracking failed) whose RPE is above
+5 cm or 5 degrees.
+
+### fr1/xyz
+
+ICP runs (`--rules xyz`, rule names in parentheses):
+
+* the common acceptance rule (`ate`, `rpe1.translation`, `rpe1.rotation`),
+* RPE (1 frame) p99 of the translation and of the rotation <= 1.1 x baseline
+  (`rpe1.translation.p99`, `rpe1.rotation.p99`),
+* no tracking failure (`failures`),
+* no jump (`jumps`).
+
+Ground truth runs (`--rules groundtruth`): the model agreement of every frame within 1e-3 of the
+coverage (`agreement.coverage`) and within 0.5 mm of the mean absolute depth difference
+(`agreement.depth`) of the baseline, and the same frames fused (`tracking`).
+
+### fr1/desk
+
+With the 3 m volume of the benchmarks, the camera of fr1/desk turns to parts of the scene that
+are outside of the volume. The CPU ICP accepts wrong poses from frame 134 on and fails from
+frame 151 on, so the ATE, the RPE and the failures of the whole run measure this volume limit
+rather than the tracker. The rules (`--rules desk`) judge the frames before the loss and the
+time to the loss:
+
+* D1, prefix gate: the fr1/xyz rules for ICP runs on frames 0 to 129 (`D1.*`). The pipeline is
+  causal and deterministic, so they are evaluated on the first 130 poses of the whole run. With
+  the baseline (ATE 22.95 mm, RPE (1 frame) RMSE 5.885 mm and 0.784 degrees, p99 16.65 mm and
+  2.085 degrees) this means: no failure, ATE <= 25.95 mm, RPE (1 frame) RMSE <= 6.47 mm and 0.863
+  degrees, p99 <= 18.3 mm and 2.29 degrees, no jump.
+* D2, time to loss: the first loss event of the whole run, a tracking failure or a jump, must not
+  come earlier than in the baseline, where it is the jump to frame 134 (`D2.loss`).
+* D3: the ATE, the RPE, the tracking failures and the mean model agreement of the whole run are
+  reported (`INFO D3`), not judged. They are read next to the coverage of the ground truth run.
+* D4: ground truth runs are compared like on fr1/xyz (`--rules groundtruth`), with the ground
+  truth baseline of fr1/desk. Where the scene leaves the volume, they exercise the paths of the
+  reconstruction at the volume border, which fr1/xyz does not reach.
+
+### Speed
+
+The timings of the baselines were measured with PoCL on 2 CPUs. They are no reference for an
+OpenCL tracker on a GPU, for example for the gate that an OpenCL ICP on the integrated GPU must be
+faster than the CPU ICP on the same host. Two trackers are compared in speed by measuring both
+interleaved in one session on the same host, for example alternating runs on the same frame set,
+so that the load and the clock of the host affect both alike. The time of the CPU ICP is
+`timing.icp`, which includes the download of the depth map, its conversion and `cv::cvtColor`
+(see [Metrics](#metrics)); the time of another tracker has to include everything it needs per
+frame as well, such as the preprocessing of the frame and the model pyramid.
 
 ## Baselines
 
@@ -139,6 +194,62 @@ docker build -t kinfu-ci -f ci/Dockerfile ci
 
 The image installs the Ubuntu 24.04 packages that are current when it is built; `summary.txt`
 records the OpenCL platform and driver versions to compare with the baselines.
+
+## Comparing runs
+
+`tools/compare_benchmark.sh` compares a run with a baseline, both output directories of
+`tools/benchmark.sh` on the same frame set with the same parameters:
+
+```sh
+tools/compare_benchmark.sh --rules xyz|desk|groundtruth [--prefix <n>] [--data-dir <dir>] [--build-dir <dir>] <baseline dir> <candidate dir>
+```
+
+It reads only `trajectory.txt`, `frames.csv` and `summary.txt` of the runs, the model agreement
+in any number format (the baselines of revision 879ee1c have 5 decimals), and the
+`groundtruth.txt` of the sequence in the data directory (default `data`). Both trajectories are
+evaluated with the `kinfu_evaluate_trajectory` of the build directory (default `build`); the
+trajectory of the tracked frames and the first frames for D1 are cut out of `trajectory.txt`
+with the tracking status of `frames.csv`, and the first jump is found by bisection over the
+number of poses evaluated. The exit code is 0 if all rules pass, 1 if a rule fails and 2 for
+invalid arguments or runs that can not be compared.
+
+`--prefix <n>` changes the 130 frames of D1. D1 requires no failure and no jump, so the prefix
+must end before the first loss event of the baseline, or the baseline would fail against itself:
+for the fr1/desk baseline, which loses the camera at frame 134, `<n>` can be at most 134. The
+script exits with 2 for a longer prefix.
+
+A baseline compared with itself passes all rules:
+
+```
+$ tools/compare_benchmark.sh --rules xyz docs/benchmarks/baseline/fr1_xyz_icp docs/benchmarks/baseline/fr1_xyz_icp
+rules xyz
+baseline docs/benchmarks/baseline/fr1_xyz_icp (revision 879ee1c, 757 frames)
+candidate docs/benchmarks/baseline/fr1_xyz_icp (revision 879ee1c, 757 frames)
+PASS failures: 0 tracking failures (baseline 0)
+PASS ate: ATE RMSE 15.69 mm, limit 18.69 mm (baseline 15.69 mm)
+PASS rpe1.translation: RPE (1 frame) translation RMSE 3.153 mm, limit 3.468 mm (baseline 3.153 mm)
+PASS rpe1.rotation: RPE (1 frame) rotation RMSE 0.4759 deg, limit 0.5234 deg (baseline 0.4759 deg)
+PASS rpe1.translation.p99: RPE (1 frame) translation p99 8.47 mm, limit 9.318 mm (baseline 8.47 mm)
+PASS rpe1.rotation.p99: RPE (1 frame) rotation p99 1.184 deg, limit 1.303 deg (baseline 1.184 deg)
+PASS jumps: largest RPE (1 frame) of the tracked frames 9.519 mm, 1.704 deg, limit 50 mm, 5 deg
+RESULT PASS
+
+$ tools/compare_benchmark.sh --rules desk docs/benchmarks/baseline/fr1_desk_icp docs/benchmarks/baseline/fr1_desk_icp
+rules desk
+baseline docs/benchmarks/baseline/fr1_desk_icp (revision 879ee1c, 551 frames)
+candidate docs/benchmarks/baseline/fr1_desk_icp (revision 879ee1c, 551 frames)
+PASS D1.failures: 0 tracking failures in frames 0-129 (baseline 0)
+PASS D1.ate: ATE RMSE in frames 0-129 22.95 mm, limit 25.95 mm (baseline 22.95 mm)
+PASS D1.rpe1.translation: RPE (1 frame) translation RMSE in frames 0-129 5.885 mm, limit 6.474 mm (baseline 5.885 mm)
+PASS D1.rpe1.rotation: RPE (1 frame) rotation RMSE in frames 0-129 0.7844 deg, limit 0.8629 deg (baseline 0.7844 deg)
+PASS D1.rpe1.translation.p99: RPE (1 frame) translation p99 in frames 0-129 16.65 mm, limit 18.32 mm (baseline 16.65 mm)
+PASS D1.rpe1.rotation.p99: RPE (1 frame) rotation p99 in frames 0-129 2.085 deg, limit 2.293 deg (baseline 2.085 deg)
+PASS D1.jumps: largest RPE (1 frame) of the tracked frames in frames 0-129 16.74 mm, 2.202 deg, limit 50 mm, 5 deg
+PASS D2.loss: first loss event frame 134 (jump of the tracked poses), baseline frame 134 (jump of the tracked poses)
+INFO D3 baseline: 141 tracking failures, ATE RMSE 686.6 mm, RPE (1 frame) RMSE 32.26 mm / 2.115 deg, mean coverage 0.8399 and mean absolute depth difference 281.7 mm of 410 fused frames
+INFO D3 candidate: 141 tracking failures, ATE RMSE 686.6 mm, RPE (1 frame) RMSE 32.26 mm / 2.115 deg, mean coverage 0.8399 and mean absolute depth difference 281.7 mm of 410 fused frames
+RESULT PASS
+```
 
 ## Running a benchmark
 

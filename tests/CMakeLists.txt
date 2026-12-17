@@ -121,6 +121,12 @@ add_test(NAME benchmark.synthetic
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_benchmark.cmake)
 set_tests_properties(benchmark.synthetic PROPERTIES FIXTURES_REQUIRED synthetic_tum_13 TIMEOUT 600 LABELS e2e)
 
+# The comparison of benchmark runs, on generated benchmark outputs
+add_test(NAME benchmark.compare
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_compare_benchmark.sh ${PROJECT_SOURCE_DIR}/tools/compare_benchmark.sh
+            ${PROJECT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/benchmark_compare)
+set_tests_properties(benchmark.compare PROPERTIES TIMEOUT 300 LABELS scripts)
+
 # Dataset download and association scripts
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
