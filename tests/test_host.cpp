@@ -101,9 +101,9 @@ TEST(PlanarImage, InterleaveRejectsNonFloatImages)
     EXPECT_THROW(interleave(img, planes.data()), std::invalid_argument);
 }
 
-// ------------------------------------------------------------------ TUM dataset reader
+// ------------------------------------------------------------------ TUM dataset
 
-class TumReaderTest : public ::testing::Test
+class TumDatasetTest : public ::testing::Test
 {
 protected:
     fs::path dir;
@@ -133,85 +133,125 @@ protected:
         std::ofstream f(dir / "assoc.txt", std::ios::binary);
         f << content;
     }
+
+    // The message of the error that reading the association file content throws
+    std::string errorOf(const std::string& content)
+    {
+        writeAssoc(content);
+        try
+        {
+            const TumDataset dataset(dir, "assoc.txt");
+        }
+        catch (const std::runtime_error& error)
+        {
+            return error.what();
+        }
+        return {};
+    }
 };
 
-TEST_F(TumReaderTest, ParsesFramesSkippingCommentsBlankLinesAndCRLF)
+TEST_F(TumDatasetTest, ParsesFramesSkippingCommentsBlankLinesAndCRLF)
 {
     // 90 degree rotation about z, quaternion given unnormalized (scaled by 2)
     const float q = 2.f * std::sqrt(0.5f);
     std::ostringstream ss;
     ss << "# timestamp tx ty tz qx qy qz qw ...\r\n"
        << "\r\n"
+       << "   # indented comment\n"
        << "1.0 1 2 3 0 0 " << q << " " << q << " 1305031102.160407 depth/0.png 1.2 rgb/0.png\r\n"
-       << "2.0  1 2 3 0 0 0 1 2.1 depth/0.png 2.2 rgb/0.png   \n";
+       << "2.0  1 2 3 0 0 0 1\t2.1 depth/0.png 2.2 rgb/0.png   \n";
     writeAssoc(ss.str());
 
     // input folder without trailing slash
-    TumDataset reader(dir.string(), "assoc.txt");
-    ASSERT_EQ(reader.size(), 2u);
-    ASSERT_TRUE(reader.fetchData(0));
+    const TumDataset dataset(dir.string(), "assoc.txt");
+    ASSERT_EQ(dataset.size(), 2u);
+    const TumFrame frame = dataset.frame(0);
 
-    // The images as read, converted on the device
-    const cv::Mat d = reader.currentDepth();
-    ASSERT_EQ(d.type(), CV_16UC1);
-    EXPECT_EQ(d.cols, 6);
-    EXPECT_EQ(d.rows, 4);
-    EXPECT_EQ(d.at<uint16_t>(1, 2), 10000);
-    const cv::Mat c = reader.currentColor();
-    ASSERT_EQ(c.type(), CV_8UC3);
-    EXPECT_EQ(c.at<cv::Vec3b>(1, 1), cv::Vec3b(255, 0, 51));
-
-    const DepthFrameView frame = reader.currentFrame();
-    EXPECT_EQ(frame.width, 6);
-    EXPECT_EQ(frame.height, 4);
+    // The images as read, they are converted on the device
+    ASSERT_EQ(frame.depth.type(), CV_16UC1);
+    EXPECT_EQ(frame.depth.cols, 6);
+    EXPECT_EQ(frame.depth.rows, 4);
+    EXPECT_EQ(frame.depth.at<uint16_t>(1, 2), 10000);
+    ASSERT_EQ(frame.bgr.type(), CV_8UC3);
+    EXPECT_EQ(frame.bgr.at<cv::Vec3b>(1, 1), cv::Vec3b(255, 0, 51));
     EXPECT_EQ(frame.depthScale, 5000.f);
-    ASSERT_EQ(frame.depth.size(), 24u);
-    EXPECT_EQ(frame.depth[2 * 6 + 2], 5000);   // 1 m
-    EXPECT_EQ(frame.depth[1 * 6 + 2], 10000);  // 2 m
-    EXPECT_EQ(frame.depth[0], 0);              // no measurement
-    ASSERT_EQ(frame.bgr.size(), 72u);
-    EXPECT_EQ(frame.bgr[3 * 7], 255);
-    EXPECT_EQ(frame.bgr[3 * 7 + 2], 51);
+
+    const DepthFrameView view = frame.view();
+    EXPECT_EQ(view.width, 6);
+    EXPECT_EQ(view.height, 4);
+    EXPECT_EQ(view.depthScale, 5000.f);
+    ASSERT_EQ(view.depth.size(), 24u);
+    EXPECT_EQ(view.depth[2 * 6 + 2], 5000);   // 1 m
+    EXPECT_EQ(view.depth[1 * 6 + 2], 10000);  // 2 m
+    EXPECT_EQ(view.depth[0], 0);              // no measurement
+    ASSERT_EQ(view.bgr.size(), 72u);
+    EXPECT_EQ(view.bgr[3 * 7], 255);
+    EXPECT_EQ(view.bgr[3 * 7 + 2], 51);
 
     Eigen::Matrix4f expected = Eigen::Matrix4f::Identity();
     expected.topLeftCorner<3, 3>() << 0, -1, 0,
                                       1, 0, 0,
                                       0, 0, 1;
     expected.topRightCorner<3, 1>() << 1, 2, 3;
-    EXPECT_TRUE(reader.currentPos().isApprox(expected, 1e-5f)) << reader.currentPos();
-    EXPECT_EQ(reader.currentDepthTimestamp(), "1305031102.160407");
+    EXPECT_TRUE(frame.T_world_camera.isApprox(expected, 1e-5f)) << frame.T_world_camera;
+    EXPECT_EQ(frame.depthTimestamp, "1305031102.160407");
 
-    ASSERT_TRUE(reader.fetchData(1));
-    EXPECT_EQ(reader.currentLine(), 1u);
-    EXPECT_EQ(reader.currentDepthTimestamp(), "2.1");
+    EXPECT_EQ(dataset.frame(1).depthTimestamp, "2.1");
 }
 
-TEST_F(TumReaderTest, RejectsInvalidAccess)
+TEST_F(TumDatasetTest, RejectsMalformedLines)
+{
+    const std::string path = (dir / "assoc.txt").string();
+    EXPECT_EQ(errorOf("1.0 0 0 0 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n"
+                      "# comment\n"
+                      "2.0 0 0 0 0 0 0 1 2.1 depth/0.png\n"),
+              "Malformed line 3 of " + path + ": expected 12 fields, found 10");
+    EXPECT_EQ(errorOf("1.0 0 0 0.5x 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n"),
+              "Malformed line 1 of " + path + ": \"0.5x\" is not a number");
+    EXPECT_EQ(errorOf("1.0 0 0 0 0 0 0 0 1.1 depth/0.png 1.2 rgb/0.png\n"),
+              "Malformed line 1 of " + path + ": the rotation quaternion is zero");
+    // from_chars also reads infinities and NaN, which are not coordinates of a pose
+    EXPECT_EQ(errorOf("1.0 0 inf 0 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n"),
+              "Malformed line 1 of " + path + ": \"inf\" is not a finite number");
+    EXPECT_EQ(errorOf("1.0 0 0 0 0 -nan 0 1 1.1 depth/0.png 1.2 rgb/0.png\n"),
+              "Malformed line 1 of " + path + ": \"-nan\" is not a finite number");
+    EXPECT_EQ(errorOf("1.0 0 0 0 0 0 0 infinity 1.1 depth/0.png 1.2 rgb/0.png\n"),
+              "Malformed line 1 of " + path + ": \"infinity\" is not a finite number");
+    EXPECT_EQ(errorOf("1.0 0 0 0 1e20 0 0 1e20 1.1 depth/0.png 1.2 rgb/0.png\n"),
+              "Malformed line 1 of " + path + ": the rotation quaternion is too long to be normalized");
+    // A long quaternion whose squared norm does not overflow: the rotation by 90 degrees about z
+    writeAssoc("1.0 0 0 0 0 0 1e18 1e18 1.1 depth/0.png 1.2 rgb/0.png\n");
+    Eigen::Matrix3f expected;
+    expected << 0.f, -1.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f;
+    const Eigen::Matrix3f rotation = TumDataset(dir, "assoc.txt").frame(0).T_world_camera.topLeftCorner<3, 3>();
+    EXPECT_TRUE(rotation.isApprox(expected, 1e-6f)) << rotation;
+}
+
+TEST_F(TumDatasetTest, RejectsMissingImagesAndFramesBeyondTheEnd)
 {
     writeAssoc("1.0 0 0 0 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n"
-               "2.0 0 0 0 0 0 0 1 2.1 depth/0.png\n"
-               "3.0 0 0 0 0 0 0 1 3.1 depth/missing.png 3.2 rgb/0.png\n");
-    TumDataset reader(dir.string() + "/", "assoc.txt");
-    ASSERT_EQ(reader.size(), 3u);
-    EXPECT_THROW(reader.currentDepth(), std::logic_error);   // nothing loaded yet
-    EXPECT_THROW(reader.currentDepthTimestamp(), std::logic_error);
-    EXPECT_THROW(reader.fetchData(1), std::runtime_error);   // malformed line
-    EXPECT_THROW(reader.fetchData(2), std::runtime_error);   // missing image
-    EXPECT_THROW(reader.fetchData(3), std::out_of_range);    // out of range
+               "2.0 0 0 0 0 0 0 1 2.1 depth/missing.png 2.2 rgb/0.png\n"
+               "3.0 0 0 0 0 0 0 1 3.1 rgb/0.png 3.2 rgb/0.png\n");
+    const TumDataset dataset(dir.string() + "/", "assoc.txt");
+    ASSERT_EQ(dataset.size(), 3u);
+    EXPECT_NO_THROW((void)dataset.frame(0));
+    EXPECT_THROW((void)dataset.frame(1), std::runtime_error);   // missing image
+    EXPECT_THROW((void)dataset.frame(2), std::runtime_error);   // not a 16-bit depth image
+    EXPECT_THROW((void)dataset.frame(3), std::out_of_range);
 }
 
-TEST_F(TumReaderTest, ReadsAbsoluteAssociationPath)
+TEST_F(TumDatasetTest, ReadsAbsoluteAssociationPath)
 {
     // Pinned frame sets are association files outside the dataset directory
     fs::create_directories(dir / "frame_sets");
     std::ofstream(dir / "frame_sets/assoc.txt") << "1.0 0 0 0 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n";
 
-    TumDataset reader(dir.string(), (dir / "frame_sets/assoc.txt").string());
-    ASSERT_EQ(reader.size(), 1u);
-    EXPECT_TRUE(reader.fetchData(0));
+    const TumDataset dataset(dir.string(), (dir / "frame_sets/assoc.txt").string());
+    ASSERT_EQ(dataset.size(), 1u);
+    EXPECT_NO_THROW((void)dataset.frame(0));
 }
 
-TEST(TumReader, MissingAssociationFileThrows)
+TEST(TumDataset, MissingAssociationFileThrows)
 {
     EXPECT_THROW(TumDataset("/nonexistent/dir", "assoc.txt"), std::runtime_error);
 }

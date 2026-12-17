@@ -90,8 +90,8 @@ int run(int argc, char * argv[])
         const bool showWindows = !paramProv.isHeadless();
 
         //Set up provider object for benchmark data
-        TumDataset benchProvider(paramProv.inputPath(), paramProv.assocFilename());
-        if (benchProvider.size() == 0)
+        TumDataset dataset(paramProv.inputPath(), paramProv.assocFilename());
+        if (dataset.size() == 0)
             throw std::runtime_error("The association file does not contain any frames");
 
         gpu::Device device = openclDevice(paramProv);
@@ -106,9 +106,8 @@ int run(int argc, char * argv[])
         gpu::Stopwatch icpTime(queue);
 
         //load first frame to determine width and height of our images and initial pose
-        benchProvider.fetchData(0);
-        const DepthFrameView firstFrame = benchProvider.currentFrame();
-        const Intrinsics intrinsics = fr1Camera(firstFrame.width, firstFrame.height);
+        const TumFrame firstFrame = dataset.frame(0);
+        const Intrinsics intrinsics = fr1Camera(firstFrame.depth.cols, firstFrame.depth.rows);
         const int w = intrinsics.width;
         const int h = intrinsics.height;
         const std::size_t pixels = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
@@ -123,7 +122,7 @@ int run(int argc, char * argv[])
         {
             //Use groundtruth poses relative to the first frame, so that the first camera is
             //placed at the origin like in the ICP case and the volume is centered on its view
-            initialPose = benchProvider.currentPos();
+            initialPose = firstFrame.T_world_camera;
             initialPoseInv = initialPose.inverse();
         }
 
@@ -153,7 +152,7 @@ int run(int argc, char * argv[])
         };
 
         //Define maximum number of frames
-        std::size_t maxNumFrames = benchProvider.size();
+        std::size_t maxNumFrames = dataset.size();
         if (paramProv.maxFrames() > 0 && paramProv.maxFrames() < maxNumFrames)
             maxNumFrames = paramProv.maxFrames();
         std::size_t trackingFailures = 0;
@@ -175,8 +174,8 @@ int run(int argc, char * argv[])
             frameTime.start();
 
             //Fetch current frame
-            benchProvider.fetchData(frameNumber);
-            input.upload(benchProvider.currentFrame());
+            const TumFrame frame = dataset.frame(frameNumber);
+            input.upload(frame.view());
             surfaceMeasurement.compute(input.depth());
 
             //Calculate centroid of first frame fo center volume around desired object
@@ -195,7 +194,7 @@ int run(int argc, char * argv[])
                 //Depth with nan for invalid values, as the ICP of OpenCV expects it
                 downloadDepth(input.depth(), measuredDepth);
 
-                cv::cvtColor(benchProvider.currentColor(), nextGray, cv::COLOR_BGR2GRAY);
+                cv::cvtColor(frame.bgr, nextGray, cv::COLOR_BGR2GRAY);
                 //Approximate new pose using ICP
                 if (frameNumber > 0)
                 {
@@ -208,13 +207,13 @@ int run(int argc, char * argv[])
             else
             {
                 downloadDepth(input.depth(), measuredDepth);
-                pose = initialPoseInv * benchProvider.currentPos();
+                pose = initialPoseInv * frame.T_world_camera;
             }
 
             //calculate current pose, the previous one if tracking failed
             Eigen::Matrix4f trans = centroidTrans * pose;
             if (trajectory.is_open())
-                writeTumPose(trajectory, benchProvider.currentDepthTimestamp(), trans);
+                writeTumPose(trajectory, frame.depthTimestamp, trans);
 
             double tsdfIntegrationMilliseconds = 0.;
             double raycastMilliseconds = 0.;

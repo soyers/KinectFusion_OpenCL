@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -11,43 +12,50 @@
 
 namespace kinfu::app {
 
-// Reads an association file of the TUM RGB-D benchmark. Every non empty line that does not
-// start with '#' must have the format
-//   <pose time> tx ty tz qx qy qz qw <depth time> <depth file> <color time> <color file>
-// as written by data/downloadFreiburg.py. File names are relative to the input folder.
-class TumDataset
-{
-    private:
-        std::string inputFolder;
-        std::vector<std::string> inputLines;
-        cv::Mat currDepth;
-        cv::Mat currColor;
-        Eigen::Matrix4f currPos;
-        std::string currDepthTimestamp;
-        std::size_t currentLineNumber;
-        bool hasFrame;
-        void checkFrameLoaded() const;
-    public:
-        // Raw depth units per metre of the depth images
-        static constexpr float kDepthScale = 5000.f;
+// A frame of a TUM RGB-D sequence as its files store it.
+struct TumFrame {
+    // Of the depth image, in seconds as written in the association file. It identifies the frame in
+    // trajectory files.
+    std::string depthTimestamp;
+    cv::Mat depth;                  // CV_16UC1, 1 / depthScale m per unit, 0 where there is no measurement
+    cv::Mat bgr;                    // CV_8UC3, colors in BGR order, of the size of depth
+    float depthScale;               // raw depth units per metre
+    Eigen::Matrix4f T_world_camera; // ground truth pose of the camera
 
-        TumDataset(const std::string& inputFolder, const std::string& inputFilename);
-        // Loads the given frame. Throws if the index is out of range, the line is malformed
-        // or an image can not be read. Returns true on success.
-        bool fetchData(std::size_t lineNumber);
-        // The images as read: depth CV_16UC1 in units of 1 / kDepthScale metres, 0 where there is
-        // no measurement, colors CV_8UC3 in BGR order
-        cv::Mat currentDepth();
-        cv::Mat currentColor();
-        // A view of both images, valid until the next fetchData
-        DepthFrameView currentFrame();
-        Eigen::Matrix4f currentPos();
-        // Timestamp of the depth image in seconds as written in the association file. It
-        // identifies the frame in trajectory files.
-        std::string currentDepthTimestamp();
-        std::size_t size();
-        std::size_t currentLine();
-        ~TumDataset();
+    // The images as the reconstruction reads them, valid as long as this frame
+    [[nodiscard]] DepthFrameView view() const;
+};
+
+// The frames of a TUM RGB-D sequence listed in an association file. Every line that is not blank and
+// does not start with '#' describes a frame:
+//   <pose time> tx ty tz qx qy qz qw <depth time> <depth file> <color time> <color file>
+// as written by data/downloadFreiburg.py, with the files relative to the folder of the sequence.
+class TumDataset {
+public:
+    // Raw depth units per metre of the depth images
+    static constexpr float kDepthScale = 5000.f;
+
+    // Reads the association file, relative to folder unless it is absolute. Throws std::runtime_error
+    // if it cannot be read or a line is malformed.
+    TumDataset(const std::filesystem::path& folder, const std::filesystem::path& associationFile);
+
+    [[nodiscard]] std::size_t size() const { return entries_.size(); }
+
+    // Reads the frame of the given index, in the order of the association file. Throws
+    // std::out_of_range for an index beyond the frames and std::runtime_error if an image cannot be
+    // read.
+    [[nodiscard]] TumFrame frame(std::size_t index) const;
+
+private:
+    struct Entry {
+        std::string depthTimestamp;
+        std::filesystem::path depthFile;
+        std::filesystem::path colorFile;
+        Eigen::Matrix4f T_world_camera;
+    };
+
+    std::filesystem::path folder_;
+    std::vector<Entry> entries_;
 };
 
 } // namespace kinfu::app

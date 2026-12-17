@@ -1,161 +1,123 @@
 #include "tum_dataset.hpp"
 
+#include <charconv>
+#include <cmath>
 #include <cstdint>
-#include <filesystem>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include <Eigen/Geometry>
-#include <boost/algorithm/string.hpp>
 #include <opencv2/imgcodecs.hpp>
 
 namespace kinfu::app {
 namespace {
 
-// An absolute file path is used as it is
-std::string joinPath(const std::string& folder, const std::string& file)
+// A finite number: from_chars also reads "inf" and "nan"
+float parseNumber(const std::string& text)
 {
-    return (std::filesystem::path(folder) / file).string();
+    float value = 0.f;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc() || end != text.data() + text.size())
+        throw std::runtime_error("\"" + text + "\" is not a number");
+    if (!std::isfinite(value))
+        throw std::runtime_error("\"" + text + "\" is not a finite number");
+    return value;
+}
+
+// The pose of the fields tx ty tz qx qy qz qw. The quaternion need not be normalized.
+Eigen::Matrix4f parsePose(std::span<const std::string, 7> fields)
+{
+    // Eigen expects (w, x, y, z)
+    Eigen::Quaternionf rotation(parseNumber(fields[6]), parseNumber(fields[3]), parseNumber(fields[4]),
+                                parseNumber(fields[5]));
+    if (!(rotation.norm() > 0.f))
+        throw std::runtime_error("the rotation quaternion is zero");
+    // normalize() would divide by an infinite norm and return zero
+    if (!std::isfinite(rotation.norm()))
+        throw std::runtime_error("the rotation quaternion is too long to be normalized");
+    rotation.normalize();
+
+    const Eigen::Vector3f translation(parseNumber(fields[0]), parseNumber(fields[1]), parseNumber(fields[2]));
+    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+    pose.topLeftCorner<3, 3>() = rotation.toRotationMatrix();
+    pose.topRightCorner<3, 1>() = translation;
+    return pose;
+}
+
+cv::Mat readImage(const std::filesystem::path& path, int flags)
+{
+    cv::Mat image = cv::imread(path.string(), flags);
+    if (image.empty())
+        throw std::runtime_error("Unable to read the image " + path.string());
+    return image;
 }
 
 } // namespace
 
-TumDataset::TumDataset(const std::string& inputFolder, const std::string& inputFilename)
-    : inputFolder(inputFolder), currPos(Eigen::Matrix4f::Identity()), currentLineNumber(0), hasFrame(false)
+DepthFrameView TumFrame::view() const
 {
-    const std::string path = joinPath(inputFolder, inputFilename);
-    std::ifstream inStream(path);
-    if (!inStream.is_open()) throw std::runtime_error("Unable to read input file " + path);
-
-    for (std::string currLn; std::getline(inStream, currLn);)
-    {
-        // Ignore Windows line endings, surrounding whitespace, blank lines and comments
-        boost::algorithm::trim(currLn);
-        if (currLn.empty() || currLn[0] == '#')
-            continue;
-        inputLines.push_back(currLn);
-    }
-}
-
-bool TumDataset::fetchData(std::size_t lineNumber)
-{
-    if (lineNumber >= inputLines.size())
-    {
-        std::ostringstream ss;
-        ss << "Frame " << lineNumber << " requested but the association file only has " << inputLines.size() << " frames";
-        throw std::out_of_range(ss.str());
-    }
-
-    //Split line into parts divided by whitespace
-    std::vector<std::string> parts;
-    boost::split(parts, inputLines[lineNumber], boost::is_any_of(" \t"), boost::token_compress_on);
-
-    if (parts.size() != 12)
-    {
-        std::ostringstream ss;
-        ss << "Malformed line " << lineNumber << " in association file (expected 12 fields, got " << parts.size() << "): " << inputLines[lineNumber];
-        throw std::runtime_error(ss.str());
-    }
-
-    //parts now contains:
-    //[0]:       CameraPos timestamp,
-    //[1,2,3]:   Translation,
-    //[4,5,6,7]: Rotation Quaternion (qx, qy, qz, qw),
-    //[8]:       DepthMap timestamp,
-    //[9]:       DepthFile name,
-    //[10]:      ColorMap timestamp,
-    //[11]:       ColorFile name
-
-    //Load Depth according to http://vision.in.tum.de/data/datasets/rgbd-dataset/file_formats
-    const std::string depthPath = joinPath(inputFolder, parts[9]);
-    cv::Mat depthImg = cv::imread(depthPath, cv::IMREAD_ANYDEPTH | cv::IMREAD_ANYCOLOR);
-    if (depthImg.empty())
-        throw std::runtime_error("Unable to read depth image " + depthPath);
-    if (depthImg.channels() != 1 || depthImg.depth() != CV_16U)
-        throw std::runtime_error("Depth image " + depthPath + " must be a single channel 16 bit image");
-
-    //Load Color image
-    const std::string colorPath = joinPath(inputFolder, parts[11]);
-    cv::Mat colorImg = cv::imread(colorPath, cv::IMREAD_COLOR);
-    if (colorImg.empty())
-        throw std::runtime_error("Unable to read color image " + colorPath);
-    if (colorImg.size() != depthImg.size())
-        throw std::runtime_error("Color image " + colorPath + " and depth image " + depthPath + " differ in size");
-
-    //Calculate camera position from translation and rotation quaternion
-    //Eigen expects (w, x, y, z), the file contains (x, y, z, w)
-    Eigen::Quaternionf rotation(std::stof(parts[7]), std::stof(parts[4]), std::stof(parts[5]), std::stof(parts[6]));
-    if (!(rotation.norm() > 0.f))
-        throw std::runtime_error("Invalid rotation quaternion in line: " + inputLines[lineNumber]);
-    rotation.normalize();
-
-    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
-    pose.topLeftCorner<3, 3>() = rotation.toRotationMatrix();
-    pose.topRightCorner<3, 1>() = Eigen::Vector3f(std::stof(parts[1]), std::stof(parts[2]), std::stof(parts[3]));
-
-    currDepth = depthImg;
-    currColor = colorImg;
-    currPos = pose;
-    currDepthTimestamp = parts[8];
-
-    //Save current line number
-    currentLineNumber = lineNumber;
-    hasFrame = true;
-
-    return true;
-}
-
-void TumDataset::checkFrameLoaded() const
-{
-    if (!hasFrame) throw std::logic_error("No frame loaded, call fetchData first");
-}
-
-cv::Mat TumDataset::currentDepth()
-{
-    checkFrameLoaded();
-    return currDepth;
-}
-
-cv::Mat TumDataset::currentColor()
-{
-    checkFrameLoaded();
-    return currColor;
-}
-
-DepthFrameView TumDataset::currentFrame()
-{
-    checkFrameLoaded();
     // imread returns continuous images
-    const std::size_t pixels = currDepth.total();
-    return {{currDepth.ptr<std::uint16_t>(), pixels}, kDepthScale, {currColor.ptr<std::uint8_t>(), 3 * pixels},
-            currDepth.cols, currDepth.rows};
+    const std::size_t pixels = depth.total();
+    const std::span<const std::uint16_t> rawDepth(depth.ptr<std::uint16_t>(), pixels);
+    const std::span<const std::uint8_t> colors(bgr.ptr<std::uint8_t>(), 3 * pixels);
+    return {rawDepth, depthScale, colors, depth.cols, depth.rows};
 }
 
-Eigen::Matrix4f TumDataset::currentPos()
+TumDataset::TumDataset(const std::filesystem::path& folder, const std::filesystem::path& associationFile)
+    : folder_(folder)
 {
-    checkFrameLoaded();
-    return currPos;
+    const std::filesystem::path path = folder / associationFile;
+    std::ifstream file(path);
+    if (!file.is_open())
+        throw std::runtime_error("Unable to read input file " + path.string());
+
+    std::size_t lineNumber = 0;
+    for (std::string line; std::getline(file, line);) {
+        ++lineNumber;
+        // Splitting at whitespace also drops the carriage returns of Windows line endings
+        std::istringstream words(line);
+        std::vector<std::string> fields;
+        for (std::string word; words >> word;)
+            fields.push_back(word);
+        if (fields.empty() || fields[0].starts_with('#'))
+            continue;
+
+        try {
+            if (fields.size() != 12)
+                throw std::runtime_error("expected 12 fields, found " + std::to_string(fields.size()));
+            entries_.push_back({fields[8], fields[9], fields[11], parsePose(std::span(fields).subspan<1, 7>())});
+        } catch (const std::runtime_error& error) {
+            throw std::runtime_error("Malformed line " + std::to_string(lineNumber) + " of " + path.string() + ": " +
+                                     error.what());
+        }
+    }
 }
 
-std::string TumDataset::currentDepthTimestamp()
+TumFrame TumDataset::frame(std::size_t index) const
 {
-    checkFrameLoaded();
-    return currDepthTimestamp;
-}
+    if (index >= entries_.size())
+        throw std::out_of_range("Frame " + std::to_string(index) + " requested, but the association file lists " +
+                                std::to_string(entries_.size()) + " frames");
+    const Entry& entry = entries_[index];
 
-std::size_t TumDataset::size()
-{
-    return inputLines.size();
-}
+    // See https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats
+    const std::filesystem::path depthPath = folder_ / entry.depthFile;
+    cv::Mat depth = readImage(depthPath, cv::IMREAD_ANYDEPTH | cv::IMREAD_ANYCOLOR);
+    if (depth.type() != CV_16UC1)
+        throw std::runtime_error("The depth image " + depthPath.string() + " is not a single channel 16-bit image");
+    const std::filesystem::path colorPath = folder_ / entry.colorFile;
+    cv::Mat bgr = readImage(colorPath, cv::IMREAD_COLOR);
+    if (bgr.size() != depth.size())
+        throw std::runtime_error("The color image " + colorPath.string() + " and the depth image " +
+                                 depthPath.string() + " differ in size");
 
-std::size_t TumDataset::currentLine()
-{
-    return currentLineNumber;
-}
-
-TumDataset::~TumDataset()
-{
+    return {entry.depthTimestamp, std::move(depth), std::move(bgr), kDepthScale, entry.T_world_camera};
 }
 
 } // namespace kinfu::app
