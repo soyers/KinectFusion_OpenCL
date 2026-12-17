@@ -85,28 +85,29 @@ TEST(Components, CanBeMovedButNotCopied)
     static_assert(movableButNotCopyable<SurfaceMeasurement>);
     static_assert(movableButNotCopyable<TsdfVolume>);
     static_assert(movableButNotCopyable<Raycaster>);
+    static_assert(movableButNotCopyable<Pipeline>);
 }
 
 TEST(Components, NeedTheProgramsOfTheirKernels)
 {
     const TsdfSettings settings{8, 2.f, 0.1f, 0.1f, 128.f};
     try {
-        const TsdfVolume volume(testContext(), testQueue(), openclEnvironment().raycaster, settings);
+        const TsdfVolume volume(testContext(), testQueue(), openclEnvironment().programs.raycaster, settings);
         FAIL() << "the TSDF volume accepted the program of the raycaster";
     } catch (const gpu::Error& error) {
         EXPECT_EQ(error.code(), CL_INVALID_KERNEL_NAME);
         EXPECT_EQ(std::string(error.what()).rfind("setting up the TSDF volume: clCreateKernel failed", 0), 0u)
             << error.what();
     }
-    EXPECT_THROW(Raycaster(testContext(), testQueue(), openclEnvironment().surfaceMeasurement,
+    EXPECT_THROW(Raycaster(testContext(), testQueue(), openclEnvironment().programs.surfaceMeasurement,
                            camera(10.f, 4.f, 3.f, 8, 6)),
                  gpu::Error);
-    EXPECT_THROW(SurfaceMeasurement(testContext(), testQueue(), openclEnvironment().tsdfVolume,
+    EXPECT_THROW(SurfaceMeasurement(testContext(), testQueue(), openclEnvironment().programs.tsdfVolume,
                                     camera(10.f, 4.f, 3.f, 8, 6), 0.3f),
                  gpu::Error);
-    EXPECT_THROW(
-        InputFrame(testContext(), testQueue(), openclEnvironment().raycaster, camera(10.f, 4.f, 3.f, 8, 6), 3.f),
-        gpu::Error);
+    EXPECT_THROW(InputFrame(testContext(), testQueue(), openclEnvironment().programs.raycaster,
+                            camera(10.f, 4.f, 3.f, 8, 6), 3.f),
+                 gpu::Error);
 }
 
 TEST(Components, RejectInvalidSettings)

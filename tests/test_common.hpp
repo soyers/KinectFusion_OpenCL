@@ -11,6 +11,7 @@
 
 #include "kinfu/gpu/device.hpp"
 #include "kinfu/input_frame.hpp"
+#include "kinfu/pipeline.hpp"
 #include "kinfu/raycaster.hpp"
 #include "kinfu/surface_measurement.hpp"
 #include "kinfu/tsdf_volume.hpp"
@@ -23,10 +24,7 @@ inline constexpr const char* kProgramOptions = "-Werror";
 // OpenCL objects shared by all tests of a binary (building the programs takes a while on PoCL)
 struct OpenclEnvironment {
     gpu::Device device;
-    cl::Program inputFrame;         // InputFrame::buildProgram
-    cl::Program surfaceMeasurement; // SurfaceMeasurement::buildProgram
-    cl::Program tsdfVolume;         // TsdfVolume::buildProgram
-    cl::Program raycaster;          // Raycaster::buildProgram
+    Pipeline::Programs programs;
 };
 
 // The device named by KINFU_OPENCL_DEVICE, otherwise the first GPU, otherwise the first device (a
@@ -41,11 +39,7 @@ inline const OpenclEnvironment& openclEnvironment()
         // Handles of their own: device is moved into the environment before the programs are built
         const cl::Context context = device.context();
         const cl::Device clDevice = device.device();
-        return OpenclEnvironment{std::move(device),
-                                 InputFrame::buildProgram(context, clDevice, kProgramOptions),
-                                 SurfaceMeasurement::buildProgram(context, clDevice, kProgramOptions),
-                                 TsdfVolume::buildProgram(context, clDevice, kProgramOptions),
-                                 Raycaster::buildProgram(context, clDevice, kProgramOptions)};
+        return OpenclEnvironment{std::move(device), Pipeline::Programs::build(context, clDevice, kProgramOptions)};
     }();
     return environment;
 }
@@ -62,27 +56,34 @@ inline const cl::CommandQueue& testQueue()
 
 inline InputFrame makeInputFrame(const Intrinsics& intrinsics, float depthTruncation)
 {
-    return {testContext(), testQueue(), openclEnvironment().inputFrame, intrinsics, depthTruncation};
+    return {testContext(), testQueue(), openclEnvironment().programs.inputFrame, intrinsics, depthTruncation};
 }
 
 inline SurfaceMeasurement makeSurfaceMeasurement(const Intrinsics& intrinsics, float derivativeTruncation)
 {
-    return {testContext(), testQueue(), openclEnvironment().surfaceMeasurement, intrinsics, derivativeTruncation};
+    return {testContext(), testQueue(), openclEnvironment().programs.surfaceMeasurement, intrinsics,
+            derivativeTruncation};
 }
 
 inline TsdfVolume makeTsdfVolume(const TsdfSettings& settings)
 {
-    return {testContext(), testQueue(), openclEnvironment().tsdfVolume, settings};
+    return {testContext(), testQueue(), openclEnvironment().programs.tsdfVolume, settings};
 }
 
 inline Raycaster makeRaycaster(const Intrinsics& intrinsics)
 {
-    return {testContext(), testQueue(), openclEnvironment().raycaster, intrinsics};
+    return {testContext(), testQueue(), openclEnvironment().programs.raycaster, intrinsics};
+}
+
+inline Pipeline makePipeline(const Intrinsics& intrinsics, const Settings& settings)
+{
+    return {openclEnvironment().device, openclEnvironment().programs, intrinsics, settings};
 }
 
 inline float percentile(const std::vector<float>& values, float p)
 {
-    if (values.empty()) return std::nanf("");
+    if (values.empty())
+        return std::nanf("");
     std::vector<float> sorted(values);
     std::sort(sorted.begin(), sorted.end());
     size_t idx = static_cast<size_t>(p * (sorted.size() - 1) + 0.5f);

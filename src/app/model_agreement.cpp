@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <stdexcept>
 
+#include "depth_image.hpp"
+
 namespace kinfu::app {
 
 ModelAgreement modelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth, float depthTruncation)
@@ -30,11 +32,6 @@ ModelAgreement modelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predi
     }
     return {validMeasurements ? static_cast<double>(covered) / static_cast<double>(validMeasurements) : 0.0,
             covered ? depthDiffSum / static_cast<double>(covered) : 0.0};
-}
-
-bool isValidDepth(float v, float depthTrunc)
-{
-    return v > 0.01f && v <= depthTrunc;
 }
 
 } // namespace kinfu::app

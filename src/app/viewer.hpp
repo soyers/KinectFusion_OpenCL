@@ -1,20 +1,28 @@
 #pragma once
 
-#include <cstddef>
-#include <string>
-
 #include <opencv2/core.hpp>
+
+#include "kinfu/intrinsics.hpp"
+#include "kinfu/pipeline.hpp"
 
 namespace kinfu::app {
 
-// Shows image in the window winname at the screen position (x, y)
-void displayImage(const cv::Mat& image, const std::string& winname, int x, int y);
+// Shows the progress of a reconstruction in windows: the depth and the normals measured in the last
+// frame that the pipeline processed, and the model that it predicted from the pose of the last fused
+// frame
+class Viewer {
+public:
+    // For a pipeline of frames of the size of intrinsics
+    explicit Viewer(const Intrinsics& intrinsics);
 
-// Shows a w x h image of 3 planes (see planar_image.hpp), e.g. a normal map, with its valid range
-// scaled to [0, 1]
-void show3DData(const float* data, std::size_t w, std::size_t h, const std::string& winname, int x, int y);
+    // Updates the windows. measuredDepth and predictedDepth: CV_32FC1 [m], NaN where there is no
+    // surface. Waits up to the frame period of the camera, so that a sequence plays at most at its
+    // speed.
+    void show(const cl::CommandQueue& queue, const Pipeline& pipeline, const cv::Mat& measuredDepth,
+              const cv::Mat& predictedDepth) const;
 
-// Lets the windows draw their images and waits up to milliseconds for a key press
-void updateWindows(int milliseconds);
+private:
+    Intrinsics intrinsics_;
+};
 
 } // namespace kinfu::app

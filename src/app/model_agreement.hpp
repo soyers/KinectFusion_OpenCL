@@ -14,8 +14,4 @@ struct ModelAgreement {
 // is NaN where the model predicts no surface. Both values are 0 if nothing can be compared.
 ModelAgreement modelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth, float depthTruncation);
 
-// The rule of isValidDepth in the kernels (kernels/common.cl of the library): measured depths up
-// to and including depthTrunc are valid, NaN and depths of 1 cm or less are not
-bool isValidDepth(float v, float depthTrunc);
-
 } // namespace kinfu::app

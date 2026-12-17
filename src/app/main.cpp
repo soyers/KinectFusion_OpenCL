@@ -1,3 +1,7 @@
+// kinect_fusion: reconstructs a sequence of the TUM RGB-D benchmark with the kinfu library. The camera
+// follows the ground truth poses of the sequence or is tracked by the ICP of OpenCV. For every frame
+// the program reports how well the model explains the measured depth, and the stage timings.
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <iomanip>
@@ -11,19 +15,16 @@
 
 #include <Eigen/Geometry>
 #include <opencv2/core.hpp>
-#include <opencv2/imgproc.hpp>
 
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/device.hpp"
 #include "kinfu/gpu/stopwatch.hpp"
-#include "kinfu/input_frame.hpp"
 #include "kinfu/intrinsics.hpp"
+#include "kinfu/pipeline.hpp"
 #include "kinfu/pose.hpp"
-#include "kinfu/raycaster.hpp"
-#include "kinfu/surface_measurement.hpp"
-#include "kinfu/tsdf_volume.hpp"
 
-#include "cpu_icp.hpp"
+#include "camera_tracker.hpp"
+#include "depth_image.hpp"
 #include "model_agreement.hpp"
 #include "param_provider.hpp"
 #include "planar_image.hpp"
@@ -31,8 +32,6 @@
 #include "tum_trajectory.hpp"
 #include "viewer.hpp"
 #include "volume_slices.hpp"
-
-#define FRAME_TIME                    33  //in milliseconds, set to <= 0 to disable
 
 namespace kinfu::app {
 namespace {
@@ -44,236 +43,162 @@ Intrinsics fr1Camera(int width, int height)
     return {517.3f, 516.5f, 318.6f, 255.3f, width, height};
 }
 
-// The device named by --opencl-device, otherwise by KINFU_OPENCL_DEVICE (see gpu::selectDevice)
-gpu::Device openclDevice(paramProvider& parameters)
+Settings settingsOf(paramProvider& parameters)
 {
-    const std::string name = parameters.openclDevice();
+    Settings settings;
+    settings.volume = {static_cast<int>(parameters.volumeRes()), parameters.volumeSize(), parameters.tsdfMaxTrunc(),
+                       parameters.tsdfMinTrunc(), parameters.tsdfMaxWeight()};
+    settings.depthMax = parameters.depthTruncation();
+    settings.normalDerivativeTruncation = parameters.normalDerivTrunc();
+    return settings;
+}
+
+// The device named by --opencl-device, otherwise by KINFU_OPENCL_DEVICE (see gpu::selectDevice)
+gpu::Device openclDevice(const std::string& name)
+{
     return gpu::Device({.name = name.empty() ? gpu::deviceNameFromEnvironment() : name});
 }
 
 // Identifies the device in the output, results and timings depend on it
 void printDevice(const gpu::Device& device)
 {
-    std::cout << "OpenCL platform: " << device.platform().getInfo<CL_PLATFORM_NAME>() << std::endl;
-    std::cout << "OpenCL platform version: " << device.platform().getInfo<CL_PLATFORM_VERSION>() << std::endl;
-    std::cout << "OpenCL device: " << device.device().getInfo<CL_DEVICE_NAME>() << std::endl;
-    std::cout << "OpenCL device version: " << device.device().getInfo<CL_DEVICE_VERSION>() << std::endl;
-    std::cout << "OpenCL driver version: " << device.device().getInfo<CL_DRIVER_VERSION>() << std::endl;
+    std::cout << "OpenCL platform: " << device.platform().getInfo<CL_PLATFORM_NAME>() << '\n'
+              << "OpenCL platform version: " << device.platform().getInfo<CL_PLATFORM_VERSION>() << '\n'
+              << "OpenCL device: " << device.device().getInfo<CL_DEVICE_NAME>() << '\n'
+              << "OpenCL device version: " << device.device().getInfo<CL_DEVICE_VERSION>() << '\n'
+              << "OpenCL driver version: " << device.device().getInfo<CL_DRIVER_VERSION>() << std::endl;
 }
 
-int run(int argc, char * argv[])
+// The model predicted from the pose of the last fused frame, on the host: the input of the CPU ICP and
+// of the model agreement
+struct HostModel {
+    cv::Mat depth;  // CV_32FC1 [m], NaN where the model has no surface
+    cv::Mat colors; // CV_32FC3, BGR in [0, 1]
+};
+
+HostModel download(const cl::CommandQueue& queue, const SurfaceMaps& model, const Intrinsics& intrinsics)
 {
-    //Read parameters
-    try
-    {
-        //Parse command line parameters
-        paramProvider paramProv(argc, argv);
-        const bool showWindows = !paramProv.isHeadless();
+    HostModel host{cv::Mat(intrinsics.height, intrinsics.width, CV_32FC1),
+                   cv::Mat(intrinsics.height, intrinsics.width, CV_32FC3)};
+    gpu::download(queue, model.depth, std::span<float>(host.depth.ptr<float>(), host.depth.total()));
+    interleave(host.colors, gpu::download<float>(queue, model.colors).data());
+    return host;
+}
 
-        //Set up provider object for benchmark data
-        TumDataset dataset(paramProv.inputPath(), paramProv.assocFilename());
-        if (dataset.size() == 0)
-            throw std::runtime_error("The association file does not contain any frames");
+// Prints how well the model predicted from the pose of a frame explains the depth measured in it, with
+// 8 significant digits, so that comparisons of runs are not limited by the printed precision
+void printModelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth, float depthMax)
+{
+    const ModelAgreement agreement = modelAgreement(measuredDepth, predictedDepth, depthMax);
+    std::ostringstream line;
+    line << std::setprecision(8) << "Model agreement: coverage=" << agreement.coverage
+         << " mean_abs_depth_diff=" << agreement.meanAbsDepthDiff;
+    std::cout << line.str() << std::endl;
+}
 
-        gpu::Device device = openclDevice(paramProv);
-        printDevice(device);
-        const cl::Context& context = device.context();
-        const cl::CommandQueue& queue = device.queue();
+int run(int argc, char* argv[])
+try {
+    paramProvider parameters(argc, argv);
+    const TumDataset dataset(parameters.inputPath(), parameters.assocFilename());
+    if (dataset.size() == 0)
+        throw std::runtime_error("The association file does not contain any frames");
+    const std::size_t frameCount =
+        parameters.maxFrames() > 0 ? std::min<std::size_t>(parameters.maxFrames(), dataset.size()) : dataset.size();
 
-        //Initialize timers
-        gpu::Stopwatch frameTime(queue);
-        gpu::Stopwatch tsdfIntegrationTime(queue);
-        gpu::Stopwatch raycastTime(queue);
-        gpu::Stopwatch icpTime(queue);
+    const gpu::Device device = openclDevice(parameters.openclDevice());
+    printDevice(device);
+    const cl::CommandQueue& queue = device.queue();
 
-        //load first frame to determine width and height of our images and initial pose
-        const TumFrame firstFrame = dataset.frame(0);
-        const Intrinsics intrinsics = fr1Camera(firstFrame.depth.cols, firstFrame.depth.rows);
-        const int w = intrinsics.width;
-        const int h = intrinsics.height;
-        const std::size_t pixels = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
-        //The pose of the camera relative to the camera of the first frame, from the ICP or the
-        //ground truth, and the pose of the first camera in the volume, which is centered on the
-        //surface seen in the first frame
-        const Eigen::Isometry3d T_world_camera0 = firstFrame.T_world_camera;
-        Eigen::Isometry3d T_camera0_camera = Eigen::Isometry3d::Identity();
-        Eigen::Isometry3d T_volume_camera0 = Eigen::Isometry3d::Identity();
-        const CpuIcp icp(intrinsics, paramProv.depthTruncation());
+    // The first frame tells the image size, and its ground truth pose is the origin of the others
+    const TumFrame firstFrame = dataset.frame(0);
+    const Intrinsics intrinsics = fr1Camera(firstFrame.depth.cols, firstFrame.depth.rows);
+    const Settings settings = settingsOf(parameters);
+    Pipeline pipeline(device, intrinsics, settings);
+    const Tracker trackerKind = parameters.isUseICP() ? Tracker::CpuIcp : Tracker::GroundTruth;
+    CameraTracker tracker(trackerKind, intrinsics, settings.depthMax, firstFrame.T_world_camera);
+    std::optional<Viewer> viewer;
+    if (!parameters.isHeadless())
+        viewer.emplace(intrinsics);
 
-        //Components of the reconstruction
-        InputFrame input(context, queue, InputFrame::buildProgram(context, device.device()), intrinsics,
-                         paramProv.depthTruncation());
-        SurfaceMeasurement surfaceMeasurement(context, queue,
-                                              SurfaceMeasurement::buildProgram(context, device.device()), intrinsics,
-                                              paramProv.normalDerivTrunc());
-        const TsdfSettings tsdfSettings{static_cast<int>(paramProv.volumeRes()), paramProv.volumeSize(),
-                                        paramProv.tsdfMaxTrunc(), paramProv.tsdfMinTrunc(), paramProv.tsdfMaxWeight()};
-        TsdfVolume tsdfInstance(context, queue, TsdfVolume::buildProgram(context, device.device()), tsdfSettings);
-        Raycaster rc(context, queue, Raycaster::buildProgram(context, device.device()), intrinsics);
-        std::vector<float> hostMap(3 * pixels);
+    // Estimated camera pose of every frame, identified by the timestamp of its depth image
+    std::optional<TumTrajectoryWriter> trajectory;
+    if (!parameters.trajectoryPath().empty())
+        trajectory.emplace(parameters.trajectoryPath());
 
-        //Depth of the frame in metres with NaN where it is invalid, the model prediction of the
-        //previous frame for the ICP, and the next image for the ICP
-        cv::Mat measuredDepth(h, w, CV_32FC1);
-        cv::Mat raycastDepth(h, w, CV_32FC1);
-        cv::Mat raycastColor(h, w, CV_32FC3);
-        cv::Mat nextGray;
-        const auto downloadDepth = [&queue, pixels](const cl::Buffer& buffer, cv::Mat& image) {
-            gpu::download(queue, buffer, std::span<float>(image.ptr<float>(), pixels));
-        };
+    gpu::Stopwatch frameTime(queue);
+    gpu::Stopwatch trackingTime(queue);
+    // The pose of the first camera in the volume, which the pipeline places on the first frame, and the
+    // pose of the camera of the last fused frame
+    Eigen::Isometry3d T_volume_camera0 = Eigen::Isometry3d::Identity();
+    Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
+    HostModel model;
+    std::size_t trackingFailures = 0;
+    for (std::size_t index = 0; index < frameCount; ++index) {
+        frameTime.start();
+        const TumFrame frame = dataset.frame(index);
+        // Checked before the tracker sees the frame: the ICP of OpenCV would report another size as a
+        // tracking failure
+        if (frame.depth.cols != intrinsics.width || frame.depth.rows != intrinsics.height)
+            throw std::runtime_error("Frame " + std::to_string(index) + " has " + std::to_string(frame.depth.cols) +
+                                     " x " + std::to_string(frame.depth.rows) + " pixels, the first frame " +
+                                     std::to_string(intrinsics.width) + " x " + std::to_string(intrinsics.height) +
+                                     ": all frames of a sequence must have the same size");
 
-        //Define maximum number of frames
-        std::size_t maxNumFrames = dataset.size();
-        if (paramProv.maxFrames() > 0 && paramProv.maxFrames() < maxNumFrames)
-            maxNumFrames = paramProv.maxFrames();
-        std::size_t trackingFailures = 0;
+        trackingTime.start();
+        const cv::Mat depth = metricDepth(frame.depth, frame.depthScale, settings.depthMax);
+        const std::optional<Eigen::Isometry3d> T_camera0_camera =
+            tracker.track(frame, depth, model.colors, model.depth);
+        const double trackingMilliseconds = trackingTime.elapsedMilliseconds();
+        const bool tracked = T_camera0_camera.has_value();
 
-        //Estimated camera pose of every frame, identified by the timestamp of its depth image
-        std::optional<TumTrajectoryWriter> trajectory;
-        if (!paramProv.trajectoryPath().empty())
-            trajectory.emplace(paramProv.trajectoryPath());
-
-        for (std::size_t frameNumber = 0; frameNumber < maxNumFrames; ++frameNumber)
-        {
-            //Start timer for entire frame
-            frameTime.start();
-
-            //Fetch current frame
-            const TumFrame frame = dataset.frame(frameNumber);
-            input.upload(frame.view());
-            surfaceMeasurement.compute(input.depth());
-
-            //Calculate centroid of first frame fo center volume around desired object
-            if (frameNumber == 0) {
-                gpu::download(queue, surfaceMeasurement.vertices(), std::span<float>(hostMap));
-                T_volume_camera0.translation() = -calculateCentroid(hostMap.data(), w, h);
-            }
-
-            //Find new pose
-            bool tracked = true;
-            double icpMilliseconds = 0.;
-            if (paramProv.isUseICP())
-            {
-                icpTime.start();
-                //Depth with nan for invalid values, as the ICP of OpenCV expects it
-                downloadDepth(input.depth(), measuredDepth);
-
-                cv::cvtColor(frame.bgr, nextGray, cv::COLOR_BGR2GRAY);
-                //Approximate new pose using ICP
-                if (frameNumber > 0)
-                {
-                    const std::optional<Eigen::Isometry3d> motion =
-                        icp.estimateMotion(raycastColor, raycastDepth, nextGray, measuredDepth);
-                    tracked = motion.has_value();
-                    if (tracked)
-                        T_camera0_camera = compose(T_camera0_camera, *motion);
-                    else
-                        std::cerr << "ICP did not converge, keeping the previous pose" << std::endl;
-                }
-                icpMilliseconds = icpTime.elapsedMilliseconds();
-            }
-            else
-            {
-                downloadDepth(input.depth(), measuredDepth);
-                T_camera0_camera = compose(T_world_camera0.inverse(), frame.T_world_camera);
-            }
-
-            //calculate current pose, the previous one if tracking failed
-            const Eigen::Isometry3d T_volume_camera = compose(T_volume_camera0, T_camera0_camera);
-            if (trajectory)
-                trajectory->write(frame.depthTimestamp, T_volume_camera);
-
-            double tsdfIntegrationMilliseconds = 0.;
-            double raycastMilliseconds = 0.;
-            if (tracked)
-            {
-                tsdfIntegrationTime.start();
-                tsdfInstance.integrate(input.depth(), input.colors(), intrinsics, T_volume_camera);
-                tsdfIntegrationMilliseconds = tsdfIntegrationTime.elapsedMilliseconds();
-
-                raycastTime.start();
-                rc.raycast(tsdfInstance, T_volume_camera);
-                raycastMilliseconds = raycastTime.elapsedMilliseconds();
-
-                //Set raycast depth and color for the next frame (model prediction for ICP)
-                downloadDepth(rc.depth(), raycastDepth);
-                gpu::download(queue, rc.colors(), std::span<float>(hostMap));
-                interleave(raycastColor, hostMap.data());
-
-                //Report how well the model predicted from the current pose explains the measured depth
-                const ModelAgreement agreement = modelAgreement(measuredDepth, raycastDepth, paramProv.depthTruncation());
-                //8 significant digits, so that comparisons of runs are not limited by the printed precision
-                std::ostringstream agreementLine;
-                agreementLine << std::setprecision(8)
-                              << "Model agreement: coverage=" << agreement.coverage
-                              << " mean_abs_depth_diff=" << agreement.meanAbsDepthDiff;
-                std::cout << agreementLine.str() << std::endl;
-            }
-            else
-            {
-                //Fusing the frame at a wrong pose would corrupt the model. The model prediction of
-                //the previous frame stays valid for tracking the next frame.
-                ++trackingFailures;
-                std::cout << "Model agreement: skipped (tracking failed)" << std::endl;
-            }
-
-            //Output
-            if (showWindows)
-            {
-                gpu::download(queue, surfaceMeasurement.normals(), std::span<float>(hostMap));
-                show3DData(hostMap.data(), w, h, "Normals", 100, 50);
-
-                gpu::download(queue, rc.normals(), std::span<float>(hostMap));
-                show3DData(hostMap.data(), w, h, "RaycastNormals", 100, 50+h);
-
-                gpu::download(queue, rc.colors(), std::span<float>(hostMap));
-                show3DData(hostMap.data(), w, h, "Raycast Colors", 100+w, 50);
-
-                gpu::download(queue, rc.vertices(), std::span<float>(hostMap));
-                show3DData(hostMap.data(), w, h, "Raycast Vertices", 100+w*2, 50);
-
-                displayImage(raycastDepth, "Raycast Depth", 100+w, 50+h);
-
-                displayImage(measuredDepth, "Depth", 100+w*2, 50+h);
-                updateWindows(FRAME_TIME);
-            }
-
-            std::cout << "Frame: " << frameNumber << (tracked ? " integrated" : " not integrated (tracking failed)") << std::endl;
-
-            //Print timings
-            std::cout << "Frame time: " << frameTime.elapsedMilliseconds() << "ms" << std::endl;
-            if (paramProv.isUseICP())
-                std::cout << "ICP time: " << icpMilliseconds << "ms" << std::endl;
-            if (tracked)
-            {
-                std::cout << "TSDF integration time: " << tsdfIntegrationMilliseconds << "ms" << std::endl;
-                std::cout << "Raycast time: " << raycastMilliseconds << "ms" << std::endl;
-            }
+        std::optional<FrameResult> result;
+        if (tracked) {
+            // The first frame places the volume, the others are fused at their pose
+            result = index == 0 ? pipeline.processFrame(frame.view())
+                                : pipeline.processFrame(frame.view(), compose(T_volume_camera0, *T_camera0_camera));
+            if (index == 0)
+                T_volume_camera0 = result->T_volume_camera;
+            T_volume_camera = result->T_volume_camera;
+            model = download(queue, pipeline.model(), intrinsics);
+            printModelAgreement(depth, model.depth, settings.depthMax);
+        } else {
+            // Fusing the frame at a wrong pose would corrupt the model. The model predicted from the
+            // previous pose stays valid for tracking the next frame.
+            ++trackingFailures;
+            std::cout << "Model agreement: skipped (tracking failed)" << std::endl;
         }
-        std::cout << "Tracking failures: " << trackingFailures << " of " << maxNumFrames << " frames" << std::endl;
-
         if (trajectory)
-            trajectory->close();
+            trajectory->write(frame.depthTimestamp, T_volume_camera);
 
-        //Print volume slices
-        if (!paramProv.slicesDir().empty())
-        {
-            const std::vector<float> values = gpu::download<float>(queue, tsdfInstance.values());
-            const std::size_t res = paramProv.volumeRes();
-            writeVolumeSlices(values.data(), res, res, res, paramProv.slicesDir(), "TSDFValues");
-        }
+        if (viewer)
+            viewer->show(queue, pipeline, depth, model.depth);
+
+        std::cout << "Frame: " << index << (tracked ? " integrated" : " not integrated (tracking failed)") << '\n'
+                  << "Frame time: " << frameTime.elapsedMilliseconds() << "ms" << '\n';
+        if (trackerKind == Tracker::CpuIcp)
+            std::cout << "ICP time: " << trackingMilliseconds << "ms" << '\n';
+        if (result)
+            std::cout << "Surface measurement time: " << result->timings.surfaceMeasurement << "ms" << '\n'
+                      << "TSDF integration time: " << result->timings.integration << "ms" << '\n'
+                      << "Raycast time: " << result->timings.raycast << "ms" << '\n';
+        std::cout << std::flush;
     }
-    catch (const helpCalled& e)
-    {
-        std::cout << e.what() << std::endl;
-        return 0;
-    }
-    catch (const std::exception& e)
-    {
-        std::cerr << "Error: " << e.what() << std::endl;
-        return 1;
+    std::cout << "Tracking failures: " << trackingFailures << " of " << frameCount << " frames" << std::endl;
+
+    if (trajectory)
+        trajectory->close();
+    if (!parameters.slicesDir().empty()) {
+        const std::vector<float> values = gpu::download<float>(queue, pipeline.volume().values());
+        const auto resolution = static_cast<std::size_t>(settings.volume.resolution);
+        writeVolumeSlices(values.data(), resolution, resolution, resolution, parameters.slicesDir(), "TSDFValues");
     }
     return 0;
+} catch (const helpCalled& help) {
+    std::cout << help.what() << std::endl;
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << "Error: " << error.what() << std::endl;
+    return 1;
 }
 
 } // namespace

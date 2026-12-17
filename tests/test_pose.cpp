@@ -75,6 +75,7 @@ TEST(Pose, NearestRotationOfAMatrixThatIsNotFiniteIsNaN)
         Eigen::Isometry3d b = Eigen::Isometry3d::Identity();
         b.linear()(2, 0) = value;
         EXPECT_TRUE(compose(Eigen::Isometry3d::Identity(), b).linear().array().isNaN().all()) << value;
+        EXPECT_FALSE(isRigid(compose(Eigen::Isometry3d::Identity(), b))) << value;
     }
 }
 
@@ -92,6 +93,31 @@ TEST(Pose, ComposeIsTheProductWithARotation)
     for (int frame = 0; frame < 1000; ++frame)
         accumulated = compose(accumulated, motion);
     EXPECT_LT(orthonormalityError(accumulated.linear()), 1e-14);
+}
+
+TEST(Pose, IsRigidOnlyForFiniteRotationsAndTranslations)
+{
+    const Eigen::Isometry3d rigid = pose({0.3, 1., -0.2}, 2.5, {1., -2., 3.});
+    EXPECT_TRUE(isRigid(rigid));
+    EXPECT_TRUE(isRigid(Eigen::Isometry3d::Identity()));
+    // A rotation rounded to float, like the poses of the synthetic scene of the tests
+    Eigen::Isometry3d rounded = rigid;
+    rounded.linear() = rigid.linear().cast<float>().cast<double>();
+    EXPECT_TRUE(isRigid(rounded));
+
+    const auto changed = [&rigid](auto change) {
+        Eigen::Isometry3d result = rigid;
+        change(result);
+        return result;
+    };
+    EXPECT_FALSE(isRigid(changed([](Eigen::Isometry3d& p) { p.translation().y() = kNaN; })));
+    EXPECT_FALSE(isRigid(changed([](Eigen::Isometry3d& p) { p.translation().z() = kInfinity; })));
+    EXPECT_FALSE(isRigid(changed([](Eigen::Isometry3d& p) { p.linear()(1, 0) = kNaN; })));
+    EXPECT_FALSE(isRigid(changed([](Eigen::Isometry3d& p) { p.linear().setZero(); })));
+    EXPECT_FALSE(isRigid(changed([](Eigen::Isometry3d& p) { p.linear() *= 1.01; })));
+    EXPECT_FALSE(isRigid(changed([](Eigen::Isometry3d& p) { p.linear()(0, 1) += 1e-5; })));
+    // A reflection is orthonormal
+    EXPECT_FALSE(isRigid(changed([](Eigen::Isometry3d& p) { p.linear().col(2) *= -1.; })));
 }
 
 } // namespace kinfu::test

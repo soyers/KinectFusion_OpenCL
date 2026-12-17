@@ -1,6 +1,7 @@
 // Host side unit tests. They do not need an OpenCL device.
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -15,6 +16,7 @@
 #include <gtest/gtest.h>
 #include <opencv2/imgcodecs.hpp>
 
+#include "depth_image.hpp"
 #include "model_agreement.hpp"
 #include "param_provider.hpp"
 #include "planar_image.hpp"
@@ -31,9 +33,9 @@ namespace
 const float kNaN = std::numeric_limits<float>::quiet_NaN();
 }
 
-// ------------------------------------------------------------------ model agreement
+// ------------------------------------------------------------------ depth images
 
-TEST(ModelAgreement, IsValidDepth)
+TEST(DepthImage, IsValidDepth)
 {
     EXPECT_TRUE(isValidDepth(1.f, 3.f));
     EXPECT_TRUE(isValidDepth(3.f, 3.f));
@@ -43,6 +45,25 @@ TEST(ModelAgreement, IsValidDepth)
     EXPECT_FALSE(isValidDepth(3.5f, 3.f));
     EXPECT_FALSE(isValidDepth(kNaN, 3.f));
 }
+
+TEST(DepthImage, MetricDepthIsNaNWhereTheDepthIsInvalid)
+{
+    // 1 / 1024 m per unit, so that the depths are exact: no measurement, less than 1 cm, 1.5 m, 3 m
+    // (the maximum) and just beyond
+    const cv::Mat raw = (cv::Mat_<std::uint16_t>(1, 5) << 0, 10, 1536, 3072, 3073);
+    const cv::Mat depth = metricDepth(raw, 1024.f, 3.f);
+    ASSERT_EQ(depth.type(), CV_32FC1);
+    ASSERT_EQ(depth.size(), raw.size());
+    EXPECT_TRUE(std::isnan(depth.at<float>(0, 0)));
+    EXPECT_TRUE(std::isnan(depth.at<float>(0, 1)));
+    EXPECT_EQ(depth.at<float>(0, 2), 1.5f);
+    EXPECT_EQ(depth.at<float>(0, 3), 3.f);
+    EXPECT_TRUE(std::isnan(depth.at<float>(0, 4)));
+
+    EXPECT_THROW((void)metricDepth(cv::Mat(2, 2, CV_32FC1), 1024.f, 3.f), std::invalid_argument);
+}
+
+// ------------------------------------------------------------------ model agreement
 
 TEST(ModelAgreement, ComparesTheValidMeasurementsWithThePrediction)
 {
@@ -63,21 +84,6 @@ TEST(ModelAgreement, ComparesTheValidMeasurementsWithThePrediction)
 }
 
 // ------------------------------------------------------------------ planar images
-
-TEST(PlanarImage, CentroidIgnoresInvalidVerticesAndHandlesEmptyMaps)
-{
-    const std::size_t w = 2, h = 2;
-    // planes: x x x x | y y y y | z z z z
-    std::vector<float> vertices = {
-        1.f, 3.f, kNaN, 0.f,
-        2.f, 4.f, kNaN, 0.f,
-        5.f, 7.f, kNaN, kNaN,
-    };
-    EXPECT_EQ(calculateCentroid(vertices.data(), w, h), Eigen::Vector3d(2., 3., 6.));
-
-    std::vector<float> invalid(w * h * 3, kNaN);
-    EXPECT_EQ(calculateCentroid(invalid.data(), w, h), Eigen::Vector3d::Zero());
-}
 
 TEST(PlanarImage, InterleaveSwapsTheChannelOrder)
 {

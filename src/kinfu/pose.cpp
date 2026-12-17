@@ -31,4 +31,13 @@ Eigen::Isometry3d compose(const Eigen::Isometry3d& a, const Eigen::Isometry3d& b
     return result;
 }
 
+bool isRigid(const Eigen::Isometry3d& pose)
+{
+    // Tested first: maxCoeff() need not return NaN for a matrix that contains NaN
+    if (!pose.matrix().allFinite())
+        return false;
+    const Eigen::Matrix3d r = pose.linear();
+    return (r.transpose() * r - Eigen::Matrix3d::Identity()).cwiseAbs().maxCoeff() <= 1e-6 && r.determinant() > 0.;
+}
+
 } // namespace kinfu

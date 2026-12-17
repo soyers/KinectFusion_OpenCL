@@ -2,7 +2,7 @@ find_package(GTest REQUIRED)
 include(GoogleTest)
 
 # Host only unit tests
-add_executable(kinfu_host_tests test_host.cpp test_pose.cpp)
+add_executable(kinfu_host_tests test_camera_tracking.cpp test_host.cpp test_pose.cpp)
 target_link_libraries(kinfu_host_tests PRIVATE kinfu_app kinfu_trajectory_evaluation GTest::gtest_main)
 gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 60 LABELS host)
 
@@ -40,6 +40,9 @@ set_tests_properties(e2e.generate_dataset PROPERTIES FIXTURES_SETUP synthetic_tu
 add_test(NAME e2e.generate_untrackable_dataset
          COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_untrackable 6 --untrackable-frame 3)
 set_tests_properties(e2e.generate_untrackable_dataset PROPERTIES FIXTURES_SETUP synthetic_tum_untrackable LABELS e2e)
+add_test(NAME e2e.generate_resized_dataset
+         COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_resized 6 --resized-frame 3)
+set_tests_properties(e2e.generate_resized_dataset PROPERTIES FIXTURES_SETUP synthetic_tum_resized LABELS e2e)
 
 # A sanitizer report fails a test through the exit code, which CTest ignores for tests with a
 # PASS_REGULAR_EXPRESSION, so the tests below fail on the report itself.
@@ -107,6 +110,21 @@ add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATIO
 # A frame whose tracking fails must not be fused, the following frames are tracked as before
 add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1
              MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 TRACKING_FAILURES 3)
+
+# The pipeline is set up for the image size of the first frame. A frame of another size stops the
+# run in both modes; the ICP of OpenCV must not count it as a tracking failure.
+string(CONCAT resizedFrameError "Error: Frame 3 has 320 x 240 pixels, the first frame 640 x 480: "
+              "all frames of a sequence must have the same size")
+foreach(useIcp 0 1)
+    add_test(NAME e2e.resized_frame_fails_use_icp_${useIcp}
+             COMMAND kinect_fusion --headless --input ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_resized
+                     --use-icp ${useIcp} --volume-res 32)
+    set_tests_properties(e2e.resized_frame_fails_use_icp_${useIcp} PROPERTIES
+        FIXTURES_REQUIRED synthetic_tum_resized
+        PASS_REGULAR_EXPRESSION "${resizedFrameError}"
+        FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}"
+        LABELS e2e)
+endforeach()
 
 # A copy of the executable runs anywhere, the OpenCL programs are compiled into it
 add_test(NAME e2e.relocated_executable

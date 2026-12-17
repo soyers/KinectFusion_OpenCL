@@ -10,11 +10,11 @@
 namespace kinfu {
 
 struct TsdfSettings {
-    int resolution;      // voxels along each axis
-    float size;          // [m], side of the cube, centred at the origin of the volume frame
-    float maxTruncation; // [m], samples farther behind the surface are not fused
-    float minTruncation; // [m], samples farther in front of the surface are truncated to -1
-    float maxWeight;     // limit of the accumulated weight, so that the model can still adapt
+    int resolution = 256;        // voxels along each axis
+    float size = 3.f;            // [m], side of the cube, centred at the origin of the volume frame
+    float maxTruncation = 0.03f; // [m], samples farther behind the surface are not fused
+    float minTruncation = 0.03f; // [m], samples farther in front of the surface are truncated to -1
+    float maxWeight = 128.f;     // limit of the accumulated weight, so that the model can still adapt
 };
 
 // The truncated signed distance function of the reconstructed surface on a regular voxel grid, with

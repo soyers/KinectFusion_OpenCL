@@ -40,25 +40,4 @@ void calcMinMax(const float* data, std::size_t count, float& minVal, float& maxV
     }
 }
 
-Eigen::Vector3d calculateCentroid(const float* vertexMap, std::size_t w, std::size_t h)
-{
-    double sum[3] = {0.0, 0.0, 0.0};
-    std::size_t counter = 0;
-    const std::size_t nPixels = w * h;
-    for (std::size_t i = 0; i < nPixels; ++i) {
-        const float vx = vertexMap[i];
-        const float vy = vertexMap[i + nPixels];
-        const float vz = vertexMap[i + nPixels * 2];
-        if (!std::isnan(vx) && !std::isnan(vy) && !std::isnan(vz)) {
-            sum[0] += vx;
-            sum[1] += vy;
-            sum[2] += vz;
-            ++counter;
-        }
-    }
-    if (counter == 0)
-        return Eigen::Vector3d::Zero();
-    return Eigen::Vector3d(sum[0], sum[1], sum[2]) / static_cast<double>(counter);
-}
-
 } // namespace kinfu::app
