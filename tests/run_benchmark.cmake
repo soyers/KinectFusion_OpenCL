@@ -1,0 +1,150 @@
+# Runs tools/benchmark.sh on a generated sequence and checks its outputs, and that it refuses to
+# record a baseline with an unknown revision or one marked dirty, a partial frame set or a build
+# type other than Release.
+#   cmake -DBENCHMARK=<benchmark.sh> -DBUILD_DIR=... -DBUILD_TYPE=<build type of BUILD_DIR> -DDATASET=...
+#         -DOUTPUT_DIR=... -DFRAMES=... -DMAX_ATE=... -P run_benchmark.cmake
+foreach(var BENCHMARK BUILD_DIR BUILD_TYPE DATASET OUTPUT_DIR FRAMES MAX_ATE)
+    if(NOT DEFINED ${var})
+        message(FATAL_ERROR "${var} is not set")
+    endif()
+endforeach()
+
+file(REMOVE_RECURSE ${OUTPUT_DIR})
+
+# The frame set is given relative to the working directory
+execute_process(
+    COMMAND sh ${BENCHMARK} --build-dir ${BUILD_DIR} --revision test-revision
+            ${DATASET} rgbd_assoc_poses.txt ${OUTPUT_DIR}
+    WORKING_DIRECTORY ${DATASET}
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE errors)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The benchmark failed (${result}):\n${output}\n${errors}")
+endif()
+message(STATUS "${output}")
+
+file(STRINGS ${OUTPUT_DIR}/summary.txt summary)
+function(summary_value key variable)
+    list(FILTER summary INCLUDE REGEX "^${key} ")
+    list(LENGTH summary count)
+    if(NOT count EQUAL 1)
+        message(FATAL_ERROR "summary.txt has ${count} lines for ${key}")
+    endif()
+    string(REGEX REPLACE "^${key} " "" value "${summary}")
+    set(${variable} "${value}" PARENT_SCOPE)
+endfunction()
+
+function(expect key expected)
+    summary_value(${key} value)
+    if(NOT value STREQUAL expected)
+        message(FATAL_ERROR "${key} is '${value}', expected '${expected}'")
+    endif()
+endfunction()
+expect(revision test-revision)
+expect(baseline no)
+expect(build.type "${BUILD_TYPE}")
+expect(parameters.use_icp 1)
+expect(frames.processed ${FRAMES})
+expect(frames.tracking_failures 0)
+expect(poses.associated ${FRAMES})
+# Frames excluded from the timing statistics by benchmark.sh
+set(warmupFrames 10)
+math(EXPR timedFrames "${FRAMES} - ${warmupFrames}")
+expect(timing.frames ${timedFrames})
+
+# The CPU limits of the run
+summary_value(host.cpus cpus)
+if(NOT cpus MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "host.cpus is '${cpus}'")
+endif()
+set(cpuMax "")
+if(EXISTS /sys/fs/cgroup/cpu.max)
+    file(STRINGS /sys/fs/cgroup/cpu.max cpuMax)
+endif()
+expect(host.cpu_max "${cpuMax}")
+expect(env.POCL_CPU_MAX_CU_NUM "$ENV{POCL_CPU_MAX_CU_NUM}")
+
+summary_value(opencl.device device)
+if(device STREQUAL "")
+    message(FATAL_ERROR "The OpenCL device is missing in the summary")
+endif()
+summary_value(ate.rmse_m ate)
+if(NOT ate LESS_EQUAL MAX_ATE)
+    message(FATAL_ERROR "ATE RMSE ${ate} m exceeds ${MAX_ATE} m")
+endif()
+
+# Header and one complete line per frame
+file(STRINGS ${OUTPUT_DIR}/frames.csv frames)
+list(LENGTH frames lineCount)
+math(EXPR expectedLines "${FRAMES} + 1")
+if(NOT lineCount EQUAL expectedLines)
+    message(FATAL_ERROR "frames.csv has ${lineCount} lines, expected ${expectedLines}")
+endif()
+list(GET frames 1 firstFrame)
+if(NOT firstFrame MATCHES "^0,1,[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+$")
+    message(FATAL_ERROR "Unexpected first line of frames.csv: ${firstFrame}")
+endif()
+
+# The timing statistics, recomputed from frames.csv. For an odd number of timed frames the median
+# and the p95 (nearest rank) are the times of single frames, which the summary contains unchanged.
+math(EXPR odd "${timedFrames} % 2")
+if(NOT odd)
+    message(FATAL_ERROR "The number of timed frames must be odd, ${timedFrames} is not")
+endif()
+math(EXPR medianRank "(${timedFrames} + 1) / 2")
+math(EXPR p95Rank "(95 * ${timedFrames} + 99) / 100")
+# Checks that a timing statistic is the time of the given rank (counted from 1, ascending) of times
+function(expect_rank key times rank)
+    summary_value(${key} value)
+    list(FIND times "${value}" index)
+    set(below 0)
+    set(notAbove 0)
+    foreach(time IN LISTS times)
+        if(time LESS value)
+            math(EXPR below "${below} + 1")
+        endif()
+        if(time LESS_EQUAL value)
+            math(EXPR notAbove "${notAbove} + 1")
+        endif()
+    endforeach()
+    if(index EQUAL -1 OR below GREATER_EQUAL rank OR notAbove LESS rank)
+        message(FATAL_ERROR "${key} is '${value}', expected the time of rank ${rank} of [${times}]")
+    endif()
+endfunction()
+list(SUBLIST frames 1 -1 rows)
+foreach(stage frame:4 icp:5 tsdf_integration:6 raycast:7)
+    string(REGEX MATCH "^[^:]+" name ${stage})
+    string(REGEX MATCH "[0-9]+$" column ${stage})
+    set(times "")
+    foreach(row IN LISTS rows)
+        string(REPLACE "," ";" fields "${row}")
+        list(GET fields 0 frame)
+        if(frame GREATER_EQUAL warmupFrames)
+            list(GET fields ${column} time)
+            list(APPEND times ${time})
+        endif()
+    endforeach()
+    expect_rank(timing.${name}.median_ms "${times}" ${medianRank})
+    expect_rank(timing.${name}.p95_ms "${times}" ${p95Rank})
+endforeach()
+
+# Baselines need the revision of a clean source tree, the whole frame set and a Release build. They
+# are refused before anything runs.
+#   expect_refused(<build dir> <reason in the message> <options>...)
+function(expect_refused buildDir reason)
+    execute_process(
+        COMMAND sh ${BENCHMARK} --build-dir ${buildDir} --baseline ${ARGN}
+                ${DATASET} ${DATASET}/rgbd_assoc_poses.txt ${OUTPUT_DIR}/baseline
+        RESULT_VARIABLE result
+        OUTPUT_QUIET
+        ERROR_VARIABLE errors)
+    if(result EQUAL 0 OR NOT errors MATCHES "Refusing to record a baseline with ${reason}" OR EXISTS ${OUTPUT_DIR}/baseline)
+        message(FATAL_ERROR "A baseline with the options ${ARGN} was not refused because of ${reason} (${result}): ${errors}")
+    endif()
+endfunction()
+expect_refused(${BUILD_DIR} "the revision 'unknown'" --revision unknown)
+expect_refused(${BUILD_DIR} "the revision 'abc1234-dirty'" --revision abc1234-dirty)
+expect_refused(${BUILD_DIR} "--max-frames" --revision abc1234 --max-frames 3)
+file(WRITE ${OUTPUT_DIR}/debug_build/CMakeCache.txt "CMAKE_BUILD_TYPE:STRING=Debug\n")
+expect_refused(${OUTPUT_DIR}/debug_build "the build type 'Debug'" --revision abc1234)
