@@ -1,5 +1,9 @@
 #include "kinfu/raycaster.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 #include <Eigen/LU>
@@ -13,6 +17,18 @@
 #include "kinfu/gpu/error.hpp"
 
 namespace kinfu {
+
+void Raycaster::checkSteps(const Intrinsics& intrinsics, int resolution)
+{
+    // The bound of raycast_volume.cl, computed in float like there
+    const float stepsPerPixel = std::ceil(1.7320508f * static_cast<float>(std::max(resolution, 0))) + 1.f;
+    const std::uint64_t steps = static_cast<std::uint64_t>(stepsPerPixel) * pixelCount(validated(intrinsics));
+    if (steps > kMaxSteps)
+        throw std::invalid_argument("Raycaster: a raycast of a volume of resolution " + std::to_string(resolution) +
+                                    " into an image of " + std::to_string(intrinsics.width) + " x " +
+                                    std::to_string(intrinsics.height) + " pixels could take " + std::to_string(steps) +
+                                    " steps, more than " + std::to_string(kMaxSteps));
+}
 
 cl::Program Raycaster::buildProgram(const cl::Context& context, const cl::Device& device,
                                     std::string_view extraOptions)
@@ -43,6 +59,7 @@ try : queue_(std::move(queue)),
 void Raycaster::raycast(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera)
 try {
     const TsdfSettings& settings = volume.settings();
+    checkSteps(intrinsics_, settings.resolution);
     raycast_(gpu::overGrid(queue_, intrinsics_.width, intrinsics_.height), vertices_, normals_, depth_, colors_,
              volume.colors(), volume.values(), inverseCameraMatrix_, gpu::toFloat16(T_volume_camera),
              gpu::toFloat16(T_volume_camera.inverse()), static_cast<cl_uint>(intrinsics_.width),

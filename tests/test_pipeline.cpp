@@ -326,6 +326,9 @@ TEST(Pipeline, RejectsInvalidSettings)
     EXPECT_THROW(makePipeline(intrinsics, Settings{.depthRange = {.max = 0.f}}), std::invalid_argument);
     EXPECT_THROW(makePipeline(intrinsics, Settings{.normalDerivativeTruncation = -1.f}), std::invalid_argument);
     EXPECT_THROW(makePipeline({0.f, 40.f, 19.5f, 14.5f, 40, 30}, Settings{}), std::invalid_argument);
+    // Rejected before any buffer is allocated: the raycast of a frame could take seconds
+    EXPECT_THROW(makePipeline({2000.f, 2000.f, 1919.5f, 1079.5f, 3840, 2160}, Settings{.volume = {.resolution = 298}}),
+                 std::invalid_argument);
 }
 
 // The application converts the depth on the host for the ICP of OpenCV and the model agreement. It

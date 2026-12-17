@@ -68,7 +68,8 @@ public:
     };
 
     // An empty volume for frames of a camera with intrinsics. Throws std::invalid_argument for invalid
-    // intrinsics or settings and gpu::Error if the device cannot run the kernels or allocate the
+    // intrinsics or settings, also if the raycast of a frame could take too long (see
+    // Raycaster::checkSteps), and gpu::Error if the device cannot run the kernels or allocate the
     // buffers.
     Pipeline(const gpu::Device& device, const Intrinsics& intrinsics, const Settings& settings);
     // With programs built by Programs::build for device

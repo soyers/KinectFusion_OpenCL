@@ -29,6 +29,14 @@ Eigen::Vector3d centroidOfValidVertices(std::span<const float> vertices)
     return sum / static_cast<double>(valid);
 }
 
+// intrinsics, after checking that the raycast of a frame is bounded (Raycaster::checkSteps), before the
+// components allocate their buffers
+const Intrinsics& withBoundedRaycast(const Intrinsics& intrinsics, const Settings& settings)
+{
+    Raycaster::checkSteps(intrinsics, settings.volume.resolution);
+    return intrinsics;
+}
+
 } // namespace
 
 Pipeline::Programs Pipeline::Programs::build(const cl::Context& context, const cl::Device& device,
@@ -48,7 +56,7 @@ Pipeline::Pipeline(const gpu::Device& device, const Intrinsics& intrinsics, cons
 Pipeline::Pipeline(const gpu::Device& device, const Programs& programs, const Intrinsics& intrinsics,
                    const Settings& settings)
     : queue_(device.queue()),
-      intrinsics_(intrinsics),
+      intrinsics_(withBoundedRaycast(intrinsics, settings)),
       input_(device.context(), queue_, programs.inputFrame, intrinsics, settings.depthRange),
       surface_(device.context(), queue_, programs.surfaceMeasurement, intrinsics, settings.normalDerivativeTruncation),
       volume_(device.context(), queue_, programs.tsdfVolume, settings.volume),

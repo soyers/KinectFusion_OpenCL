@@ -782,6 +782,19 @@ TEST(Raycaster, FindsNoSurfaceAlongRaysWithoutADirection)
     EXPECT_TRUE(findsNoSurface(huge, Eigen::Isometry3d::Identity()));
 }
 
+TEST(Raycaster, RejectsRaycastsThatCouldTakeTooLong)
+{
+    // At most 1775 steps along the rays through a volume of resolution 1024, for at most 2419699 pixels
+    EXPECT_NO_THROW(Raycaster::checkSteps(camera(10.f, 4.f, 3.f, 2419699, 1), 1024));
+    EXPECT_EQ(messageOf<std::invalid_argument>([] { Raycaster::checkSteps(camera(10.f, 4.f, 3.f, 2419700, 1), 1024); }),
+              "Raycaster: a raycast of a volume of resolution 1024 into an image of 2419700 x 1 pixels could take "
+              "4294967500 steps, more than 4294967296");
+    EXPECT_NO_THROW(Raycaster::checkSteps(camera(1000.f, 959.5f, 539.5f, 1920, 1080), TsdfVolume::kMaxResolution));
+    EXPECT_NO_THROW(Raycaster::checkSteps(camera(2000.f, 1919.5f, 1079.5f, 3840, 2160), 297));
+    EXPECT_THROW(Raycaster::checkSteps(camera(2000.f, 1919.5f, 1079.5f, 3840, 2160), 298), std::invalid_argument);
+    EXPECT_THROW(Raycaster::checkSteps(camera(10.f, 4.f, 3.f, 0, 6), 8), std::invalid_argument);
+}
+
 TEST(Raycaster, TerminatesForEveryRayDirection)
 {
     // Rays whose direction has only negative components never exceeded the upper volume bounds,

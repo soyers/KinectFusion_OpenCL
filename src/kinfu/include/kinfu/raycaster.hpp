@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string_view>
 
 #include <CL/opencl.hpp>
@@ -18,6 +19,17 @@ namespace kinfu {
 // thread-safe.
 class Raycaster {
 public:
+    // A raycast samples the TSDF at ceil(sqrt(3) resolution) + 1 steps along the ray of a pixel at
+    // most, the diagonal of the volume. kMaxSteps limits the steps of all pixels of a raycast and so
+    // the time of its dispatch, which no timeout can stop: on the integrated Radeon of a Ryzen 5 7430U,
+    // which is also the display GPU, a step takes 0.4 to 0.5 ns, so a raycast takes about 2 s at most.
+    static constexpr std::uint64_t kMaxSteps = std::uint64_t{1} << 32;
+
+    // Throws std::invalid_argument if a raycast of a volume of resolution into an image of the size of
+    // intrinsics could take more than kMaxSteps steps. Images of 1920 x 1080 pixels allow every
+    // resolution up to TsdfVolume::kMaxResolution, images of 3840 x 2160 pixels resolutions up to 297.
+    static void checkSteps(const Intrinsics& intrinsics, int resolution);
+
     // Builds the program of the kernel for device. extraOptions are appended to the build options
     // (e.g. -Werror).
     [[nodiscard]] static cl::Program buildProgram(const cl::Context& context, const cl::Device& device,
@@ -34,7 +46,8 @@ public:
     Raycaster& operator=(Raycaster&&) = default;
     ~Raycaster() = default;
 
-    // Predicts the surface of volume seen by the camera at the pose T_volume_camera
+    // Predicts the surface of volume seen by the camera at the pose T_volume_camera. Throws
+    // std::invalid_argument if the raycast could take more than kMaxSteps steps (see checkSteps).
     void raycast(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera);
 
     [[nodiscard]] const cl::Buffer& vertices() const { return vertices_; }
