@@ -46,7 +46,8 @@ public:
     ~TsdfVolume() = default;
 
     // Fuses a depth image in metres (NaN where invalid) and its colors (planar RGB in [0, 1]),
-    // seen by a camera with intrinsics at the pose T_volume_camera.
+    // seen by a camera with intrinsics at the pose T_volume_camera. Voxels less than 1 cm in front of
+    // the camera are not fused.
     void integrate(const cl::Buffer& depth, const cl::Buffer& colors, const Intrinsics& intrinsics,
                    const Eigen::Isometry3d& T_volume_camera);
 

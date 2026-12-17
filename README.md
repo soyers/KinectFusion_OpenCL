@@ -19,7 +19,8 @@ On Ubuntu 26.04 everything is installed by [ci/install-deps.sh](ci/install-deps.
 If your system does not provide OpenCV with the contrib modules, [setup_external.sh](setup_external.sh) builds a pinned OpenCV release into `libs/opencv`, which is then found automatically.
 
 ## Datasets
-The project reads the associated rgb and depth files of a sequence in the format of the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset), but it has the intrinsics of the fr1 camera built in, so only the fr1 sequences are supported.
+The project reads the associated rgb and depth files of a sequence in the format of the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset).
+The intrinsics of the depth camera default to those of the fr1 sequences; other cameras are given with `--fx`, `--fy`, `--cx`, `--cy` and `--depth-scale`.
 The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads a fr1 sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt` into its dataset folder.
 Without an argument it downloads [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz), other fr1 sequences are named as in the benchmark (fr2 and fr3 sequences are refused):
 
@@ -47,6 +48,8 @@ Without arguments, started from the repository root, the reconstruction runs on 
 
 - `--input <dir>` and `--filename <file>`: dataset folder and association file (relative to the dataset folder or absolute)
 - `--tracker gt`: use the ground truth poses of the dataset instead of tracking the camera with the ICP of OpenCV (`--tracker cpu`, the default); `--use-icp 0|1` is the older name of `--tracker gt|cpu`
+- `--fx`, `--fy`, `--cx`, `--cy`: the intrinsics of the depth camera in pixels, with the centre of the first pixel at 0 (default: the fr1 camera); `--depth-scale`: depth image units per metre (default: 5000)
+- `--depth-min`, `--depth-truncation`: measured depths outside (depth-min, depth-truncation] in metres are invalid (default: (0.01, 3])
 - `--headless`: do not open any windows, `--max-frames <n>`: stop after n frames
 - `--slices-dir <dir>`: where the TSDF slices are written at the end (default: `slices` in the working directory, an empty string disables them)
 - `--trajectory <file>`: write the estimated camera pose of every frame in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`)

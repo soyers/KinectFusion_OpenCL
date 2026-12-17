@@ -4,12 +4,14 @@
 // The ground truth poses are expressed in a world frame that is far away from the first
 // camera (like in the real TUM sequences), so the program must use poses relative to frame 0.
 //
-//   make_synthetic_tum <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]]
+//   make_synthetic_tum <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]
+//                                             [--depth-scale <units per metre>]]
 //
 // --untrackable-frame replaces frame i by a view from 0.6 m further back, a jump that the tracker
 // can not follow: cv::rgbd::ICPOdometry accepts at most 0.15 m between two frames, and no depth
 // agrees with the model prediction within its 0.07 m.
 // --resized-frame renders frame i with half the image size (and half the focal lengths).
+// --depth-scale writes the depth in other units than the 5000 per metre of the TUM sequences.
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +29,7 @@ int main(int argc, char* argv[])
     const int frames = argc > 2 ? std::atoi(argv[2]) : 6;
     int untrackableFrame = -1;
     int resizedFrame = -1;
+    float depthScale = 5000.f;
     bool valid = argc == 2 || (argc >= 3 && argc % 2 == 1);
     for (int i = 3; valid && i + 1 < argc; i += 2)
     {
@@ -35,14 +38,19 @@ int main(int argc, char* argv[])
             untrackableFrame = std::atoi(argv[i + 1]);
         else if (option == "--resized-frame")
             resizedFrame = std::atoi(argv[i + 1]);
+        else if (option == "--depth-scale")
+            depthScale = std::strtof(argv[i + 1], nullptr);
         else
             valid = false;
     }
     // Frame 0 is never tracked, it defines the origin and the image size
     const auto validFrame = [frames](int frame) { return frame == -1 || (frame >= 1 && frame < frames); };
-    if (!valid || !validFrame(untrackableFrame) || !validFrame(resizedFrame))
+    if (!valid || !validFrame(untrackableFrame) || !validFrame(resizedFrame) || !(depthScale > 0.f))
     {
-        std::cerr << "usage: " << argv[0] << " <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]]" << std::endl;
+        std::cerr << "usage: " << argv[0]
+                  << " <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]"
+                     " [--depth-scale <units per metre>]]"
+                  << std::endl;
         return 2;
     }
     const std::filesystem::path out(argv[1]);
@@ -69,13 +77,13 @@ int main(int argc, char* argv[])
         const synthetic::Intrinsics frameIntrinsics = i == resizedFrame ? intr.scaled(2) : intr;
         const synthetic::Rendering r = synthetic::render(scene, frameIntrinsics, poses[i], 4.f);
 
-        // TUM depth: 16 bit, 5000 units per meter, 0 = no measurement
+        // TUM depth: 16 bit, depthScale (in TUM 5000) units per meter, 0 = no measurement
         cv::Mat depth16(r.depth.size(), CV_16UC1);
         for (int v = 0; v < r.depth.rows; ++v)
             for (int u = 0; u < r.depth.cols; ++u)
             {
                 const float d = r.depth.at<float>(v, u);
-                depth16.at<uint16_t>(v, u) = std::isnan(d) ? 0 : cv::saturate_cast<uint16_t>(d * 5000.f + 0.5f);
+                depth16.at<uint16_t>(v, u) = std::isnan(d) ? 0 : cv::saturate_cast<uint16_t>(d * depthScale + 0.5f);
             }
         cv::Mat color8;
         r.color.convertTo(color8, CV_8UC3, 255.0);

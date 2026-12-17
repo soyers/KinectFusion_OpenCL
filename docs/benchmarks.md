@@ -25,17 +25,25 @@ of the sequences.
 
 ## Parameters
 
-`tools/benchmark.sh` passes all reconstruction parameters explicitly, so that a change of the
-defaults of the executable does not change the benchmark:
+`tools/benchmark.sh` passes the camera and all reconstruction parameters explicitly, so that a
+change of the defaults of the executable does not change the benchmark:
 
 | Parameter | Value |
 |-----------|-------|
+| `--fx`, `--fy`, `--cx`, `--cy` | 517.3, 516.5, 318.6, 255.3 pixels (the fr1 camera) |
+| `--depth-scale` | 5000 per m |
 | `--volume-res` | 256 voxels per side |
 | `--volume-size` | 3 m |
+| `--depth-min` | 0.01 m |
 | `--depth-truncation` | 3 m |
 | `--normal-deriv-trunc` | 0.3 m |
 | `--tsdf-max-trunc`, `--tsdf-min-trunc` | 0.03 m |
 | `--tsdf-max-weight` | 128 |
+
+`summary.txt` records them as `parameters.*`. The baselines of revision 879ee1c were recorded with
+an executable that had the fr1 camera, the depth scale and the minimum depth built in; their
+summaries list these values as parameters too, so that every run is compared with them on all
+parameters.
 
 The camera is tracked with ICP (`--use-icp 1`, the default) or follows the ground truth poses
 (`--use-icp 0`). The ground truth mode measures the reconstruction and its runtime without

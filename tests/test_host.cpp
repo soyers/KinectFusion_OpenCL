@@ -36,15 +36,22 @@ const float kNaN = std::numeric_limits<float>::quiet_NaN();
 
 // ------------------------------------------------------------------ depth images
 
-TEST(DepthImage, IsValidDepth)
+TEST(DepthRange, ContainsTheDepthsAboveItsMinimumUpToItsMaximum)
 {
-    EXPECT_TRUE(isValidDepth(1.f, 3.f));
-    EXPECT_TRUE(isValidDepth(3.f, 3.f));
-    EXPECT_FALSE(isValidDepth(0.01f, 3.f));
-    EXPECT_FALSE(isValidDepth(0.f, 3.f));
-    EXPECT_FALSE(isValidDepth(0.005f, 3.f));
-    EXPECT_FALSE(isValidDepth(3.5f, 3.f));
-    EXPECT_FALSE(isValidDepth(kNaN, 3.f));
+    const DepthRange range;
+    EXPECT_TRUE(range.contains(1.f));
+    EXPECT_TRUE(range.contains(3.f));
+    EXPECT_TRUE(range.contains(0.0101f));
+    EXPECT_FALSE(range.contains(0.01f));
+    EXPECT_FALSE(range.contains(0.f));
+    EXPECT_FALSE(range.contains(0.005f));
+    EXPECT_FALSE(range.contains(3.5f));
+    EXPECT_FALSE(range.contains(kNaN));
+
+    const DepthRange near{0.f, 0.5f};
+    EXPECT_TRUE(near.contains(0.001f));
+    EXPECT_FALSE(near.contains(0.f));
+    EXPECT_FALSE(near.contains(1.f));
 }
 
 TEST(DepthImage, MetricDepthIsNaNWhereTheDepthIsInvalid)
@@ -52,7 +59,7 @@ TEST(DepthImage, MetricDepthIsNaNWhereTheDepthIsInvalid)
     // 1 / 1024 m per unit, so that the depths are exact: no measurement, less than 1 cm, 1.5 m, 3 m
     // (the maximum) and just beyond
     const cv::Mat raw = (cv::Mat_<std::uint16_t>(1, 5) << 0, 10, 1536, 3072, 3073);
-    const cv::Mat depth = metricDepth(raw, 1024.f, 3.f);
+    const cv::Mat depth = metricDepth(raw, 1024.f, {.max = 3.f});
     ASSERT_EQ(depth.type(), CV_32FC1);
     ASSERT_EQ(depth.size(), raw.size());
     EXPECT_TRUE(std::isnan(depth.at<float>(0, 0)));
@@ -61,27 +68,29 @@ TEST(DepthImage, MetricDepthIsNaNWhereTheDepthIsInvalid)
     EXPECT_EQ(depth.at<float>(0, 3), 3.f);
     EXPECT_TRUE(std::isnan(depth.at<float>(0, 4)));
 
-    EXPECT_THROW((void)metricDepth(cv::Mat(2, 2, CV_32FC1), 1024.f, 3.f), std::invalid_argument);
+    EXPECT_TRUE(std::isnan(metricDepth(raw, 1024.f, {.min = 1.5f, .max = 3.f}).at<float>(0, 2)));
+
+    EXPECT_THROW((void)metricDepth(cv::Mat(2, 2, CV_32FC1), 1024.f, {}), std::invalid_argument);
 }
 
 // ------------------------------------------------------------------ model agreement
 
 TEST(ModelAgreement, ComparesTheValidMeasurementsWithThePrediction)
 {
-    // Invalid measurements (0, NaN, beyond the truncation) are ignored, measurements without a
-    // prediction only reduce the coverage
-    const cv::Mat measured = (cv::Mat_<float>(2, 3) << 1.f, 2.f, 0.f, kNaN, 3.5f, 2.5f);
-    const cv::Mat predicted = (cv::Mat_<float>(2, 3) << 1.5f, kNaN, 1.f, 1.f, 1.f, 2.25f);
-    const ModelAgreement agreement = modelAgreement(measured, predicted, 3.f);
+    // Invalid measurements (NaN) are ignored, measurements without a prediction only reduce the
+    // coverage
+    const cv::Mat measured = (cv::Mat_<float>(2, 3) << 1.f, 2.f, kNaN, kNaN, kNaN, 2.5f);
+    const cv::Mat predicted = (cv::Mat_<float>(2, 3) << 1.5f, kNaN, 1.f, kNaN, 1.f, 2.25f);
+    const ModelAgreement agreement = modelAgreement(measured, predicted);
     EXPECT_DOUBLE_EQ(agreement.coverage, 2.0 / 3.0);
     EXPECT_DOUBLE_EQ(agreement.meanAbsDepthDiff, (0.5 + 0.25) / 2.0);
 
     const cv::Mat unobserved(2, 3, CV_32FC1, cv::Scalar(kNaN));
-    const ModelAgreement none = modelAgreement(measured, unobserved, 3.f);
+    const ModelAgreement none = modelAgreement(measured, unobserved);
     EXPECT_EQ(none.coverage, 0.0);
     EXPECT_EQ(none.meanAbsDepthDiff, 0.0);
 
-    EXPECT_THROW(modelAgreement(measured, cv::Mat(3, 2, CV_32FC1), 3.f), std::invalid_argument);
+    EXPECT_THROW(modelAgreement(measured, cv::Mat(3, 2, CV_32FC1)), std::invalid_argument);
 }
 
 // ------------------------------------------------------------------ planar images
@@ -245,6 +254,14 @@ TEST_F(TumDatasetTest, RejectsMissingImagesAndFramesBeyondTheEnd)
     EXPECT_THROW((void)dataset.frame(3), std::out_of_range);
 }
 
+TEST_F(TumDatasetTest, TakesTheDepthScaleOfTheSequence)
+{
+    writeAssoc("1.0 0 0 0 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n");
+    EXPECT_EQ(TumDataset(dir, "assoc.txt", 1000.f).frame(0).view().depthScale, 1000.f);
+    EXPECT_THROW(TumDataset(dir, "assoc.txt", 0.f), std::invalid_argument);
+    EXPECT_THROW(TumDataset(dir, "assoc.txt", std::numeric_limits<float>::infinity()), std::invalid_argument);
+}
+
 TEST_F(TumDatasetTest, ReadsAbsoluteAssociationPath)
 {
     // Pinned frame sets are association files outside the dataset directory
@@ -330,19 +347,48 @@ TEST(Options, Defaults)
     const Options o = parseOptions({});
     EXPECT_EQ(o.input, "data/rgbd_dataset_freiburg1_xyz");
     EXPECT_EQ(o.associationFile, "rgbd_assoc_poses.txt");
+    // The camera of the fr1 sequences
+    EXPECT_EQ(o.camera.fx, 517.3f);
+    EXPECT_EQ(o.camera.fy, 516.5f);
+    EXPECT_EQ(o.camera.cx, 318.6f);
+    EXPECT_EQ(o.camera.cy, 255.3f);
+    EXPECT_EQ(o.camera.depthScale, 5000.f);
     EXPECT_EQ(o.tracker, Tracker::CpuIcp);
     EXPECT_EQ(o.settings.volume.resolution, 256);
     EXPECT_EQ(o.settings.volume.size, 3.f);
     EXPECT_EQ(o.settings.volume.maxTruncation, 0.03f);
     EXPECT_EQ(o.settings.volume.minTruncation, 0.03f);
     EXPECT_EQ(o.settings.volume.maxWeight, 128.f);
-    EXPECT_EQ(o.settings.depthMax, 3.f);
+    EXPECT_EQ(o.settings.depthRange.min, 0.01f);
+    EXPECT_EQ(o.settings.depthRange.max, 3.f);
     EXPECT_EQ(o.settings.normalDerivativeTruncation, 0.3f);
     EXPECT_FALSE(o.headless);
     EXPECT_EQ(o.maxFrames, 0u);
     EXPECT_EQ(o.slicesDir, "slices");
     EXPECT_TRUE(o.trajectory.empty());
     EXPECT_TRUE(o.openclDevice.empty());
+}
+
+TEST(Options, ParsesTheCamera)
+{
+    // fr3
+    const Options o = parseOptions({"--fx", "535.4", "--fy", "539.2", "--cx", "320.1", "--cy", "247.6",
+                                    "--depth-scale", "1000", "--depth-min", "0.4"});
+    EXPECT_EQ(o.camera.fx, 535.4f);
+    EXPECT_EQ(o.camera.fy, 539.2f);
+    EXPECT_EQ(o.camera.cx, 320.1f);
+    EXPECT_EQ(o.camera.cy, 247.6f);
+    EXPECT_EQ(o.camera.depthScale, 1000.f);
+    EXPECT_EQ(o.settings.depthRange.min, 0.4f);
+
+    // The intrinsics of the reconstruction, for the size of the images of the sequence
+    const Intrinsics intrinsics = o.camera.intrinsics(640, 480);
+    EXPECT_EQ(intrinsics.fx, 535.4f);
+    EXPECT_EQ(intrinsics.fy, 539.2f);
+    EXPECT_EQ(intrinsics.cx, 320.1f);
+    EXPECT_EQ(intrinsics.cy, 247.6f);
+    EXPECT_EQ(intrinsics.width, 640);
+    EXPECT_EQ(intrinsics.height, 480);
 }
 
 // Every option that tools/benchmark.sh and the end-to-end tests use
@@ -357,7 +403,7 @@ TEST(Options, ParsesOptions)
     EXPECT_EQ(o.associationFile, "other.txt");
     EXPECT_EQ(o.settings.volume.resolution, 64);
     EXPECT_EQ(o.settings.volume.size, 2.5f);
-    EXPECT_EQ(o.settings.depthMax, 4.f);
+    EXPECT_EQ(o.settings.depthRange.max, 4.f);
     EXPECT_EQ(o.settings.normalDerivativeTruncation, 0.2f);
     EXPECT_EQ(o.settings.volume.maxTruncation, 0.05f);
     EXPECT_EQ(o.settings.volume.minTruncation, 0.04f);
@@ -385,10 +431,11 @@ TEST(Options, HelpListsTheOptions)
     const std::variant<Options, HelpRequest> result = parse({"--volume-res", "0", "--help"});
     ASSERT_TRUE(std::holds_alternative<HelpRequest>(result));
     const std::string& help = std::get<HelpRequest>(result).text;
-    for (const char* option : {"--input", "--filename", "--tracker", "--use-icp", "--volume-res", "--volume-size",
-                               "--depth-truncation", "--normal-deriv-trunc", "--tsdf-max-trunc", "--tsdf-min-trunc",
-                               "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir", "--trajectory",
-                               "--opencl-device"})
+    for (const char* option :
+         {"--input", "--filename", "--fx", "--fy", "--cx", "--cy", "--depth-scale", "--tracker", "--use-icp",
+          "--volume-res", "--volume-size", "--depth-min", "--depth-truncation", "--normal-deriv-trunc",
+          "--tsdf-max-trunc", "--tsdf-min-trunc", "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir",
+          "--trajectory", "--opencl-device"})
         EXPECT_NE(help.find(option), std::string::npos) << option;
 }
 
@@ -397,14 +444,23 @@ TEST(Options, RejectsInvalidValuesNamingTheOption)
     EXPECT_EQ(parseError({"--volume-res", "0"}), "--volume-res must be in the range 1..1024");
     EXPECT_EQ(parseError({"--volume-res", "4096"}), "--volume-res must be in the range 1..1024");
     EXPECT_EQ(parseError({"--volume-size", "-1"}), "--volume-size must be positive");
-    EXPECT_EQ(parseError({"--depth-truncation", "nan"}), "--depth-truncation must be positive");
+    EXPECT_EQ(parseError({"--fx", "0"}), "--fx must be positive");
+    EXPECT_EQ(parseError({"--fy", "-500"}), "--fy must be positive");
+    EXPECT_EQ(parseError({"--cx", "nan"}), "--cx must be a finite number");
+    EXPECT_EQ(parseError({"--cy", "inf"}), "--cy must be a finite number");
+    EXPECT_EQ(parseError({"--depth-scale", "0"}), "--depth-scale must be positive");
+    EXPECT_EQ(parseError({"--depth-min", "-1"}), "--depth-min must not be negative");
+    EXPECT_EQ(parseError({"--depth-min", "inf"}), "--depth-min must be a finite number");
+    EXPECT_EQ(parseError({"--depth-truncation", "nan"}), "--depth-truncation must be a finite number");
+    EXPECT_EQ(parseError({"--depth-truncation", "inf"}), "--depth-truncation must be a finite number");
+    EXPECT_EQ(parseError({"--depth-min", "3"}), "--depth-truncation must be larger than --depth-min");
     EXPECT_EQ(parseError({"--normal-deriv-trunc", "0"}), "--normal-deriv-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-max-trunc", "0"}), "--tsdf-max-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-min-trunc", "0"}), "--tsdf-min-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-max-weight", "0"}), "--tsdf-max-weight must be positive");
     // Positive, but not a value that the reconstruction can use
-    for (const char* option : {"--volume-size", "--depth-truncation", "--normal-deriv-trunc", "--tsdf-max-trunc",
-                               "--tsdf-min-trunc", "--tsdf-max-weight"})
+    for (const char* option : {"--fx", "--fy", "--depth-scale", "--volume-size", "--normal-deriv-trunc",
+                               "--tsdf-max-trunc", "--tsdf-min-trunc", "--tsdf-max-weight"})
         EXPECT_EQ(parseError({option, "inf"}), std::string(option) + " must be a finite number");
     for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
              {"--unknown-option"}, {"--tracker", "orb"}, {"--max-frames", "-1"}, {"--volume-res", "many"}})
@@ -416,9 +472,10 @@ TEST(Options, DescribesEveryOption)
     const std::string description = describe(parseOptions({"--tracker", "gt", "--trajectory", "t.txt"}));
     EXPECT_NE(description.find("tracker: gt\n"), std::string::npos) << description;
     EXPECT_NE(description.find("trajectory: t.txt\n"), std::string::npos) << description;
-    for (const char* option : {"input", "filename", "volume-res", "volume-size", "depth-truncation",
-                               "normal-deriv-trunc", "tsdf-max-trunc", "tsdf-min-trunc", "tsdf-max-weight",
-                               "headless", "max-frames", "slices-dir", "opencl-device"})
+    for (const char* option :
+         {"input", "filename", "fx", "fy", "cx", "cy", "depth-scale", "volume-res", "volume-size", "depth-min",
+          "depth-truncation", "normal-deriv-trunc", "tsdf-max-trunc", "tsdf-min-trunc", "tsdf-max-weight", "headless",
+          "max-frames", "slices-dir", "opencl-device"})
         EXPECT_NE(description.find(std::string(option) + ": "), std::string::npos) << option;
 }
 

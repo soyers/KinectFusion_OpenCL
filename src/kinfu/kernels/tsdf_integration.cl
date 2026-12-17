@@ -25,7 +25,8 @@ __kernel void tsdf_integration(__global float* restrict values, __global float* 
 
     // Every test below also rejects NaN, which a pose that is not finite produces.
 
-    // Voxels behind or too close to the camera can not be observed
+    // Voxels behind the camera or less than 1 cm in front of it are not fused, whatever the depth range
+    // of the measurements: the projection divides by their depth
     if (!(vertex.z >= 0.01f))
         return;
 

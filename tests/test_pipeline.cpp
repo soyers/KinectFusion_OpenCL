@@ -37,10 +37,11 @@ Eigen::Isometry3d isometry(const Eigen::Matrix4f& pose)
     return Eigen::Isometry3d(pose.cast<double>());
 }
 
-// A frame as a sensor delivers it, 16-bit depth in units of 1 / kDepthScale m and 8-bit colors
+// A frame as a sensor delivers it, 16-bit depth in units of 1 / depthScale m and 8-bit colors
 struct SensorFrame {
     cv::Mat depth; // CV_16UC1
     cv::Mat bgr;   // CV_8UC3, empty without colors
+    float depthScale = kDepthScale;
 
     [[nodiscard]] DepthFrameView view() const
     {
@@ -48,7 +49,7 @@ struct SensorFrame {
         std::span<const std::uint8_t> colors;
         if (!bgr.empty())
             colors = {bgr.ptr<std::uint8_t>(), 3 * bgr.total()};
-        return {rawDepth, kDepthScale, colors, depth.cols, depth.rows};
+        return {rawDepth, depthScale, colors, depth.cols, depth.rows};
     }
 };
 
@@ -67,7 +68,7 @@ struct SceneFixture {
     synthetic::Scene scene = synthetic::defaultScene();
     synthetic::Intrinsics camera = synthetic::Intrinsics::tum().scaled(4);
     Intrinsics intrinsics = intrinsicsOf(camera);
-    Settings settings{.volume = {128, 2.f, 0.05f, 0.05f, 64.f}, .depthMax = 5.f, .normalDerivativeTruncation = 0.3f};
+    Settings settings{.volume = {128, 2.f, 0.05f, 0.05f, 64.f}, .depthRange = {.max = 5.f}};
 
     [[nodiscard]] float voxelSize() const
     {
@@ -104,7 +105,7 @@ Comparison compareWithGroundTruth(const SceneFixture& f, const Eigen::Matrix4f& 
 {
     const synthetic::Rendering truth = synthetic::render(f.scene, f.camera, T_volume_camera);
     // The normals of the true depth, as the pipeline computes them
-    InputFrame input = makeInputFrame(f.intrinsics, f.settings.depthMax);
+    InputFrame input = makeInputFrame(f.intrinsics, f.settings.depthRange);
     SurfaceMeasurement measurement = makeSurfaceMeasurement(f.intrinsics, f.settings.normalDerivativeTruncation);
     input.upload(sensorFrame(truth).view());
     measurement.compute(input.depth());
@@ -322,7 +323,7 @@ TEST(Pipeline, RejectsInvalidSettings)
 {
     const Intrinsics intrinsics{50.f, 40.f, 19.5f, 14.5f, 40, 30};
     EXPECT_THROW(makePipeline(intrinsics, Settings{.volume = {.resolution = 0}}), std::invalid_argument);
-    EXPECT_THROW(makePipeline(intrinsics, Settings{.depthMax = 0.f}), std::invalid_argument);
+    EXPECT_THROW(makePipeline(intrinsics, Settings{.depthRange = {.max = 0.f}}), std::invalid_argument);
     EXPECT_THROW(makePipeline(intrinsics, Settings{.normalDerivativeTruncation = -1.f}), std::invalid_argument);
     EXPECT_THROW(makePipeline({0.f, 40.f, 19.5f, 14.5f, 40, 30}, Settings{}), std::invalid_argument);
 }
@@ -331,18 +332,22 @@ TEST(Pipeline, RejectsInvalidSettings)
 // must be the depth that the pipeline fuses.
 TEST(MetricDepth, IsTheDepthOfThePipeline)
 {
-    // Every raw depth once
+    // Every raw depth once, in the units of the TUM sequences and in millimetres
     const Intrinsics intrinsics{200.f, 200.f, 127.5f, 127.5f, 256, 256};
-    SensorFrame frame{cv::Mat(256, 256, CV_16UC1), cv::Mat()};
-    for (int i = 0; i < 65536; ++i)
-        frame.depth.at<std::uint16_t>(i / 256, i % 256) = static_cast<std::uint16_t>(i);
-    const float depthMax = 4.f;
-    Pipeline pipeline = makePipeline(intrinsics, Settings{.volume = {.resolution = 32}, .depthMax = depthMax});
-    (void)pipeline.processFrame(frame.view());
+    const DepthRange depthRange{0.5f, 4.f};
+    for (const float depthScale : {kDepthScale, 1000.f}) {
+        SensorFrame frame{cv::Mat(256, 256, CV_16UC1), cv::Mat(), depthScale};
+        for (int i = 0; i < 65536; ++i)
+            frame.depth.at<std::uint16_t>(i / 256, i % 256) = static_cast<std::uint16_t>(i);
+        Pipeline pipeline =
+            makePipeline(intrinsics, Settings{.volume = {.resolution = 32}, .depthRange = depthRange});
+        (void)pipeline.processFrame(frame.view());
 
-    const cv::Mat hostDepth = app::metricDepth(frame.depth, kDepthScale, depthMax);
-    const std::vector<float> deviceDepth = gpu::download<float>(testQueue(), pipeline.measurement().depth);
-    EXPECT_TRUE(sameValues(std::vector<float>(hostDepth.begin<float>(), hostDepth.end<float>()), deviceDepth));
+        const cv::Mat hostDepth = app::metricDepth(frame.depth, depthScale, depthRange);
+        const std::vector<float> deviceDepth = gpu::download<float>(testQueue(), pipeline.measurement().depth);
+        EXPECT_TRUE(sameValues(std::vector<float>(hostDepth.begin<float>(), hostDepth.end<float>()), deviceDepth))
+            << depthScale;
+    }
 }
 
 } // namespace kinfu::test

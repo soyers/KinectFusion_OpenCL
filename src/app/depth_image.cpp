@@ -6,12 +6,7 @@
 
 namespace kinfu::app {
 
-bool isValidDepth(float depth, float depthMax)
-{
-    return depth > 0.01f && depth <= depthMax;
-}
-
-cv::Mat metricDepth(const cv::Mat& raw, float depthScale, float depthMax)
+cv::Mat metricDepth(const cv::Mat& raw, float depthScale, const DepthRange& depthRange)
 {
     if (raw.type() != CV_16UC1)
         throw std::invalid_argument("metricDepth: expected a CV_16UC1 depth image");
@@ -20,7 +15,7 @@ cv::Mat metricDepth(const cv::Mat& raw, float depthScale, float depthMax)
     for (int v = 0; v < raw.rows; ++v) {
         for (int u = 0; u < raw.cols; ++u) {
             const float metres = static_cast<float>(raw.at<std::uint16_t>(v, u)) * metresPerUnit;
-            depth.at<float>(v, u) = isValidDepth(metres, depthMax) ? metres : std::numeric_limits<float>::quiet_NaN();
+            depth.at<float>(v, u) = depthRange.contains(metres) ? metres : std::numeric_limits<float>::quiet_NaN();
         }
     }
     return depth;

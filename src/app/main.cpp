@@ -37,13 +37,6 @@
 namespace kinfu::app {
 namespace {
 
-// The camera of the fr1 sequences of the TUM RGB-D benchmark, the only ones supported (see
-// data/downloadFreiburg.py), for images of width x height pixels
-Intrinsics fr1Camera(int width, int height)
-{
-    return {517.3f, 516.5f, 318.6f, 255.3f, width, height};
-}
-
 // The device named by --opencl-device, otherwise by KINFU_OPENCL_DEVICE (see gpu::selectDevice)
 gpu::Device openclDevice(const std::string& name)
 {
@@ -78,9 +71,9 @@ HostModel download(const cl::CommandQueue& queue, const SurfaceMaps& model, cons
 
 // Prints how well the model predicted from the pose of a frame explains the depth measured in it, with
 // 8 significant digits, so that comparisons of runs are not limited by the printed precision
-void printModelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth, float depthMax)
+void printModelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth)
 {
-    const ModelAgreement agreement = modelAgreement(measuredDepth, predictedDepth, depthMax);
+    const ModelAgreement agreement = modelAgreement(measuredDepth, predictedDepth);
     std::ostringstream line;
     line << std::setprecision(8) << "Model agreement: coverage=" << agreement.coverage
          << " mean_abs_depth_diff=" << agreement.meanAbsDepthDiff;
@@ -98,7 +91,7 @@ try {
     std::cout << "Options:\n"
               << describe(options) << std::flush;
 
-    const TumDataset dataset(options.input, options.associationFile);
+    const TumDataset dataset(options.input, options.associationFile, options.camera.depthScale);
     if (dataset.size() == 0)
         throw std::runtime_error("The association file does not contain any frames");
     const std::size_t frameCount =
@@ -110,10 +103,10 @@ try {
 
     // The first frame tells the image size, and its ground truth pose is the origin of the others
     const TumFrame firstFrame = dataset.frame(0);
-    const Intrinsics intrinsics = fr1Camera(firstFrame.depth.cols, firstFrame.depth.rows);
+    const Intrinsics intrinsics = options.camera.intrinsics(firstFrame.depth.cols, firstFrame.depth.rows);
     const Settings& settings = options.settings;
     Pipeline pipeline(device, intrinsics, settings);
-    CameraTracker tracker(options.tracker, intrinsics, settings.depthMax, firstFrame.T_world_camera);
+    CameraTracker tracker(options.tracker, intrinsics, settings.depthRange.max, firstFrame.T_world_camera);
     std::optional<Viewer> viewer;
     if (!options.headless)
         viewer.emplace(intrinsics);
@@ -143,7 +136,7 @@ try {
                                      ": all frames of a sequence must have the same size");
 
         trackingTime.start();
-        const cv::Mat depth = metricDepth(frame.depth, frame.depthScale, settings.depthMax);
+        const cv::Mat depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
         const std::optional<Eigen::Isometry3d> T_camera0_camera =
             tracker.track(frame, depth, model.colors, model.depth);
         const double trackingMilliseconds = trackingTime.elapsedMilliseconds();
@@ -158,7 +151,7 @@ try {
                 T_volume_camera0 = result->T_volume_camera;
             T_volume_camera = result->T_volume_camera;
             model = download(queue, pipeline.model(), intrinsics);
-            printModelAgreement(depth, model.depth, settings.depthMax);
+            printModelAgreement(depth, model.depth);
         } else {
             // Fusing the frame at a wrong pose would corrupt the model. The model predicted from the
             // previous pose stays valid for tracking the next frame.

@@ -106,17 +106,19 @@ TEST(Components, NeedTheProgramsOfTheirKernels)
                                     camera(10.f, 4.f, 3.f, 8, 6), 0.3f),
                  gpu::Error);
     EXPECT_THROW(InputFrame(testContext(), testQueue(), openclEnvironment().programs.raycaster,
-                            camera(10.f, 4.f, 3.f, 8, 6), 3.f),
+                            camera(10.f, 4.f, 3.f, 8, 6), DepthRange{}),
                  gpu::Error);
 }
 
 TEST(Components, RejectInvalidSettings)
 {
     const Intrinsics valid = camera(10.f, 4.f, 3.f, 8, 6);
-    EXPECT_THROW(makeInputFrame(camera(10.f, 4.f, 3.f, 0, 6), 3.f), std::invalid_argument);
-    EXPECT_THROW(makeInputFrame(valid, 0.f), std::invalid_argument);
-    EXPECT_THROW(makeInputFrame(valid, kNaN), std::invalid_argument);
-    EXPECT_THROW(makeInputFrame(valid, kInfinity), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(camera(10.f, 4.f, 3.f, 0, 6), {}), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(valid, {.max = 0.f}), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(valid, {.max = kNaN}), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(valid, {.min = -0.1f}), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(valid, {.min = 3.f, .max = 3.f}), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(valid, {.max = kInfinity}), std::invalid_argument);
     EXPECT_THROW(makeSurfaceMeasurement(camera(0.f, 4.f, 3.f, 8, 6), 0.3f), std::invalid_argument);
     EXPECT_THROW(makeSurfaceMeasurement(valid, kNaN), std::invalid_argument);
     EXPECT_THROW(makeSurfaceMeasurement(valid, 0.f), std::invalid_argument);
@@ -157,7 +159,7 @@ TEST(Components, RejectImagesOfAnotherSize)
     const cl::Buffer colors = bufferOf(std::vector<float>(3 * 8 * 6, 0.5f));
     const cl::Buffer small = bufferOf(std::vector<float>(8 * 5, 1.f));
 
-    InputFrame input = makeInputFrame(intrinsics, 3.f);
+    InputFrame input = makeInputFrame(intrinsics, {});
     const std::vector<std::uint16_t> raw(8 * 6, 5000);
     const std::vector<std::uint8_t> bgr(3 * 8 * 6, 128);
     EXPECT_EQ(messageOf<std::invalid_argument>([&] { input.upload({raw, 5000.f, bgr, 6, 8}); }),
@@ -180,30 +182,33 @@ TEST(Components, RejectImagesOfAnotherSize)
 
 TEST(InputFrame, ConvertsRawDepthToMetresAndInvalidatesLikeIsValidDepth)
 {
-    // Not a multiple of the work-group size
+    // Not a multiple of the work-group size. 1024 units per metre rather than the 5000 of the TUM
+    // sequences, so that a conversion that ignores the scale of the frame fails, and the metres are
+    // exact.
     const int w = 8, h = 6;
-    const float depthTruncation = 3.f;
+    const float depthScale = 1024.f;
+    const DepthRange depthRange{10.f / depthScale, 3.f};
     std::vector<std::uint16_t> raw(w * h);
     for (size_t i = 0; i < raw.size(); ++i)
-        raw[i] = static_cast<std::uint16_t>(997 * i);   // up to 9.4 m
-    raw[1] = 50;      // 1 cm, too close
-    raw[2] = 51;
-    raw[3] = 15000;   // the truncation
-    raw[4] = 15001;   // beyond the truncation
+        raw[i] = static_cast<std::uint16_t>(997 * i); // up to 45.8 m
+    raw[1] = 10;   // the minimum, too close
+    raw[2] = 11;
+    raw[3] = 3072; // the truncation
+    raw[4] = 3073; // beyond the truncation
 
-    InputFrame input = makeInputFrame(camera(10.f, 4.f, 3.f, w, h), depthTruncation);
-    input.upload({raw, 5000.f, {}, w, h});
+    InputFrame input = makeInputFrame(camera(10.f, 4.f, 3.f, w, h), depthRange);
+    input.upload({raw, depthScale, {}, w, h});
     const std::vector<float> depth = downloaded(input.depth());
 
     EXPECT_TRUE(std::isnan(depth[0])) << "no measurement";
     EXPECT_TRUE(std::isnan(depth[1]));
-    EXPECT_FLOAT_EQ(depth[2], 0.0102f);
+    EXPECT_EQ(depth[2], 11.f / 1024.f);
     EXPECT_EQ(depth[3], 3.f);
     EXPECT_TRUE(std::isnan(depth[4]));
     // The same arithmetic as on the host, so that the conversion does not change the results
     for (size_t i = 0; i < raw.size(); ++i) {
-        const float metres = static_cast<float>(raw[i]) * (1.f / 5000.f);
-        if (metres > 0.01f && metres <= depthTruncation)
+        const float metres = static_cast<float>(raw[i]) * (1.f / depthScale);
+        if (depthRange.contains(metres))
             EXPECT_EQ(depth[i], metres) << i;
         else
             EXPECT_TRUE(std::isnan(depth[i])) << i;
@@ -221,7 +226,7 @@ TEST(InputFrame, ConvertsBgrToPlanarRgb)
         bgr[3 * i + 2] = static_cast<std::uint8_t>((7 * i) % 256); // red
     }
 
-    InputFrame input = makeInputFrame(camera(10.f, 8.f, 8.f, w, h), 3.f);
+    InputFrame input = makeInputFrame(camera(10.f, 8.f, 8.f, w, h), {});
     input.upload({std::vector<std::uint16_t>(w * h, 5000), 5000.f, bgr, w, h});
     const std::vector<float> colors = downloaded(input.colors());
 
@@ -239,7 +244,7 @@ TEST(InputFrame, AFrameWithoutColorsIsBlack)
 {
     const int w = 8, h = 6;
     const std::vector<std::uint16_t> raw(w * h, 5000);
-    InputFrame input = makeInputFrame(camera(10.f, 4.f, 3.f, w, h), 3.f);
+    InputFrame input = makeInputFrame(camera(10.f, 4.f, 3.f, w, h), {});
     input.upload({raw, 5000.f, std::vector<std::uint8_t>(3 * w * h, 200), w, h});
     input.upload({raw, 5000.f, {}, w, h});
     const std::vector<float> colors = downloaded(input.colors());

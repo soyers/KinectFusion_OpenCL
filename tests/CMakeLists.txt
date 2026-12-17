@@ -43,6 +43,9 @@ set_tests_properties(e2e.generate_untrackable_dataset PROPERTIES FIXTURES_SETUP 
 add_test(NAME e2e.generate_resized_dataset
          COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_resized 6 --resized-frame 3)
 set_tests_properties(e2e.generate_resized_dataset PROPERTIES FIXTURES_SETUP synthetic_tum_resized LABELS e2e)
+add_test(NAME e2e.generate_millimetre_dataset
+         COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_millimetres 6 --depth-scale 1000)
+set_tests_properties(e2e.generate_millimetre_dataset PROPERTIES FIXTURES_SETUP synthetic_tum_millimetres LABELS e2e)
 
 # A sanitizer report fails a test through the exit code, which CTest ignores for tests with a
 # PASS_REGULAR_EXPRESSION, so the tests below fail on the report itself.
@@ -71,11 +74,12 @@ set_tests_properties(e2e.unknown_device_fails PROPERTIES
 #   add_e2e_test(<name> DATASET <dataset> USE_ICP 0|1 MAX_ATE <ATE RMSE limit in m>
 #                MAX_RPE_TRANSLATION <RPE (1 frame) translation RMSE limit in m>
 #                MAX_RPE_ROTATION <RPE (1 frame) rotation RMSE limit in degrees>
-#                [TRACKING_FAILURES <frames whose tracking must fail>...] [GOLDEN])
-# GOLDEN compares the outputs with the golden outputs in golden/<name>.
+#                [TRACKING_FAILURES <frames whose tracking must fail>...] [OPTIONS <options>...] [GOLDEN])
+# OPTIONS are passed to the executable in addition to those of run_e2e.cmake. GOLDEN compares the
+# outputs with the golden outputs in golden/<name>.
 function(add_e2e_test name)
     cmake_parse_arguments(PARSE_ARGV 1 arg "GOLDEN" "DATASET;USE_ICP;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION"
-                          "TRACKING_FAILURES")
+                          "TRACKING_FAILURES;OPTIONS")
     set(golden "")
     if(arg_GOLDEN)
         set(golden -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden> -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden/${name})
@@ -95,6 +99,7 @@ function(add_e2e_test name)
             -DMAX_RPE_TRANSLATION=${arg_MAX_RPE_TRANSLATION}
             -DMAX_RPE_ROTATION=${arg_MAX_RPE_ROTATION}
             "-DTRACKING_FAILURES=${arg_TRACKING_FAILURES}"
+            "-DOPTIONS=${arg_OPTIONS}"
             ${golden}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
     set_tests_properties(e2e.${name} PROPERTIES FIXTURES_REQUIRED ${arg_DATASET} TIMEOUT 600 LABELS e2e)
@@ -110,6 +115,14 @@ add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATIO
 # A frame whose tracking fails must not be fused, the following frames are tracked as before
 add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1
              MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 TRACKING_FAILURES 3)
+# The depth scale reaches the upload of the frames and the depth that the model agreement and the
+# ICP read: with another one, the scene would be scaled and the model would not agree with the
+# ground truth poses. On the sequence with depths in millimetres the ICP tracks with an ATE of
+# 5.6e-5 m and an RPE of 8.8e-5 m and 0.054 degrees.
+add_e2e_test(groundtruth_depth_scale DATASET synthetic_tum_millimetres USE_ICP 0
+             MAX_ATE 1e-9 MAX_RPE_TRANSLATION 1e-9 MAX_RPE_ROTATION 1e-7 OPTIONS --depth-scale 1000)
+add_e2e_test(icp_depth_scale DATASET synthetic_tum_millimetres USE_ICP 1
+             MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 OPTIONS --depth-scale 1000)
 
 # The pipeline is set up for the image size of the first frame. A frame of another size stops the
 # run in both modes; the ICP of OpenCV must not count it as a tracking failure.

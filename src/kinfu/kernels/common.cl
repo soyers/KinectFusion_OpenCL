@@ -64,10 +64,10 @@ inline float2 projectPoint(const float3 vert, const Matrix4 k)
     return (float2)(tmp.x / tmp.z, tmp.y / tmp.z);
 }
 
-// Measured depths up to and including depthTrunc are valid, NaN and depths of 1 cm or less are not
-inline bool isValidDepth(const float v, const float depthTrunc)
+// Measured depths in (depthMin, depthMax] are valid, NaN is not (see DepthRange)
+inline bool isValidDepth(const float v, const float depthMin, const float depthMax)
 {
-    return v > 0.01f && v <= depthTrunc;
+    return v > depthMin && v <= depthMax;
 }
 
 // World coordinates of a point in voxel coordinates

@@ -7,13 +7,28 @@
 #include "kinfu/pipeline.hpp"
 
 #include "camera_tracker.hpp"
+#include "tum_dataset.hpp"
 
 namespace kinfu::app {
+
+// The camera of the sequence, by default the camera of the fr1 sequences of the TUM RGB-D benchmark.
+// The size of the images comes from the sequence.
+struct Camera {
+    float fx = 517.3f; // see Intrinsics
+    float fy = 516.5f;
+    float cx = 318.6f;
+    float cy = 255.3f;
+    float depthScale = TumDataset::kDepthScale; // raw depth units per metre
+
+    // The intrinsics of the camera for its images of width x height pixels
+    [[nodiscard]] Intrinsics intrinsics(int width, int height) const { return {fx, fy, cx, cy, width, height}; }
+};
 
 // The options of the executable, with their defaults
 struct Options {
     std::string input = "data/rgbd_dataset_freiburg1_xyz"; // folder of the sequence
     std::string associationFile = "rgbd_assoc_poses.txt";  // relative to input or absolute
+    Camera camera;
     Tracker tracker = Tracker::CpuIcp;
     Settings settings;
     bool headless = false;            // no windows

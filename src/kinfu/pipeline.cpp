@@ -49,7 +49,7 @@ Pipeline::Pipeline(const gpu::Device& device, const Programs& programs, const In
                    const Settings& settings)
     : queue_(device.queue()),
       intrinsics_(intrinsics),
-      input_(device.context(), queue_, programs.inputFrame, intrinsics, settings.depthMax),
+      input_(device.context(), queue_, programs.inputFrame, intrinsics, settings.depthRange),
       surface_(device.context(), queue_, programs.surfaceMeasurement, intrinsics, settings.normalDerivativeTruncation),
       volume_(device.context(), queue_, programs.tsdfVolume, settings.volume),
       raycaster_(device.context(), queue_, programs.raycaster, intrinsics),

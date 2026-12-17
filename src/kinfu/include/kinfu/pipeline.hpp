@@ -6,6 +6,7 @@
 #include <CL/opencl.hpp>
 #include <Eigen/Geometry>
 
+#include "kinfu/depth_range.hpp"
 #include "kinfu/gpu/device.hpp"
 #include "kinfu/gpu/stopwatch.hpp"
 #include "kinfu/input_frame.hpp"
@@ -20,7 +21,7 @@ namespace kinfu {
 // The parameters of the reconstruction. The defaults suit the Kinect of the TUM RGB-D benchmark.
 struct Settings {
     TsdfSettings volume{};
-    float depthMax = 3.f;                    // [m], larger measured depths are invalid
+    DepthRange depthRange{};                 // of the measured depths that are used
     float normalDerivativeTruncation = 0.3f; // [m], see SurfaceMeasurement
 };
 

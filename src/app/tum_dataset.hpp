@@ -32,12 +32,14 @@ struct TumFrame {
 // as written by data/downloadFreiburg.py, with the files relative to the folder of the sequence.
 class TumDataset {
 public:
-    // Raw depth units per metre of the depth images
+    // Raw depth units per metre of the depth images of the benchmark
     static constexpr float kDepthScale = 5000.f;
 
-    // Reads the association file, relative to folder unless it is absolute. Throws std::runtime_error
-    // if it cannot be read or a line is malformed.
-    TumDataset(const std::filesystem::path& folder, const std::filesystem::path& associationFile);
+    // Reads the association file, relative to folder unless it is absolute, of a sequence whose depth
+    // images have depthScale units per metre. Throws std::runtime_error if it cannot be read or a line
+    // is malformed and std::invalid_argument if depthScale is not positive.
+    TumDataset(const std::filesystem::path& folder, const std::filesystem::path& associationFile,
+               float depthScale = kDepthScale);
 
     [[nodiscard]] std::size_t size() const { return entries_.size(); }
 
@@ -55,6 +57,7 @@ private:
     };
 
     std::filesystem::path folder_;
+    float depthScale_;
     std::vector<Entry> entries_;
 };
 

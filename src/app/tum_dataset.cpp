@@ -68,9 +68,12 @@ DepthFrameView TumFrame::view() const
     return {rawDepth, depthScale, colors, depth.cols, depth.rows};
 }
 
-TumDataset::TumDataset(const std::filesystem::path& folder, const std::filesystem::path& associationFile)
-    : folder_(folder)
+TumDataset::TumDataset(const std::filesystem::path& folder, const std::filesystem::path& associationFile,
+                       float depthScale)
+    : folder_(folder), depthScale_(depthScale)
 {
+    if (!(depthScale > 0.f && std::isfinite(depthScale)))
+        throw std::invalid_argument("TumDataset: the depth scale must be positive and finite");
     const std::filesystem::path path = folder / associationFile;
     std::ifstream file(path);
     if (!file.is_open())
@@ -116,7 +119,7 @@ TumFrame TumDataset::frame(std::size_t index) const
         throw std::runtime_error("The color image " + colorPath.string() + " and the depth image " +
                                  depthPath.string() + " differ in size");
 
-    return {entry.depthTimestamp, std::move(depth), std::move(bgr), kDepthScale, entry.T_world_camera};
+    return {entry.depthTimestamp, std::move(depth), std::move(bgr), depthScale_, entry.T_world_camera};
 }
 
 } // namespace kinfu::app

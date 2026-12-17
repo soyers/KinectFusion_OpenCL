@@ -1,7 +1,8 @@
 // Raw sensor depth to metres, depth = raw * metresPerUnit (raw 0: no measurement). Invalid depths
 // (see isValidDepth) become NaN.
 __kernel void depth_from_raw(__global const ushort* restrict raw, __global float* restrict depth,
-                             const float metresPerUnit, const float depthTrunc, const uint w, const uint h)
+                             const float metresPerUnit, const float depthMin, const float depthMax, const uint w,
+                             const uint h)
 {
     const uint x = (uint)get_global_id(0);
     const uint y = (uint)get_global_id(1);
@@ -10,7 +11,7 @@ __kernel void depth_from_raw(__global const ushort* restrict raw, __global float
 
     const uint i = x + w * y;
     const float metres = (float)raw[i] * metresPerUnit;
-    depth[i] = isValidDepth(metres, depthTrunc) ? metres : NAN;
+    depth[i] = isValidDepth(metres, depthMin, depthMax) ? metres : NAN;
 }
 
 // 8-bit colors, blue, green and red byte of each pixel, to planar RGB in [0, 1]

@@ -16,11 +16,11 @@
 namespace kinfu {
 namespace {
 
-float validatedTruncation(float depthTruncation)
+const DepthRange& validated(const DepthRange& depthRange)
 {
-    if (!(depthTruncation > 0.f && std::isfinite(depthTruncation)))
-        throw std::invalid_argument("InputFrame: the depth truncation must be positive and finite");
-    return depthTruncation;
+    if (!(depthRange.min >= 0.f) || !(depthRange.max > depthRange.min) || !std::isfinite(depthRange.max))
+        throw std::invalid_argument("InputFrame: the depth range must satisfy 0 <= min < max, max finite");
+    return depthRange;
 }
 
 } // namespace
@@ -33,10 +33,10 @@ cl::Program InputFrame::buildProgram(const cl::Context& context, const cl::Devic
 }
 
 InputFrame::InputFrame(const cl::Context& context, cl::CommandQueue queue, const cl::Program& program,
-                       const Intrinsics& intrinsics, float depthTruncation)
+                       const Intrinsics& intrinsics, const DepthRange& depthRange)
 try : queue_(std::move(queue)),
       intrinsics_(validated(intrinsics)),
-      depthTruncation_(validatedTruncation(depthTruncation)),
+      depthRange_(validated(depthRange)),
       depthFromRaw_(program, "depth_from_raw"),
       colorsFromBgr_(program, "colors_from_bgr"),
       rawDepth_(gpu::createBuffer(context, CL_MEM_READ_ONLY, sizeof(std::uint16_t) * pixelCount(intrinsics),
@@ -71,7 +71,7 @@ void InputFrame::upload(const DepthFrameView& frame)
     const auto height = static_cast<cl_uint>(intrinsics_.height);
     try {
         depthFromRaw_(gpu::overGrid(queue_, intrinsics_.width, intrinsics_.height), rawDepth_, depth_,
-                      1.f / frame.depthScale, depthTruncation_, width, height);
+                      1.f / frame.depthScale, depthRange_.min, depthRange_.max, width, height);
         if (frame.bgr.empty())
             queue_.enqueueFillBuffer(colors_, 0.f, 0, 3 * sizeof(float) * pixels);
         else

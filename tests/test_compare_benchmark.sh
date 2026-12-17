@@ -232,6 +232,11 @@ check wrong_mode 2 "" "is not a run with parameters.use_icp 0" --rules groundtru
 copy_run "$work/icp" "$work/other_frame_set"
 set_summary "$work/other_frame_set" frame_set.cksum 1
 check other_frame_set 2 "" "the runs differ in frame_set.cksum" --rules xyz "$work/icp" "$work/other_frame_set"
+# A parameter that only one of the runs records
+copy_run "$work/icp" "$work/extra_parameter"
+echo "parameters.depth_scale 5000" >> "$work/extra_parameter/summary.txt"
+check extra_parameter 2 "" "the runs differ in parameters.depth_scale: '' and '5000'" --rules xyz "$work/icp" "$work/extra_parameter"
+check missing_parameter 2 "" "the runs differ in parameters.depth_scale: '5000' and ''" --rules xyz "$work/extra_parameter" "$work/icp"
 copy_run "$work/icp" "$work/missing_pose"
 awk '/^#/ || ++n < 600 { print }' "$work/icp/trajectory.txt" > "$work/missing_pose/trajectory.txt"
 check missing_pose 2 "" "does not have one pose for each of the 600 frames" --rules xyz "$work/icp" "$work/missing_pose"

@@ -4,11 +4,9 @@
 #include <cstddef>
 #include <stdexcept>
 
-#include "depth_image.hpp"
-
 namespace kinfu::app {
 
-ModelAgreement modelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth, float depthTruncation)
+ModelAgreement modelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth)
 {
     if (measuredDepth.type() != CV_32FC1 || predictedDepth.type() != CV_32FC1 ||
         measuredDepth.size() != predictedDepth.size())
@@ -20,7 +18,7 @@ ModelAgreement modelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predi
     for (int v = 0; v < measuredDepth.rows; ++v) {
         for (int u = 0; u < measuredDepth.cols; ++u) {
             const float d = measuredDepth.at<float>(v, u);
-            if (!isValidDepth(d, depthTruncation))
+            if (std::isnan(d))
                 continue;
             ++validMeasurements;
             const float r = predictedDepth.at<float>(v, u);

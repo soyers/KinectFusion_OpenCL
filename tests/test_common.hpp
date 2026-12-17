@@ -54,9 +54,9 @@ inline const cl::CommandQueue& testQueue()
     return openclEnvironment().device.queue();
 }
 
-inline InputFrame makeInputFrame(const Intrinsics& intrinsics, float depthTruncation)
+inline InputFrame makeInputFrame(const Intrinsics& intrinsics, const DepthRange& depthRange)
 {
-    return {testContext(), testQueue(), openclEnvironment().programs.inputFrame, intrinsics, depthTruncation};
+    return {testContext(), testQueue(), openclEnvironment().programs.inputFrame, intrinsics, depthRange};
 }
 
 inline SurfaceMeasurement makeSurfaceMeasurement(const Intrinsics& intrinsics, float derivativeTruncation)

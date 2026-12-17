@@ -10,7 +10,8 @@
 #   cmake -DEXE=... -DEVALUATE=<kinfu_evaluate_trajectory> -DDATASET=... -DUSE_ICP=0|1
 #         -DVOLUME_RES=... -DVOLUME_SIZE=... -DOUTPUT_DIR=... -DMIN_COVERAGE=... -DMAX_DEPTH_DIFF=...
 #         -DMAX_ATE=... -DMAX_RPE_TRANSLATION=... -DMAX_RPE_ROTATION=... [-DTRACKING_FAILURES=<frame>;...]
-#         [-DCOMPARE_GOLDEN=<compare_golden> -DGOLDEN_DIR=...] -P run_e2e.cmake
+#         [-DOPTIONS=<further options of kinect_fusion>;...] [-DCOMPARE_GOLDEN=<compare_golden> -DGOLDEN_DIR=...]
+#         -P run_e2e.cmake
 foreach(var EXE EVALUATE DATASET USE_ICP VOLUME_RES VOLUME_SIZE OUTPUT_DIR MIN_COVERAGE MAX_DEPTH_DIFF MAX_ATE
             MAX_RPE_TRANSLATION MAX_RPE_ROTATION)
     if(NOT DEFINED ${var})
@@ -26,7 +27,7 @@ set(trajectory ${OUTPUT_DIR}/trajectory.txt)
 execute_process(
     COMMAND ${EXE} --headless --input ${DATASET} --use-icp ${USE_ICP}
             --volume-res ${VOLUME_RES} --volume-size ${VOLUME_SIZE} --tsdf-max-trunc 0.05 --tsdf-min-trunc 0.05
-            --slices-dir ${OUTPUT_DIR}/slices --trajectory ${trajectory}
+            --slices-dir ${OUTPUT_DIR}/slices --trajectory ${trajectory} ${OPTIONS}
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output

@@ -104,9 +104,16 @@ case "$frame_set" in
 esac
 mkdir -p "$output"
 
-# The parameters are passed explicitly, so that changed defaults do not change the benchmark
+# The parameters are passed explicitly, so that changed defaults do not change the benchmark.
+# The camera is that of the fr1 sequences of the frame sets.
+fx=517.3
+fy=516.5
+cx=318.6
+cy=255.3
+depth_scale=5000
 volume_res=256
 volume_size=3
+depth_min=0.01
 depth_truncation=3
 normal_deriv_trunc=0.3
 tsdf_max_trunc=0.03
@@ -115,7 +122,8 @@ tsdf_max_weight=128
 
 echo "Running $executable on $frame_set" >&2
 if ! "$executable" --headless --input "$dataset" --filename "$frame_set_path" --use-icp "$use_icp" \
-        --max-frames "$max_frames" --volume-res "$volume_res" --volume-size "$volume_size" \
+        --max-frames "$max_frames" --fx "$fx" --fy "$fy" --cx "$cx" --cy "$cy" --depth-scale "$depth_scale" \
+        --volume-res "$volume_res" --volume-size "$volume_size" --depth-min "$depth_min" \
         --depth-truncation "$depth_truncation" --normal-deriv-trunc "$normal_deriv_trunc" \
         --tsdf-max-trunc "$tsdf_max_trunc" --tsdf-min-trunc "$tsdf_min_trunc" \
         --tsdf-max-weight "$tsdf_max_weight" --slices-dir "" --trajectory "$output/trajectory.txt" \
@@ -182,8 +190,14 @@ log_value() {
     echo "opencl.driver_version $(log_value 'OpenCL driver version')"
     echo "parameters.use_icp $use_icp"
     echo "parameters.max_frames $max_frames"
+    echo "parameters.fx $fx"
+    echo "parameters.fy $fy"
+    echo "parameters.cx $cx"
+    echo "parameters.cy $cy"
+    echo "parameters.depth_scale $depth_scale"
     echo "parameters.volume_res $volume_res"
     echo "parameters.volume_size_m $volume_size"
+    echo "parameters.depth_min_m $depth_min"
     echo "parameters.depth_truncation_m $depth_truncation"
     echo "parameters.normal_deriv_trunc_m $normal_deriv_trunc"
     echo "parameters.tsdf_max_trunc_m $tsdf_max_trunc"

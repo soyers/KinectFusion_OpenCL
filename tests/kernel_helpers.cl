@@ -3,10 +3,11 @@
 // raycast_volume.cl in front.
 // Points, directions and pixels are stored as consecutive components (vload3, vstore2).
 
-__kernel void is_valid_depth(__global const float* depths, const float depthTrunc, __global float* valid)
+__kernel void is_valid_depth(__global const float* depths, const float depthMin, const float depthMax,
+                             __global float* valid)
 {
     const int i = (int)get_global_id(0);
-    valid[i] = isValidDepth(depths[i], depthTrunc) ? 1.f : 0.f;
+    valid[i] = isValidDepth(depths[i], depthMin, depthMax) ? 1.f : 0.f;
 }
 
 __kernel void truncate_derivative(__global const float* derivatives, const float threshold, __global float* truncated)

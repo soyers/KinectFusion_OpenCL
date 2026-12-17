@@ -12,6 +12,7 @@
 #include "embedded_kernels.hpp"
 #include "gpu/kernel_arguments.hpp"
 #include "gpu/program.hpp"
+#include "kinfu/depth_range.hpp"
 #include "kinfu/gpu/buffer.hpp"
 #include "test_common.hpp"
 
@@ -52,10 +53,17 @@ std::vector<float> evaluate(const char* kernelName, std::vector<float> inputs, s
 
 TEST(KernelHelpers, IsValidDepth)
 {
-    // Depths up to and including the truncation are valid, depths of 1 cm or less are not
-    const std::vector<float> valid =
-        evaluate("is_valid_depth", {1.f, 3.f, 0.0101f, 0.01f, 0.f, -1.f, 3.0001f, kNaN}, 1, 1, 3.f);
-    EXPECT_EQ(valid, (std::vector<float>{1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 0.f, 0.f}));
+    // Depths above the minimum up to and including the maximum are valid, like DepthRange::contains
+    const std::vector<float> depths{1.f, 3.f, 0.0101f, 0.01f, 0.f, -1.f, 3.0001f, kNaN};
+    EXPECT_EQ(evaluate("is_valid_depth", depths, 1, 1, 0.01f, 3.f),
+              (std::vector<float>{1.f, 1.f, 1.f, 0.f, 0.f, 0.f, 0.f, 0.f}));
+    EXPECT_EQ(evaluate("is_valid_depth", depths, 1, 1, 0.f, 1.f),
+              (std::vector<float>{1.f, 0.f, 1.f, 1.f, 0.f, 0.f, 0.f, 0.f}));
+    for (const float depth : depths) {
+        const DepthRange range{0.01f, 3.f};
+        EXPECT_EQ(evaluate("is_valid_depth", {depth}, 1, 1, range.min, range.max)[0], range.contains(depth) ? 1.f : 0.f)
+            << depth;
+    }
 }
 
 TEST(KernelHelpers, TruncateDerivativeKeepsSign)
