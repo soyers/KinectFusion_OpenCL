@@ -32,7 +32,7 @@ The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads the [fr1/xy
 The kernels are loaded from `src/cl` of the source tree, so the program can be started from any directory (set `KINFU_KERNEL_DIR` to use a different location).
 Without arguments the reconstruction runs on the downloaded fr1/xyz sequence. `--help` lists all options, for example:
 
-- `--input <dir>` and `--filename <file>`: dataset folder and association file
+- `--input <dir>` and `--filename <file>`: dataset folder and association file (relative to the dataset folder or absolute)
 - `--use-icp 0`: use the ground truth poses of the dataset instead of ICP tracking
 - `--headless`: do not open any windows, `--max-frames <n>`: stop after n frames
 - `--slices-dir <dir>`: where the TSDF slices are written at the end (empty string disables them)

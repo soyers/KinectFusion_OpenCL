@@ -255,6 +255,17 @@ TEST_F(TumReaderTest, RejectsInvalidAccess)
     EXPECT_THROW(reader.fetchData(3), std::out_of_range);    // out of range
 }
 
+TEST_F(TumReaderTest, ReadsAbsoluteAssociationPath)
+{
+    // Pinned frame sets are association files outside the dataset directory
+    fs::create_directories(dir / "frame_sets");
+    std::ofstream(dir / "frame_sets/assoc.txt") << "1.0 0 0 0 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n";
+
+    rgbdBenchTUM reader(dir.string(), (dir / "frame_sets/assoc.txt").string());
+    ASSERT_EQ(reader.size(), 1u);
+    EXPECT_TRUE(reader.fetchData(0));
+}
+
 TEST(TumReader, MissingAssociationFileThrows)
 {
     EXPECT_THROW(rgbdBenchTUM("/nonexistent/dir", "assoc.txt"), std::runtime_error);
