@@ -1,12 +1,13 @@
 #!/bin/sh
-# Configures, builds and runs the test suite. Used by CI and for local container runs.
-#   BUILD_DIR  build directory (default: build)
-#   JOBS       parallel build jobs (default: 2)
+# Configures, builds and runs the test suite with a preset from CMakePresets.json.
+# Used by CI and for local container runs.
+#   ci/build-and-test.sh [PRESET]   preset name (default: release)
+#   JOBS                            parallel build jobs (default: 2)
 set -eu
 
-BUILD_DIR="${BUILD_DIR:-build}"
+PRESET="${1:-release}"
 JOBS="${JOBS:-2}"
 
-cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release -DKINFU_BUILD_TESTS=ON
-cmake --build "$BUILD_DIR" --parallel "$JOBS"
-ctest --test-dir "$BUILD_DIR" --output-on-failure --parallel 1
+cmake --preset "$PRESET"
+cmake --build --preset "$PRESET" --parallel "$JOBS"
+ctest --preset "$PRESET" --parallel 1

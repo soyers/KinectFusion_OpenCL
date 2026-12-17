@@ -126,6 +126,11 @@ change_agreement() {
     mv "$1/frames.tmp" "$1/frames.csv"
 }
 
+# Runs compare_benchmark.sh with the given arguments, with the build directory under test
+run_compare() {
+    sh "$compare" --build-dir "$build_dir" --data-dir "$work/data" "$@"
+}
+
 errors=0
 # Runs compare_benchmark.sh with the given arguments and checks its exit code, the rules it
 # reports as failed (in the order of the output) and, unless empty, a text of its output.
@@ -134,7 +139,7 @@ check() {
     name=$1 code=$2 rules=$3 text=$4
     shift 4
     status=0
-    sh "$compare" --build-dir "$build_dir" --data-dir "$work/data" "$@" > "$work/$name.out" 2>&1 || status=$?
+    run_compare "$@" > "$work/$name.out" 2>&1 || status=$?
     failed=$(sed -n 's/^FAIL \([^:]*\):.*/\1/p' "$work/$name.out" | tr '\n' ' ' | sed 's/ $//')
     if [ "$status" -ne "$code" ] || [ "$failed" != "$rules" ] || { [ -n "$text" ] && ! grep -q -F -- "$text" "$work/$name.out"; }; then
         echo "FAILED $name: exit code $status, failed rules [$failed]; expected $code, [$rules]${text:+ and the text '$text'}"
@@ -230,6 +235,18 @@ check other_frame_set 2 "" "the runs differ in frame_set.cksum" --rules xyz "$wo
 copy_run "$work/icp" "$work/missing_pose"
 awk '/^#/ || ++n < 600 { print }' "$work/icp/trajectory.txt" > "$work/missing_pose/trajectory.txt"
 check missing_pose 2 "" "does not have one pose for each of the 600 frames" --rules xyz "$work/icp" "$work/missing_pose"
+
+# Without --build-dir, kinfu_evaluate_trajectory is taken from build/release of the working
+# directory, the build directory of the release preset
+mkdir -p "$work/default_build_dir/build/release/tools"
+evaluate=$(cd "$build_dir/tools" && pwd)/kinfu_evaluate_trajectory
+run_compare() {
+    (cd "$work/default_build_dir" && sh "$compare" --data-dir "$work/data" "$@")
+}
+check default_build_dir_missing 2 "" "build/release/tools/kinfu_evaluate_trajectory not found" \
+    --rules xyz "$work/icp" "$work/icp_copy"
+ln -s "$evaluate" "$work/default_build_dir/build/release/tools/kinfu_evaluate_trajectory"
+check default_build_dir 0 "" "RESULT PASS" --rules xyz "$work/icp" "$work/icp_copy"
 
 if [ "$errors" -ne 0 ]; then
     echo "$errors checks failed"

@@ -23,7 +23,8 @@
 #                                 they must end before the first loss event of the baseline
 #   --data-dir <dir>              directory of the extracted sequences: the ground truth is read
 #                                 from <dir>/<dataset of summary.txt>/groundtruth.txt (default: data)
-#   --build-dir <dir>             build directory of kinfu_evaluate_trajectory (default: build)
+#   --build-dir <dir>             build directory of kinfu_evaluate_trajectory (default:
+#                                 build/release, that of the release preset)
 #
 # Only trajectory.txt, frames.csv and summary.txt of the runs are read, the model agreement in
 # any number format. The exit code is 0 if every rule passes, 1 if a rule fails and 2 for
@@ -65,7 +66,7 @@ DEPTH_TOLERANCE_M=5e-4
 rules=
 prefix=130
 data_dir=data
-build_dir=build
+build_dir=build/release
 while [ $# -gt 0 ]; do
     case "$1" in
         --rules) need_value "$@"; rules=$2; shift 2 ;;

@@ -1,7 +1,8 @@
-# Build:  cmake -S . -B build && cmake --build build
-# Test:   ctest --test-dir build --output-on-failure
+# Build:  cmake --preset release && cmake --build --preset release
+# Test:   ctest --preset release
+# CMakePresets.json defines the other configurations (debug, asan-ubsan, clang-release).
 # A custom OpenCV installation can be selected with -DOpenCV_DIR=<path to OpenCVConfig.cmake>
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.25)
 
 if(POLICY CMP0167)
     # Use the BoostConfig.cmake shipped with Boost instead of the removed FindBoost module
@@ -18,25 +19,19 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# Compound literals such as (cl_float3){x, y, z} are a GNU extension in C++
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(KINFU_BUILD_TESTS "Build the test suite" ON)
+option(KINFU_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 
 #############################################################################
 ############################# Include libraries #############################
 #############################################################################
-# Eigen: prefer an installed Eigen, fall back to the copy in libs/
-find_package(Eigen3 3.3 QUIET NO_MODULE)
-if(NOT TARGET Eigen3::Eigen)
-    message(STATUS "Using bundled Eigen from ${PROJECT_SOURCE_DIR}/libs")
-    add_library(kinfu_eigen INTERFACE)
-    target_include_directories(kinfu_eigen SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/libs)
-    add_library(Eigen3::Eigen ALIAS kinfu_eigen)
-endif()
+# Eigen
+find_package(Eigen3 3.4 REQUIRED NO_MODULE)
 
 # Boost
 find_package(Boost REQUIRED COMPONENTS program_options)
@@ -58,6 +53,12 @@ find_package(OpenCL REQUIRED)
 #############################################################################
 ########################### set compiler options ############################
 #############################################################################
+# Warnings for every target of the project, including the tests
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+set(CMAKE_COMPILE_WARNING_AS_ERROR ${KINFU_WARNINGS_AS_ERRORS})
+
 add_library(kinfu_core STATIC
     src/OpenclFrame.cpp
     src/kernelExecutors.cpp
@@ -67,7 +68,7 @@ add_library(kinfu_core STATIC
     src/rgbdBenchTUM.cpp
     src/paramProvider.cpp
 )
-target_include_directories(kinfu_core PUBLIC ${PROJECT_SOURCE_DIR}/src ${OpenCV_INCLUDE_DIRS})
+target_include_directories(kinfu_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(kinfu_core PUBLIC
     ${OpenCV_LIBS}
     OpenCL::OpenCL
@@ -81,14 +82,7 @@ target_compile_definitions(kinfu_core PUBLIC
     KINFU_KERNEL_DIR="${PROJECT_SOURCE_DIR}/src"
     # The host code uses the OpenCL 1.2 API
     CL_TARGET_OPENCL_VERSION=120
-    # Disable vectorization and static alignment to prevent alignment issues. These must be
-    # identical in every translation unit, therefore they are set here and not in headers.
-    EIGEN_DONT_VECTORIZE
-    EIGEN_DONT_ALIGN_STATICALLY
 )
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(kinfu_core PUBLIC -funroll-loops)
-endif()
 
 add_executable(${PROJECT_NAME} src/main.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE kinfu_core)

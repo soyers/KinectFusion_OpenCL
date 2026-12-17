@@ -156,13 +156,14 @@ inline cl_float3 calculateCentroid(const cl_float* vertexMap, cl_uint w, cl_uint
         }
     }
     if (counter == 0)
-        return (cl_float3){0.f, 0.f, 0.f};
-    return (cl_float3){(cl_float)(sum[0] / counter), (cl_float)(sum[1] / counter), (cl_float)(sum[2] / counter)};
+        return cl_float3{{0.f, 0.f, 0.f}};
+    return cl_float3{{(cl_float)(sum[0] / counter), (cl_float)(sum[1] / counter), (cl_float)(sum[2] / counter)}};
 }
 
 #endif
 
 //################################# Host AND Device functions #################################
+// The host accesses vector components through the s array (see math.hpp)
 
 inline float truncateDerivative(cl_float dev, cl_float threshold)
 {
@@ -193,17 +194,22 @@ inline cl_float2 projectPoint(cl_float3 vert, float3x3 k)
     // Project to pixel space
 #ifdef __OPENCL_C_VERSION__
     cl_float3 tmp = mulMV3(k, vert);
+    return (cl_float2){tmp.x / tmp.z, tmp.y / tmp.z};
 #else
     cl_float3 tmp = k * vert;
+    return cl_float2{{tmp.s[0] / tmp.s[2], tmp.s[1] / tmp.s[2]}};
 #endif
-    return (cl_float2){tmp.x / tmp.z, tmp.y / tmp.z};
 }
 
 inline cl_int3 getVoxelCoords(const cl_float3 pos, const cl_uint volumeRes, const cl_float volumeSize)
 {
     float voxelSize = volumeSize / volumeRes;
     cl_float3 p = pos + volumeSize / 2;
+#ifdef __OPENCL_C_VERSION__
     return (cl_int3){(cl_int)floor(p.x / voxelSize), (cl_int)floor(p.y / voxelSize), (cl_int)floor(p.z / voxelSize)};
+#else
+    return cl_int3{{(cl_int)floor(p.s[0] / voxelSize), (cl_int)floor(p.s[1] / voxelSize), (cl_int)floor(p.s[2] / voxelSize)}};
+#endif
 }
 
 //################################# Device Only functions #################################

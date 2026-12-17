@@ -52,47 +52,47 @@ TEST(HostMath, IsValidDepth)
 
 TEST(HostMath, VoxelGlobalConversionRoundTrip)
 {
-    const cl_float3 p = (cl_float3){0.3f, -0.7f, 1.1f};
+    const cl_float3 p = {{0.3f, -0.7f, 1.1f}};
     const cl_float3 voxel = convertGlobalVoxel(p, 128, 3.f);
     const cl_float3 back = convertVoxelGlobal(voxel, 128, 3.f);
-    EXPECT_NEAR(back.x, p.x, 1e-5f);
-    EXPECT_NEAR(back.y, p.y, 1e-5f);
-    EXPECT_NEAR(back.z, p.z, 1e-5f);
+    EXPECT_NEAR(back.s[0], p.s[0], 1e-5f);
+    EXPECT_NEAR(back.s[1], p.s[1], 1e-5f);
+    EXPECT_NEAR(back.s[2], p.s[2], 1e-5f);
     // the volume is centered at the origin
-    const cl_float3 center = convertGlobalVoxel((cl_float3){0.f, 0.f, 0.f}, 128, 3.f);
-    EXPECT_FLOAT_EQ(center.x, 64.f);
+    const cl_float3 center = convertGlobalVoxel(cl_float3{{0.f, 0.f, 0.f}}, 128, 3.f);
+    EXPECT_FLOAT_EQ(center.s[0], 64.f);
 }
 
 TEST(HostMath, VoxelCoordsFloorNegativePositionsOnAllAxes)
 {
     // volume size 2 m with 20 voxels: -1.05 m is half a voxel outside the volume
-    const cl_int3 c = getVoxelCoords((cl_float3){-1.05f, -1.05f, -1.05f}, 20, 2.f);
-    EXPECT_EQ(c.x, -1);
-    EXPECT_EQ(c.y, -1);
-    EXPECT_EQ(c.z, -1);
-    const cl_int3 inside = getVoxelCoords((cl_float3){0.01f, -0.01f, 0.95f}, 20, 2.f);
-    EXPECT_EQ(inside.x, 10);
-    EXPECT_EQ(inside.y, 9);
-    EXPECT_EQ(inside.z, 19);
+    const cl_int3 c = getVoxelCoords(cl_float3{{-1.05f, -1.05f, -1.05f}}, 20, 2.f);
+    EXPECT_EQ(c.s[0], -1);
+    EXPECT_EQ(c.s[1], -1);
+    EXPECT_EQ(c.s[2], -1);
+    const cl_int3 inside = getVoxelCoords(cl_float3{{0.01f, -0.01f, 0.95f}}, 20, 2.f);
+    EXPECT_EQ(inside.s[0], 10);
+    EXPECT_EQ(inside.s[1], 9);
+    EXPECT_EQ(inside.s[2], 19);
 }
 
 TEST(HostMath, MatrixVectorProductIgnoresUnusedComponent)
 {
     // cl_float3 is a cl_float4 on the host, the w component must not leak into 3D math
     float3x3 m = convertEigen(Eigen::Matrix3f(Eigen::Matrix3f::Identity() * 2.f));
-    cl_float3 v = (cl_float3){1.f, 2.f, 3.f};
-    v.w = kNaN;
+    cl_float3 v = {{1.f, 2.f, 3.f}};
+    v.s[3] = kNaN;
     const cl_float3 r = m * v;
-    EXPECT_FLOAT_EQ(r.x, 2.f);
-    EXPECT_FLOAT_EQ(r.y, 4.f);
-    EXPECT_FLOAT_EQ(r.z, 6.f);
+    EXPECT_FLOAT_EQ(r.s[0], 2.f);
+    EXPECT_FLOAT_EQ(r.s[1], 4.f);
+    EXPECT_FLOAT_EQ(r.s[2], 6.f);
 
-    cl_float3 u = (cl_float3){3.f, 0.f, 4.f};
-    u.w = 100.f;
+    cl_float3 u = {{3.f, 0.f, 4.f}};
+    u.s[3] = 100.f;
     EXPECT_FLOAT_EQ(length(u), 5.f);
     const cl_float3 n = normalize(u);
-    EXPECT_FLOAT_EQ(n.x, 0.6f);
-    EXPECT_FLOAT_EQ(n.z, 0.8f);
+    EXPECT_FLOAT_EQ(n.s[0], 0.6f);
+    EXPECT_FLOAT_EQ(n.s[2], 0.8f);
 }
 
 TEST(HostMath, ProjectPointWithIntrinsics)
@@ -101,11 +101,11 @@ TEST(HostMath, ProjectPointWithIntrinsics)
     k << 500.f, 0.f, 320.f,
          0.f, 400.f, 240.f,
          0.f, 0.f, 1.f;
-    cl_float3 v = (cl_float3){0.2f, -0.1f, 2.f};
-    v.w = 12345.f;
+    cl_float3 v = {{0.2f, -0.1f, 2.f}};
+    v.s[3] = 12345.f;
     const cl_float2 p = projectPoint(v, convertEigen(k));
-    EXPECT_FLOAT_EQ(p.x, 320.f + 500.f * 0.1f);
-    EXPECT_FLOAT_EQ(p.y, 240.f - 400.f * 0.05f);
+    EXPECT_FLOAT_EQ(p.s[0], 320.f + 500.f * 0.1f);
+    EXPECT_FLOAT_EQ(p.s[1], 240.f - 400.f * 0.05f);
 }
 
 TEST(HostMath, Matrix4ConversionRoundTrip)
@@ -128,14 +128,14 @@ TEST(HostMath, CentroidIgnoresInvalidVerticesAndHandlesEmptyMaps)
         5.f, 7.f, kNaN, kNaN,
     };
     const cl_float3 c = calculateCentroid(vertices.data(), w, h);
-    EXPECT_FLOAT_EQ(c.x, 2.f);
-    EXPECT_FLOAT_EQ(c.y, 3.f);
-    EXPECT_FLOAT_EQ(c.z, 6.f);
+    EXPECT_FLOAT_EQ(c.s[0], 2.f);
+    EXPECT_FLOAT_EQ(c.s[1], 3.f);
+    EXPECT_FLOAT_EQ(c.s[2], 6.f);
 
     std::vector<float> invalid(w * h * 3, kNaN);
     const cl_float3 origin = calculateCentroid(invalid.data(), w, h);
-    EXPECT_FALSE(std::isnan(origin.x) || std::isnan(origin.y) || std::isnan(origin.z));
-    EXPECT_EQ(origin.x, 0.f);
+    EXPECT_FALSE(std::isnan(origin.s[0]) || std::isnan(origin.s[1]) || std::isnan(origin.s[2]));
+    EXPECT_EQ(origin.s[0], 0.f);
 }
 
 TEST(HostImages, LayerAndInterleaveAreInverseAndSwapChannelOrder)

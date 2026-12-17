@@ -31,11 +31,18 @@ add_test(NAME e2e.generate_untrackable_dataset
          COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_untrackable 6 --untrackable-frame 3)
 set_tests_properties(e2e.generate_untrackable_dataset PROPERTIES FIXTURES_SETUP synthetic_tum_untrackable LABELS e2e)
 
-add_test(NAME e2e.help COMMAND KinectFusion_OpenCL --help)
-set_tests_properties(e2e.help PROPERTIES PASS_REGULAR_EXPRESSION "--use-icp" LABELS e2e)
+# A sanitizer report fails a test through the exit code, which CTest ignores for tests with a
+# PASS_REGULAR_EXPRESSION, so the tests below fail on the report itself.
+set(SANITIZER_REPORT "ERROR: [A-Za-z]+Sanitizer|runtime error:")
 
+add_test(NAME e2e.help COMMAND KinectFusion_OpenCL --help)
+set_tests_properties(e2e.help PROPERTIES PASS_REGULAR_EXPRESSION "--use-icp" FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}" LABELS e2e)
+
+# Checks the error message instead of WILL_FAIL, which would also pass a run aborted by a
+# sanitizer. main prints the message only right before it returns 1.
 add_test(NAME e2e.missing_dataset_fails COMMAND KinectFusion_OpenCL --headless --input ${CMAKE_CURRENT_BINARY_DIR}/does_not_exist)
-set_tests_properties(e2e.missing_dataset_fails PROPERTIES WILL_FAIL TRUE LABELS e2e)
+set_tests_properties(e2e.missing_dataset_fails PROPERTIES
+    PASS_REGULAR_EXPRESSION "Error: Unable to read input file" FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}" LABELS e2e)
 
 # Runs the executable on a generated sequence and checks the result with run_e2e.cmake:
 #   add_e2e_test(<name> DATASET <dataset> USE_ICP 0|1 MAX_ATE <ATE RMSE limit in m>
@@ -80,14 +87,17 @@ add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATIO
 add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1
              MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 TRACKING_FAILURES 3)
 
-# The golden comparison has to detect differences, not only accept equal outputs
+# The golden comparison has to detect differences, not only accept equal outputs. The test expects
+# compare_golden to exit with 1, which is also the exit code of a sanitizer report, so it fails on
+# the report itself.
 add_test(NAME golden.detects_differences
     COMMAND ${CMAKE_COMMAND}
         -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden>
         -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden
         -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/golden_detects_differences
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_compare_golden.cmake)
-set_tests_properties(golden.detects_differences PROPERTIES TIMEOUT 60 LABELS e2e)
+set_tests_properties(golden.detects_differences PROPERTIES
+    FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}" TIMEOUT 60 LABELS e2e)
 
 # The generated sequence is the input of the golden outputs. make_synthetic_tum is built with the
 # toolchain under test, which can change the sequence, so it is checked against reference values
