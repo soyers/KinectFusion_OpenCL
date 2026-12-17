@@ -1,4 +1,5 @@
 // Tests of the individual OpenCL kernels. They run on any OpenCL 1.2 device, in CI on PoCL (CPU).
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -320,6 +321,85 @@ TEST(Kernels, RaycastRecoversIntegratedPlane)
     EXPECT_GE(normals, interior);
     EXPECT_LT(maxInteriorError, 0.25f * voxelSize);
     EXPECT_LT(maxBorderError, 0.5f * voxelSize);
+}
+
+TEST(Kernels, RaycastNormalsMatchAnalyticNormals)
+{
+    // The volume holds the exact signed distances of a tilted plane and of a sphere in front of it
+    // (positive behind the surfaces, as after integration), seen by an oblique camera. The normals
+    // have three significant components in the volume and in the camera frame, so swapped or
+    // negated gradient components or a wrong rotation into the camera frame are noticed.
+    // Integrated depth maps would add the errors of projective distances, which reach several
+    // degrees at oblique views.
+    const cl_uint res = 128, w = 128, h = 96;
+    const float size = 2.f, voxelSize = size / res, band = 4.f * voxelSize;
+    const float degree = 3.14159265f / 180.f;
+    const Eigen::Vector3f planeNormal = Eigen::Vector3f(0.3f, -0.4f, 1.f).normalized();
+    const float planeOffset = 0.5f;   // plane: planeNormal . x = planeOffset
+    const Eigen::Vector3f center(-0.1f, 0.05f, 0.f);
+    const float radius = 0.3f;
+    const auto planeDistance = [&](const Eigen::Vector3f& p) { return planeNormal.dot(p) - planeOffset; };
+    const auto sphereDistance = [&](const Eigen::Vector3f& p) { return radius - (p - center).norm(); };
+
+    tsdf volume(sharedFrame(), res, size);
+    float* values = volume.valuesBuffer().hostBuffer();
+    for (cl_uint z = 0; z < res; ++z)
+        for (cl_uint y = 0; y < res; ++y)
+            for (cl_uint x = 0; x < res; ++x)
+            {
+                // Voxel i lies at i * voxelSize - size / 2
+                const Eigen::Vector3f p = Eigen::Vector3f((float)x, (float)y, (float)z) * voxelSize - Eigen::Vector3f::Constant(size / 2);
+                const float distance = std::max(planeDistance(p), sphereDistance(p));
+                values[x + res * (y + res * z)] = std::max(-1.f, std::min(1.f, distance / band));
+            }
+    volume.valuesBuffer().upload();
+
+    // Looks at the sphere from 1.2 m, the optical axis is 48 degrees off the plane normal
+    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+    const Eigen::Matrix3f rotation = (Eigen::AngleAxisf(30.f * degree, Eigen::Vector3f::UnitY()) *
+                                      Eigen::AngleAxisf(-25.f * degree, Eigen::Vector3f::UnitX())).toRotationMatrix();
+    pose.topLeftCorner<3, 3>() = rotation;
+    pose.topRightCorner<3, 1>() = center - 1.2f * rotation.col(2);
+    raycaster rc(sharedFrame(), w, h, intrinsics(100.f, w / 2.f, h / 2.f));
+    rc.raycastVolume(volume, pose);
+    rc.vertexMapBuffer().download();
+    rc.normalMapBuffer().download();
+
+    const size_t n = (size_t)w * h;
+    int planePixels = 0, spherePixels = 0, nanErrors = 0;
+    float maxPlaneError = 0.f, maxSphereError = 0.f;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const Vec3 vertex = at(rc.vertexMapBuffer(), i, n);
+        const Vec3 normal = at(rc.normalMapBuffer(), i, n);
+        // The normal is undefined (all components NaN) where the neighbourhood of the hit is
+        // incomplete, here only at the volume border. Only some NaN components are an error.
+        if (std::isnan(vertex.z) || (std::isnan(normal.x) && std::isnan(normal.y) && std::isnan(normal.z))) continue;
+        const Eigen::Vector3f p = rotation * Eigen::Vector3f(vertex.x, vertex.y, vertex.z) + pose.topRightCorner<3, 1>();
+        const bool onSphere = std::fabs(sphereDistance(p)) < std::fabs(planeDistance(p));
+        // In the camera frame and pointing away from the camera, like the raycast normals
+        const Eigen::Vector3f expected = rotation.transpose() * (onSphere ? Eigen::Vector3f(center - p).normalized() : planeNormal);
+        // A NaN component makes the error NaN: std::clamp keeps it, and it is counted because
+        // std::max below would drop it
+        const float error = std::acos(std::clamp(expected.dot(Eigen::Vector3f(normal.x, normal.y, normal.z)), -1.f, 1.f)) / degree;
+        if (std::isnan(error)) ++nanErrors;
+        if (onSphere)
+        {
+            ++spherePixels;
+            maxSphereError = std::max(maxSphereError, error);
+        }
+        else
+        {
+            ++planePixels;
+            maxPlaneError = std::max(maxPlaneError, error);
+        }
+    }
+    // The sphere covers about 2090 pixels, the plane fills most of the rest inside the volume
+    EXPECT_GT(spherePixels, 2000);
+    EXPECT_GT(planePixels, 4000);
+    EXPECT_LT(maxPlaneError, 1.f);
+    EXPECT_LT(maxSphereError, 1.f);
+    EXPECT_EQ(nanErrors, 0);
 }
 
 TEST(Kernels, RaycastTerminatesForEveryRayDirection)
