@@ -620,6 +620,31 @@ TEST(Raycaster, FindsNoSurfaceFromAPoseThatIsNotFinite)
     }
 }
 
+TEST(Raycaster, FindsNoSurfaceAlongRaysWithoutADirection)
+{
+    // Finite inputs for which the two points that define the ray through a pixel coincide in voxel
+    // coordinates, so that normalize() returns the zero vector: a pose without a rotation (its linear
+    // part is zero, which Isometry3d does not prevent), and a volume of 1e8 m, in which one metre is
+    // below the precision of the voxel coordinates. The box test bounded such rays only at 3e7
+    // steps, about a second per pixel on PoCL: for this image a regression exceeds the timeout.
+    TsdfVolume volume = makeTsdfVolume({64, 2.f, 0.1f, 0.1f, 128.f});
+    PlaneSetup plane(0.6f);
+    plane.integrate(volume);
+    Raycaster rc = makeRaycaster(plane.intrinsics);
+    const auto findsNoSurface = [&rc](const TsdfVolume& v, const Eigen::Isometry3d& pose) {
+        rc.raycast(v, pose);
+        const std::vector<float> depth = downloaded(rc.depth());
+        return std::ranges::all_of(depth, [](float d) { return std::isnan(d); });
+    };
+    EXPECT_FALSE(findsNoSurface(volume, Eigen::Isometry3d::Identity()));
+
+    Eigen::Isometry3d withoutRotation = Eigen::Isometry3d::Identity();
+    withoutRotation.linear().setZero();
+    EXPECT_TRUE(findsNoSurface(volume, withoutRotation));
+    const TsdfVolume huge = makeTsdfVolume({64, 1e8f, 0.1f, 0.1f, 128.f});
+    EXPECT_TRUE(findsNoSurface(huge, Eigen::Isometry3d::Identity()));
+}
+
 TEST(Raycaster, TerminatesForEveryRayDirection)
 {
     // Rays whose direction has only negative components never exceeded the upper volume bounds,

@@ -93,6 +93,20 @@ TEST(KernelHelpers, IntersectBoxRejectsRaysThatAreNotFinite)
     EXPECT_EQ(intersect({32.f, 32.f, inf, 0.f, 0.f, 1.f}), miss);
 }
 
+TEST(KernelHelpers, IntersectBoxRejectsDirectionsThatAreNotOfUnitLength)
+{
+    // normalize() returns the zero vector for a ray whose two points coincide in float, e.g. in a
+    // volume of 1e8 m. The clamped inverses of its components bounded it at tFar 3e7, like a ray with
+    // NaN components.
+    const auto intersect = [](const std::vector<float>& originAndDirection) {
+        return evaluate("intersect_box", originAndDirection, 6, 3, 1.f, 62.f);
+    };
+    const std::vector<float> miss{0.f, 0.f, 0.f};
+    EXPECT_EQ(intersect({32.f, 32.f, 32.f, 0.f, 0.f, 0.f}), miss);
+    EXPECT_EQ(intersect({32.f, 32.f, 32.f, 0.f, 0.f, 0.1f}), miss);
+    EXPECT_EQ(intersect({32.f, 32.f, 32.f, 0.f, 0.f, -1.f}), (std::vector<float>{1.f, 0.f, 31.f}));
+}
+
 TEST(KernelHelpers, VoxelGlobalConversionRoundTrip)
 {
     const cl_uint res = 128;

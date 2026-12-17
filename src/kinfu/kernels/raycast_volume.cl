@@ -119,17 +119,18 @@ inline float safeInverse(float v)
 }
 
 // Slab test of a ray against the axis aligned box [boxMin, boxMax]^3, false if the ray misses the
-// box or its origin or direction is not finite. For a direction of unit length, tFar - tNear is
-// at most the diagonal of the box. tNear is clamped to 0 so rays starting inside the box start at
-// their origin.
+// box, its origin or direction is not finite or its direction is not of unit length. tFar - tNear
+// is at most the diagonal of the box divided by the length of the direction. tNear is clamped to 0
+// so rays starting inside the box start at their origin.
 inline bool intersectBox(const float3 origin, const float3 dir, const float boxMin, const float boxMax,
                          float* restrict tNear, float* restrict tFar)
 {
     // fmin and fmax ignore NaN, so only the slabs of its other components would bound a ray with a
     // NaN component, those of zero components at 1 / RAYCASTER_DIR_MIN_VALUE times the box: tens of
     // millions of steps, which hung a GPU. normalize() does not make every component NaN on every
-    // device: rusticl kept the zero components of (0, 0, NaN).
-    if (!all(isfinite(origin)) || !all(isfinite(dir)))
+    // device: rusticl kept the zero components of (0, 0, NaN). A direction of zero length, which
+    // normalize() returns for the zero vector, has the same slabs.
+    if (!all(isfinite(origin)) || !all(isfinite(dir)) || !(dot(dir, dir) > 0.25f))
         return false;
     const float3 invDir = (float3)(safeInverse(dir.x), safeInverse(dir.y), safeInverse(dir.z));
     const float3 t0 = (boxMin - origin) * invDir;
@@ -173,12 +174,15 @@ __kernel void raycast_volume(__global float* restrict vertices, __global float* 
 
     // Only march through the part of the ray inside the volume. safeLoadTSDF is defined for
     // positions in (0, volumeRes - 1), so the box is shrunk by one voxel on each side.
-    // This also bounds the number of iterations for every ray direction.
     float tNear;
     float tFar;
     if (!intersectBox(rayStart, rayDir, 1.0f, (float)volumeRes - 2.0f, &tNear, &tFar))
         return;
-    const int nSteps = (int)((tFar - tNear) / RAYCASTER_STEP);
+    // The diagonal of the volume bounds the steps through the box along a direction of unit length.
+    // The bound does not depend on the ray, so no input can make the loop run longer, and it keeps
+    // the conversion to int in range.
+    const float maxSteps = ceil(1.7320508f * (float)volumeRes / RAYCASTER_STEP) + 1.f;
+    const int nSteps = (int)fmin((tFar - tNear) / RAYCASTER_STEP, maxSteps);
 
     float tPrev = tNear;
     float tsdfPrev = safeLoadTSDF(values, rayStart + tNear * rayDir, volumeRes, true);
