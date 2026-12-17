@@ -1,17 +1,23 @@
-// Tests of the GPU layer of the library: device selection, program building and error reporting.
+// Tests of the GPU layer of the library: device selection, program building, buffers, time
+// measurement and error reporting.
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include "gpu/program.hpp"
+#include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/device.hpp"
 #include "kinfu/gpu/error.hpp"
+#include "kinfu/gpu/stopwatch.hpp"
 
 namespace kinfu::test {
 namespace {
@@ -186,6 +192,47 @@ TEST(Program, RejectsOptionsThatAssumeThereIsNoNaN)
                   "building is_nan: the kernels mark invalid data with NaN, " + option +
                       " would let the compiler assume that there is none");
     }
+}
+
+TEST(Buffer, AllocationBeyondTheDeviceLimitFails)
+{
+    // OpenCL implementations may create such a buffer and fail only when it is used
+    const gpu::Device device = testDevice();
+    const auto maxBytes = static_cast<std::size_t>(device.device().getInfo<CL_DEVICE_MAX_MEM_ALLOC_SIZE>());
+    try {
+        (void)gpu::createBuffer(device.context(), CL_MEM_READ_WRITE, maxBytes + 1, "the test buffer");
+        FAIL() << "a buffer of " << maxBytes + 1 << " bytes was created";
+    } catch (const gpu::Error& error) {
+        const std::string message = error.what();
+        EXPECT_EQ(error.code(), CL_INVALID_BUFFER_SIZE);
+        EXPECT_EQ(message.rfind("the test buffer needs ", 0), 0u) << message;
+        EXPECT_NE(message.find("CL_DEVICE_MAX_MEM_ALLOC_SIZE"), std::string::npos) << message;
+    }
+}
+
+TEST(Buffer, UploadsAndDownloadsDataOfItsSize)
+{
+    const gpu::Device device = testDevice();
+    const cl::Buffer buffer =
+        gpu::createBuffer(device.context(), CL_MEM_READ_WRITE, 3 * sizeof(float), "the test buffer");
+    const std::vector<float> values = {1.f, -2.f, 3.5f};
+    gpu::upload(device.queue(), buffer, std::span<const float>(values));
+    EXPECT_EQ(gpu::download<float>(device.queue(), buffer), values);
+
+    std::vector<float> tooMany(4);
+    EXPECT_THROW(gpu::upload(device.queue(), buffer, std::span<const float>(tooMany)), std::invalid_argument);
+    EXPECT_THROW(gpu::download(device.queue(), buffer, std::span<float>(tooMany)), std::invalid_argument);
+}
+
+TEST(Stopwatch, MeasuresWallClockTime)
+{
+    // std::clock would measure the CPU time of the process, which does not advance while it sleeps
+    gpu::Stopwatch stopwatch(testDevice().queue());
+    stopwatch.start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    const double elapsed = stopwatch.elapsedMilliseconds();
+    EXPECT_GE(elapsed, 50.);
+    EXPECT_LT(elapsed, 5000.);
 }
 
 TEST(GpuError, NamesTheErrorCodes)

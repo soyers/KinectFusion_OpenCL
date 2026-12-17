@@ -1,10 +1,12 @@
 # The reconstruction library: depth maps, TSDF integration and raycasting on an OpenCL device. It
 # depends on OpenCL and Eigen only, image input and output are left to the application.
 add_library(kinfu STATIC
+    gpu/buffer.cpp
     gpu/device.cpp
     gpu/error.cpp
     gpu/kernel_arguments.cpp
     gpu/program.cpp
+    gpu/stopwatch.cpp
     kernel_executors.cpp
     opencl_frame.cpp
     raycaster.cpp
