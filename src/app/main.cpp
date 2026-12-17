@@ -13,6 +13,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "kinfu/cl_buffer.hpp"
+#include "kinfu/intrinsics.hpp"
 #include "kinfu/kernel_executors.hpp"
 #include "kinfu/kernel_matrices.hpp"
 #include "kinfu/opencl_frame.hpp"
@@ -29,21 +30,25 @@
 #include "volume_slices.hpp"
 
 #define FRAME_TIME                    33  //in milliseconds, set to <= 0 to disable
-#define KINECT                    0   //1 use kinect, 0 use files
-#if KINECT
-# define CX  319.5f
-# define CY  239.5f
-# define FX  525.0f
-# define FY  525.0f
-#else
-# define CX  318.6f
-# define CY  255.3f
-# define FX  517.3f
-# define FY  516.5f
-#endif
 
 namespace kinfu::app {
 namespace {
+
+// The camera of the fr1 sequences of the TUM RGB-D benchmark, the only ones supported (see
+// data/downloadFreiburg.py), for images of width x height pixels
+Intrinsics fr1Camera(int width, int height)
+{
+    return {517.3f, 516.5f, 318.6f, 255.3f, width, height};
+}
+
+Eigen::Matrix3f cameraMatrix(const Intrinsics& intrinsics)
+{
+    Eigen::Matrix3f k;
+    k << intrinsics.fx, 0.f, intrinsics.cx,
+         0.f, intrinsics.fy, intrinsics.cy,
+         0.f, 0.f, 1.f;
+    return k;
+}
 
 // Writes a pose as one line of a TUM RGB-D trajectory: timestamp tx ty tz qx qy qz qw.
 // The pose is written with enough digits to be read back exactly.
@@ -64,14 +69,6 @@ int run(int argc, char * argv[])
         paramProvider paramProv(argc, argv);
         const bool showWindows = !paramProv.isHeadless();
 
-        //Initialize intrinsic camera matirx
-        Eigen::Matrix3f k;
-        Eigen::Matrix3f kInv;
-        k <<    FX, 0.0, CX,
-                0.0, FY, CY,
-                0.0, 0.0, 1.0;
-        kInv = Eigen::Matrix3f(k.inverse());
-
         //Set up provider object for benchmark data
         TumDataset benchProvider(paramProv.inputPath(), paramProv.assocFilename());
         if (benchProvider.size() == 0)
@@ -88,8 +85,11 @@ int run(int argc, char * argv[])
 
         //load first frame to determine width and height of our images and initial pose
         benchProvider.fetchData(0);
-        cl_uint w = benchProvider.currentDepth().cols;
-        cl_uint h = benchProvider.currentDepth().rows;
+        const Intrinsics intrinsics = fr1Camera(benchProvider.currentDepth().cols, benchProvider.currentDepth().rows);
+        const Eigen::Matrix3f k = cameraMatrix(intrinsics);
+        const Eigen::Matrix3f kInv = k.inverse();
+        cl_uint w = intrinsics.width;
+        cl_uint h = intrinsics.height;
         Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
         Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
         Eigen::Matrix4f initialPoseInv = Eigen::Matrix4f::Identity();
