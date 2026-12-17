@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -298,6 +299,37 @@ TEST(SurfaceMeasurement, NormalsOfPlanes)
     }
 }
 
+TEST(SurfaceMeasurement, NormalsAreNaNWhereTheNeighbourhoodIsInvalidOrDegenerate)
+{
+    // A fronto-parallel plane with one invalid depth: the normals of the pixel and of its four
+    // neighbours are undefined, the others point away from the camera
+    const int w = 8, h = 6, invalid = 3 + w * 2;
+    std::vector<float> depth(w * h, 1.5f);
+    depth[invalid] = kNaN;
+    SurfaceMeasurement measurement = makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, w, h), 0.3f);
+    measurement.compute(bufferOf(depth));
+    std::vector<float> normals = downloaded(measurement.normals());
+    for (int i = 0; i < w * h; ++i) {
+        const Vec3 n = at(normals, i, w * h);
+        if (i == invalid || i == invalid - 1 || i == invalid + 1 || i == invalid - w || i == invalid + w) {
+            EXPECT_TRUE(std::isnan(n.x) && std::isnan(n.y) && std::isnan(n.z)) << "pixel " << i;
+        } else {
+            EXPECT_EQ(n.x, 0.f) << "pixel " << i;
+            EXPECT_EQ(n.y, 0.f) << "pixel " << i;
+            EXPECT_NEAR(n.z, 1.f, 1e-6f) << "pixel " << i;
+        }
+    }
+
+    // In an image one pixel wide or high, the differences along it are zero and so is their cross
+    // product, which normalize() would return as a normal of zero length
+    for (const auto& [width, height] : {std::pair{1, 6}, std::pair{8, 1}}) {
+        SurfaceMeasurement line = makeSurfaceMeasurement(camera(10.f, 0.f, 0.f, width, height), 0.3f);
+        line.compute(bufferOf(std::vector<float>(width * height, 1.5f)));
+        normals = downloaded(line.normals());
+        EXPECT_TRUE(std::ranges::all_of(normals, [](float c) { return std::isnan(c); })) << width << " x " << height;
+    }
+}
+
 namespace {
 // A fronto-parallel plane at depth planeDepth seen by a camera at the origin
 struct PlaneSetup {
@@ -320,6 +352,19 @@ struct PlaneSetup {
         volume.integrate(depth, color, intrinsics, cameraToWorld);
     }
 };
+
+// Sets the TSDF value of every voxel (x, y, z) of volume to value(x, y, z)
+template <typename Value>
+void setValues(const TsdfVolume& volume, Value value)
+{
+    const int res = volume.settings().resolution;
+    std::vector<float> values(static_cast<size_t>(res) * res * res);
+    for (int z = 0; z < res; ++z)
+        for (int y = 0; y < res; ++y)
+            for (int x = 0; x < res; ++x)
+                values[x + res * (y + res * z)] = value(x, y, z);
+    gpu::upload(testQueue(), volume.values(), std::span<const float>(values));
+}
 } // namespace
 
 TEST(TsdfVolume, StartsUnobserved)
@@ -601,6 +646,25 @@ TEST(Raycaster, NormalsMatchAnalyticNormals)
     EXPECT_LT(maxPlaneError, 1.f);
     EXPECT_LT(maxSphereError, 1.f);
     EXPECT_EQ(nanErrors, 0);
+}
+
+TEST(Raycaster, NormalsAreNaNWhereTheGradientIsZero)
+{
+    // The TSDF alternates between -1 and 1 from voxel to voxel along z. The ray along the optical axis
+    // finds a zero crossing half a voxel from the camera, but the central differences around it cancel
+    // exactly: normalize() would turn the zero gradient into a normal of zero length.
+    const int res = 32;
+    const float size = 2.f;
+    const TsdfVolume volume = makeTsdfVolume({res, size, 0.1f, 0.1f, 128.f});
+    setValues(volume, [](int, int, int z) { return z % 2 == 0 ? -1.f : 1.f; });
+    Raycaster rc = makeRaycaster(camera(10.f, 0.f, 0.f, 1, 1));
+    rc.raycast(volume, Eigen::Isometry3d::Identity());
+
+    EXPECT_NEAR(downloaded(rc.depth())[0], 0.5f * size / res, 1e-6f);
+    const Vec3 vertex = at(downloaded(rc.vertices()), 0, 1);
+    EXPECT_EQ(vertex.x, 0.f);
+    EXPECT_EQ(vertex.y, 0.f);
+    EXPECT_TRUE(std::ranges::all_of(downloaded(rc.normals()), [](float c) { return std::isnan(c); }));
 }
 
 TEST(Raycaster, FindsNoSurfaceFromAPoseThatIsNotFinite)

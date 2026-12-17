@@ -200,8 +200,10 @@ __kernel void raycast_volume(__global float* restrict vertices, __global float* 
             depths[pixel] = length(vertex) / length(pixelRay);
             store3(colorMap, pixel, n, safeLoadColor(colors, values, currPos, volumeRes));
 
+            // The normal stays NaN unless the gradient is defined and not zero: normalize() would
+            // return a normal of zero length for a TSDF that is flat around the hit
             const float3 gradient = tsdfGradient(values, currPos, volumeRes);
-            if (!any(isnan(gradient)))
+            if (dot(gradient, gradient) > 0.f)
                 store3(normals, pixel, n, transformNormal(transInv, normalize(gradient)));
             return;
         }

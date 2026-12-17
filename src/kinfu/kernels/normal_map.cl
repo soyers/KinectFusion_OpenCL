@@ -6,8 +6,9 @@ inline float truncateDerivative(const float dev, const float threshold)
 
 // Normal map of a vertex map: the normalized cross product of the central differences of the
 // vertices in x and in y, every component of a difference limited to derivativeTrunc. The
-// neighbours are clamped to the image. Normals point away from the camera, they are NaN where a
-// neighbour is invalid.
+// neighbours are clamped to the image. Normals point away from the camera. They are NaN where the
+// vertex or a neighbour is invalid, and where the differences are parallel (e.g. in an image one
+// pixel wide), whose cross product of zero normalize() would return as a normal of zero length.
 __kernel void normal_map(__global float* restrict normals, __global const float* restrict vertices,
                          const float derivativeTrunc, const uint w, const uint h)
 {
@@ -34,5 +35,8 @@ __kernel void normal_map(__global float* restrict normals, __global const float*
     dy.x = truncateDerivative(dy.x, derivativeTrunc);
     dy.y = truncateDerivative(dy.y, derivativeTrunc);
     dy.z = truncateDerivative(dy.z, derivativeTrunc);
-    store3(normals, x + w * y, n, normalize(cross(dx, dy)));
+    const float3 normal = cross(dx, dy);
+    // Written so that NaN fails it
+    const bool valid = !isnan(vertices[x + w * y]) && dot(normal, normal) > 0.f;
+    store3(normals, x + w * y, n, valid ? normalize(normal) : (float3)(NAN, NAN, NAN));
 }
