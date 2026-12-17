@@ -1,5 +1,6 @@
 #include "rgbdBenchTUM.hpp"
 
+#include <filesystem>
 #include <sstream>
 #include <stdexcept>
 
@@ -8,11 +9,10 @@
 
 namespace
 {
+// An absolute file path is used as it is
 std::string joinPath(const std::string& folder, const std::string& file)
 {
-    if (folder.empty() || folder[folder.size() - 1] == '/')
-        return folder + file;
-    return folder + "/" + file;
+    return (std::filesystem::path(folder) / file).string();
 }
 }
 

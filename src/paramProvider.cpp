@@ -13,7 +13,7 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
         ("input,i", po::value<std::string>(&m_inputPath)->default_value(std::string(PROJECT_DIR) + "/data/rgbd_dataset_freiburg1_xyz/"),
             "Input directory")
         ("filename,f", po::value<std::string>(&m_assocFilename)->default_value("rgbd_assoc_poses.txt"),
-            "Name of association file inside input directory")
+            "Association file, relative to the input directory or absolute")
         ("volume-res", po::value<cl_uint>(&m_volumeRes)->default_value(256),
             "Resolution of the voxel grid (1..1024)")
         ("volume-size", po::value<cl_float>(&m_volumeSize)->default_value(3.0f),
