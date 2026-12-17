@@ -25,6 +25,10 @@ struct TsdfSettings {
 // resolution z). Owns its kernel and buffers, which are allocated once. Not thread-safe.
 class TsdfVolume {
 public:
+    // The largest resolution: the kernels index the colors, 3 resolution^3 values, with 32-bit unsigned
+    // integers
+    static constexpr int kMaxResolution = 1024;
+
     // Builds the program of the kernel for device. extraOptions are appended to the build options
     // (e.g. -Werror).
     [[nodiscard]] static cl::Program buildProgram(const cl::Context& context, const cl::Device& device,

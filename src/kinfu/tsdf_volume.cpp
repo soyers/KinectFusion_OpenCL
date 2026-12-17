@@ -18,9 +18,6 @@
 namespace kinfu {
 namespace {
 
-// The kernels index the colors, 3 resolution^3 values, with 32-bit unsigned integers
-constexpr int kMaxResolution = 1024;
-
 bool isPositiveAndFinite(float value)
 {
     return value > 0.f && std::isfinite(value);
@@ -28,9 +25,9 @@ bool isPositiveAndFinite(float value)
 
 const TsdfSettings& validated(const TsdfSettings& settings)
 {
-    if (settings.resolution < 1 || settings.resolution > kMaxResolution)
+    if (settings.resolution < 1 || settings.resolution > TsdfVolume::kMaxResolution)
         throw std::invalid_argument("TsdfVolume: the resolution must be in the range 1.." +
-                                    std::to_string(kMaxResolution));
+                                    std::to_string(TsdfVolume::kMaxResolution));
     if (!isPositiveAndFinite(settings.size))
         throw std::invalid_argument("TsdfVolume: the size must be positive and finite");
     if (!isPositiveAndFinite(settings.maxTruncation) || !isPositiveAndFinite(settings.minTruncation))

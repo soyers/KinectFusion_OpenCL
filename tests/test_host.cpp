@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <unistd.h>
@@ -18,7 +19,7 @@
 
 #include "depth_image.hpp"
 #include "model_agreement.hpp"
-#include "param_provider.hpp"
+#include "options.hpp"
 #include "planar_image.hpp"
 #include "trajectory_evaluation.hpp"
 #include "tum_dataset.hpp"
@@ -293,61 +294,132 @@ TEST(TumTrajectoryWriter, FailsIfTheFileCannotBeCreated)
     EXPECT_THROW(TumTrajectoryWriter("/nonexistent/dir/trajectory.txt"), std::runtime_error);
 }
 
-// ------------------------------------------------------------------ parameters
+// ------------------------------------------------------------------ options
 
 namespace
 {
-paramProvider parse(std::vector<std::string> args)
+std::variant<Options, HelpRequest> parse(std::vector<std::string> args)
 {
     args.insert(args.begin(), "kinect_fusion");
     std::vector<const char*> argv;
-    for (const std::string& a : args) argv.push_back(a.c_str());
-    return paramProvider((int)argv.size(), argv.data());
+    for (const std::string& a : args)
+        argv.push_back(a.c_str());
+    return parseCommandLine(static_cast<int>(argv.size()), argv.data());
+}
+
+Options parseOptions(const std::vector<std::string>& args)
+{
+    return std::get<Options>(parse(args));
+}
+
+// The message of the std::invalid_argument that parsing args throws
+std::string parseError(const std::vector<std::string>& args)
+{
+    try {
+        (void)parse(args);
+    } catch (const std::invalid_argument& error) {
+        return error.what();
+    }
+    ADD_FAILURE() << "no error";
+    return {};
 }
 }
 
-TEST(Parameters, Defaults)
+TEST(Options, Defaults)
 {
-    paramProvider p = parse({});
-    EXPECT_EQ(p.assocFilename(), "rgbd_assoc_poses.txt");
-    EXPECT_EQ(p.volumeRes(), 256u);
-    EXPECT_FLOAT_EQ(p.tsdfMaxWeight(), 128.f);
-    EXPECT_TRUE(p.isUseICP());
-    EXPECT_FALSE(p.isHeadless());
-    EXPECT_EQ(p.maxFrames(), 0u);
-    EXPECT_TRUE(p.trajectoryPath().empty());
-    EXPECT_TRUE(p.openclDevice().empty());
+    const Options o = parseOptions({});
+    EXPECT_EQ(o.input, "data/rgbd_dataset_freiburg1_xyz");
+    EXPECT_EQ(o.associationFile, "rgbd_assoc_poses.txt");
+    EXPECT_EQ(o.tracker, Tracker::CpuIcp);
+    EXPECT_EQ(o.settings.volume.resolution, 256);
+    EXPECT_EQ(o.settings.volume.size, 3.f);
+    EXPECT_EQ(o.settings.volume.maxTruncation, 0.03f);
+    EXPECT_EQ(o.settings.volume.minTruncation, 0.03f);
+    EXPECT_EQ(o.settings.volume.maxWeight, 128.f);
+    EXPECT_EQ(o.settings.depthMax, 3.f);
+    EXPECT_EQ(o.settings.normalDerivativeTruncation, 0.3f);
+    EXPECT_FALSE(o.headless);
+    EXPECT_EQ(o.maxFrames, 0u);
+    EXPECT_EQ(o.slicesDir, "slices");
+    EXPECT_TRUE(o.trajectory.empty());
+    EXPECT_TRUE(o.openclDevice.empty());
 }
 
-TEST(Parameters, ParsesOptions)
+// Every option that tools/benchmark.sh and the end-to-end tests use
+TEST(Options, ParsesOptions)
 {
-    paramProvider p = parse({"--input", "/data/seq", "--filename", "other.txt", "--volume-res", "64",
-                             "--use-icp", "0", "--headless", "--max-frames", "5", "--slices-dir", "",
-                             "--trajectory", "/out/trajectory.txt", "--opencl-device", "Ryzen"});
-    EXPECT_EQ(p.inputPath(), "/data/seq");
-    EXPECT_EQ(p.assocFilename(), "other.txt");
-    EXPECT_EQ(p.volumeRes(), 64u);
-    EXPECT_FALSE(p.isUseICP());
-    EXPECT_TRUE(p.isHeadless());
-    EXPECT_EQ(p.maxFrames(), 5u);
-    EXPECT_TRUE(p.slicesDir().empty());
-    EXPECT_EQ(p.trajectoryPath(), "/out/trajectory.txt");
-    EXPECT_EQ(p.openclDevice(), "Ryzen");
+    const Options o = parseOptions(
+        {"--input", "/data/seq", "--filename", "other.txt", "--volume-res", "64", "--volume-size", "2.5",
+         "--depth-truncation", "4", "--normal-deriv-trunc", "0.2", "--tsdf-max-trunc", "0.05", "--tsdf-min-trunc",
+         "0.04", "--tsdf-max-weight", "64", "--tracker", "gt", "--headless", "--max-frames", "5", "--slices-dir", "",
+         "--trajectory", "/out/trajectory.txt", "--opencl-device", "Ryzen"});
+    EXPECT_EQ(o.input, "/data/seq");
+    EXPECT_EQ(o.associationFile, "other.txt");
+    EXPECT_EQ(o.settings.volume.resolution, 64);
+    EXPECT_EQ(o.settings.volume.size, 2.5f);
+    EXPECT_EQ(o.settings.depthMax, 4.f);
+    EXPECT_EQ(o.settings.normalDerivativeTruncation, 0.2f);
+    EXPECT_EQ(o.settings.volume.maxTruncation, 0.05f);
+    EXPECT_EQ(o.settings.volume.minTruncation, 0.04f);
+    EXPECT_EQ(o.settings.volume.maxWeight, 64.f);
+    EXPECT_EQ(o.tracker, Tracker::GroundTruth);
+    EXPECT_TRUE(o.headless);
+    EXPECT_EQ(o.maxFrames, 5u);
+    EXPECT_TRUE(o.slicesDir.empty());
+    EXPECT_EQ(o.trajectory, "/out/trajectory.txt");
+    EXPECT_EQ(o.openclDevice, "Ryzen");
+
+    EXPECT_EQ(parseOptions({"-i", "/data/seq", "-f", "other.txt"}).associationFile, "other.txt");
 }
 
-TEST(Parameters, HelpIsReportedSeparately)
+TEST(Options, UseIcpSelectsTheTracker)
 {
-    EXPECT_THROW(parse({"--help"}), helpCalled);
+    EXPECT_EQ(parseOptions({"--use-icp", "0"}).tracker, Tracker::GroundTruth);
+    EXPECT_EQ(parseOptions({"--use-icp", "1"}).tracker, Tracker::CpuIcp);
+    EXPECT_EQ(parseOptions({"--tracker", "cpu"}).tracker, Tracker::CpuIcp);
+    EXPECT_NE(parseError({"--use-icp", "0", "--tracker", "gt"}).find("excludes"), std::string::npos);
 }
 
-TEST(Parameters, RejectsInvalidValues)
+TEST(Options, HelpListsTheOptions)
 {
-    EXPECT_THROW(parse({"--volume-res", "0"}), std::invalid_argument);
-    EXPECT_THROW(parse({"--volume-res", "4096"}), std::invalid_argument);
-    EXPECT_THROW(parse({"--volume-size", "-1"}), std::invalid_argument);
-    EXPECT_THROW(parse({"--tsdf-max-trunc", "0"}), std::invalid_argument);
-    EXPECT_THROW(parse({"--tsdf-max-weight", "0"}), std::invalid_argument);
-    EXPECT_THROW(parse({"--unknown-option"}), boost::program_options::error);
+    const std::variant<Options, HelpRequest> result = parse({"--volume-res", "0", "--help"});
+    ASSERT_TRUE(std::holds_alternative<HelpRequest>(result));
+    const std::string& help = std::get<HelpRequest>(result).text;
+    for (const char* option : {"--input", "--filename", "--tracker", "--use-icp", "--volume-res", "--volume-size",
+                               "--depth-truncation", "--normal-deriv-trunc", "--tsdf-max-trunc", "--tsdf-min-trunc",
+                               "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir", "--trajectory",
+                               "--opencl-device"})
+        EXPECT_NE(help.find(option), std::string::npos) << option;
+}
+
+TEST(Options, RejectsInvalidValuesNamingTheOption)
+{
+    EXPECT_EQ(parseError({"--volume-res", "0"}), "--volume-res must be in the range 1..1024");
+    EXPECT_EQ(parseError({"--volume-res", "4096"}), "--volume-res must be in the range 1..1024");
+    EXPECT_EQ(parseError({"--volume-size", "-1"}), "--volume-size must be positive");
+    EXPECT_EQ(parseError({"--depth-truncation", "nan"}), "--depth-truncation must be positive");
+    EXPECT_EQ(parseError({"--normal-deriv-trunc", "0"}), "--normal-deriv-trunc must be positive");
+    EXPECT_EQ(parseError({"--tsdf-max-trunc", "0"}), "--tsdf-max-trunc must be positive");
+    EXPECT_EQ(parseError({"--tsdf-min-trunc", "0"}), "--tsdf-min-trunc must be positive");
+    EXPECT_EQ(parseError({"--tsdf-max-weight", "0"}), "--tsdf-max-weight must be positive");
+    // Positive, but not a value that the reconstruction can use
+    for (const char* option : {"--volume-size", "--depth-truncation", "--normal-deriv-trunc", "--tsdf-max-trunc",
+                               "--tsdf-min-trunc", "--tsdf-max-weight"})
+        EXPECT_EQ(parseError({option, "inf"}), std::string(option) + " must be a finite number");
+    for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
+             {"--unknown-option"}, {"--tracker", "orb"}, {"--max-frames", "-1"}, {"--volume-res", "many"}})
+        EXPECT_NE(parseError(args).find("--help lists the options"), std::string::npos) << args.front();
+}
+
+TEST(Options, DescribesEveryOption)
+{
+    const std::string description = describe(parseOptions({"--tracker", "gt", "--trajectory", "t.txt"}));
+    EXPECT_NE(description.find("tracker: gt\n"), std::string::npos) << description;
+    EXPECT_NE(description.find("trajectory: t.txt\n"), std::string::npos) << description;
+    for (const char* option : {"input", "filename", "volume-res", "volume-size", "depth-truncation",
+                               "normal-deriv-trunc", "tsdf-max-trunc", "tsdf-min-trunc", "tsdf-max-weight",
+                               "headless", "max-frames", "slices-dir", "opencl-device"})
+        EXPECT_NE(description.find(std::string(option) + ": "), std::string::npos) << option;
 }
 
 } // namespace kinfu::app::test

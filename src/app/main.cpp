@@ -11,6 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <Eigen/Geometry>
@@ -26,7 +27,7 @@
 #include "camera_tracker.hpp"
 #include "depth_image.hpp"
 #include "model_agreement.hpp"
-#include "param_provider.hpp"
+#include "options.hpp"
 #include "planar_image.hpp"
 #include "tum_dataset.hpp"
 #include "tum_trajectory.hpp"
@@ -41,16 +42,6 @@ namespace {
 Intrinsics fr1Camera(int width, int height)
 {
     return {517.3f, 516.5f, 318.6f, 255.3f, width, height};
-}
-
-Settings settingsOf(paramProvider& parameters)
-{
-    Settings settings;
-    settings.volume = {static_cast<int>(parameters.volumeRes()), parameters.volumeSize(), parameters.tsdfMaxTrunc(),
-                       parameters.tsdfMinTrunc(), parameters.tsdfMaxWeight()};
-    settings.depthMax = parameters.depthTruncation();
-    settings.normalDerivativeTruncation = parameters.normalDerivTrunc();
-    return settings;
 }
 
 // The device named by --opencl-device, otherwise by KINFU_OPENCL_DEVICE (see gpu::selectDevice)
@@ -98,32 +89,39 @@ void printModelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedD
 
 int run(int argc, char* argv[])
 try {
-    paramProvider parameters(argc, argv);
-    const TumDataset dataset(parameters.inputPath(), parameters.assocFilename());
+    const std::variant<Options, HelpRequest> commandLine = parseCommandLine(argc, argv);
+    if (const auto* help = std::get_if<HelpRequest>(&commandLine)) {
+        std::cout << help->text << std::endl;
+        return 0;
+    }
+    const Options& options = std::get<Options>(commandLine);
+    std::cout << "Options:\n"
+              << describe(options) << std::flush;
+
+    const TumDataset dataset(options.input, options.associationFile);
     if (dataset.size() == 0)
         throw std::runtime_error("The association file does not contain any frames");
     const std::size_t frameCount =
-        parameters.maxFrames() > 0 ? std::min<std::size_t>(parameters.maxFrames(), dataset.size()) : dataset.size();
+        options.maxFrames > 0 ? std::min(options.maxFrames, dataset.size()) : dataset.size();
 
-    const gpu::Device device = openclDevice(parameters.openclDevice());
+    const gpu::Device device = openclDevice(options.openclDevice);
     printDevice(device);
     const cl::CommandQueue& queue = device.queue();
 
     // The first frame tells the image size, and its ground truth pose is the origin of the others
     const TumFrame firstFrame = dataset.frame(0);
     const Intrinsics intrinsics = fr1Camera(firstFrame.depth.cols, firstFrame.depth.rows);
-    const Settings settings = settingsOf(parameters);
+    const Settings& settings = options.settings;
     Pipeline pipeline(device, intrinsics, settings);
-    const Tracker trackerKind = parameters.isUseICP() ? Tracker::CpuIcp : Tracker::GroundTruth;
-    CameraTracker tracker(trackerKind, intrinsics, settings.depthMax, firstFrame.T_world_camera);
+    CameraTracker tracker(options.tracker, intrinsics, settings.depthMax, firstFrame.T_world_camera);
     std::optional<Viewer> viewer;
-    if (!parameters.isHeadless())
+    if (!options.headless)
         viewer.emplace(intrinsics);
 
     // Estimated camera pose of every frame, identified by the timestamp of its depth image
     std::optional<TumTrajectoryWriter> trajectory;
-    if (!parameters.trajectoryPath().empty())
-        trajectory.emplace(parameters.trajectoryPath());
+    if (!options.trajectory.empty())
+        trajectory.emplace(options.trajectory);
 
     gpu::Stopwatch frameTime(queue);
     gpu::Stopwatch trackingTime(queue);
@@ -175,7 +173,7 @@ try {
 
         std::cout << "Frame: " << index << (tracked ? " integrated" : " not integrated (tracking failed)") << '\n'
                   << "Frame time: " << frameTime.elapsedMilliseconds() << "ms" << '\n';
-        if (trackerKind == Tracker::CpuIcp)
+        if (options.tracker == Tracker::CpuIcp)
             std::cout << "ICP time: " << trackingMilliseconds << "ms" << '\n';
         if (result)
             std::cout << "Surface measurement time: " << result->timings.surfaceMeasurement << "ms" << '\n'
@@ -187,14 +185,11 @@ try {
 
     if (trajectory)
         trajectory->close();
-    if (!parameters.slicesDir().empty()) {
+    if (!options.slicesDir.empty()) {
         const std::vector<float> values = gpu::download<float>(queue, pipeline.volume().values());
         const auto resolution = static_cast<std::size_t>(settings.volume.resolution);
-        writeVolumeSlices(values.data(), resolution, resolution, resolution, parameters.slicesDir(), "TSDFValues");
+        writeVolumeSlices(values.data(), resolution, resolution, resolution, options.slicesDir, "TSDFValues");
     }
-    return 0;
-} catch (const helpCalled& help) {
-    std::cout << help.what() << std::endl;
     return 0;
 } catch (const std::exception& error) {
     std::cerr << "Error: " << error.what() << std::endl;

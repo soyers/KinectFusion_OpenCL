@@ -22,7 +22,7 @@ $SUDO apt-get install -y --no-install-recommends \
     ninja-build \
     pkg-config \
     python3 \
-    libboost-program-options-dev \
+    libcli11-dev \
     libeigen3-dev \
     libopencv-dev \
     libgtest-dev \

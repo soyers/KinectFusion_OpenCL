@@ -6,7 +6,7 @@ add_library(kinfu_app STATIC
     cpu_icp.cpp
     depth_image.cpp
     model_agreement.cpp
-    param_provider.cpp
+    options.cpp
     planar_image.cpp
     tum_dataset.cpp
     tum_trajectory.cpp
@@ -16,7 +16,7 @@ add_library(kinfu_app STATIC
 target_include_directories(kinfu_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(kinfu_app PUBLIC
     kinfu
-    Boost::program_options
+    CLI11::CLI11
     Eigen3::Eigen
     opencv_core
     opencv_highgui

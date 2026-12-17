@@ -4,12 +4,6 @@
 # A custom OpenCV installation can be selected with -DOpenCV_DIR=<path to OpenCVConfig.cmake>
 cmake_minimum_required(VERSION 3.25)
 
-if(POLICY CMP0167)
-    # Use the BoostConfig.cmake shipped with Boost instead of the removed FindBoost module
-    cmake_policy(SET CMP0167 NEW)
-endif()
-
-
 #############################################################################
 ##################### Set up project and cmake options ######################
 #############################################################################
@@ -33,8 +27,8 @@ option(KINFU_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 # Eigen
 find_package(Eigen3 3.4 REQUIRED NO_MODULE)
 
-# Boost
-find_package(Boost REQUIRED COMPONENTS program_options)
+# CLI11, the command line parser of the executable
+find_package(CLI11 2 REQUIRED CONFIG)
 
 # OpenCV 3.1 or newer with the rgbd module from opencv_contrib. A local installation created by
 # setup_external.sh in libs/opencv is used if it exists, -DOpenCV_DIR still takes precedence.

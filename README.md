@@ -11,7 +11,7 @@ This repository is a development repository for creating an OpenCL implementatio
 - A C++20 compiler (GCC or Clang), CMake 3.25 or newer and Ninja
 - OpenCL 1.2 headers, ICD loader and a driver (any GPU driver, or [PoCL](https://portablecl.org) for CPUs)
 - [OpenCV](https://github.com/opencv/opencv) 3.1 or newer (4.x recommended) with the `rgbd` module from [OpenCV Contrib](https://github.com/opencv/opencv_contrib)
-- Boost.Program_options
+- [CLI11](https://github.com/CLIUtils/CLI11) 2.x
 - Eigen 3.4
 - GoogleTest for the test suite
 
@@ -46,7 +46,7 @@ The OpenCL kernels are compiled into the executable, so it does not need the sou
 Without arguments, started from the repository root, the reconstruction runs on the downloaded fr1/xyz sequence. `--help` lists all options, for example:
 
 - `--input <dir>` and `--filename <file>`: dataset folder and association file (relative to the dataset folder or absolute)
-- `--use-icp 0`: use the ground truth poses of the dataset instead of ICP tracking
+- `--tracker gt`: use the ground truth poses of the dataset instead of tracking the camera with the ICP of OpenCV (`--tracker cpu`, the default); `--use-icp 0|1` is the older name of `--tracker gt|cpu`
 - `--headless`: do not open any windows, `--max-frames <n>`: stop after n frames
 - `--slices-dir <dir>`: where the TSDF slices are written at the end (default: `slices` in the working directory, an empty string disables them)
 - `--trajectory <file>`: write the estimated camera pose of every frame in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`)
