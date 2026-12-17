@@ -28,5 +28,6 @@ $SUDO apt-get install -y --no-install-recommends \
     libgtest-dev \
     ocl-icd-opencl-dev \
     opencl-headers \
+    opencl-clhpp-headers \
     pocl-opencl-icd \
     clinfo

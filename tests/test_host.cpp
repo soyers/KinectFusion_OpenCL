@@ -27,82 +27,15 @@ const float kNaN = std::numeric_limits<float>::quiet_NaN();
 
 // ------------------------------------------------------------------ math helpers
 
-TEST(HostMath, SignHandlesNegativeZeroAndPositive)
-{
-    EXPECT_EQ(sign(-2.5f), -1.f);
-    EXPECT_EQ(sign(0.f), 0.f);
-    EXPECT_EQ(sign(3.f), 1.f);
-}
-
-TEST(HostMath, TruncateDerivativeKeepsSign)
-{
-    EXPECT_FLOAT_EQ(truncateDerivative(0.5f, 0.3f), 0.3f);
-    EXPECT_FLOAT_EQ(truncateDerivative(-0.5f, 0.3f), -0.3f);
-    EXPECT_FLOAT_EQ(truncateDerivative(-0.1f, 0.3f), -0.1f);
-}
-
 TEST(HostMath, IsValidDepth)
 {
     EXPECT_TRUE(isValidDepth(1.f, 3.f));
+    EXPECT_TRUE(isValidDepth(3.f, 3.f));
+    EXPECT_FALSE(isValidDepth(0.01f, 3.f));
     EXPECT_FALSE(isValidDepth(0.f, 3.f));
     EXPECT_FALSE(isValidDepth(0.005f, 3.f));
     EXPECT_FALSE(isValidDepth(3.5f, 3.f));
     EXPECT_FALSE(isValidDepth(kNaN, 3.f));
-}
-
-TEST(HostMath, VoxelGlobalConversionRoundTrip)
-{
-    const cl_float3 p = {{0.3f, -0.7f, 1.1f}};
-    const cl_float3 voxel = convertGlobalVoxel(p, 128, 3.f);
-    const cl_float3 back = convertVoxelGlobal(voxel, 128, 3.f);
-    EXPECT_NEAR(back.s[0], p.s[0], 1e-5f);
-    EXPECT_NEAR(back.s[1], p.s[1], 1e-5f);
-    EXPECT_NEAR(back.s[2], p.s[2], 1e-5f);
-    // the volume is centered at the origin
-    const cl_float3 center = convertGlobalVoxel(cl_float3{{0.f, 0.f, 0.f}}, 128, 3.f);
-    EXPECT_FLOAT_EQ(center.s[0], 64.f);
-}
-
-TEST(HostMath, MatrixVectorProductIgnoresUnusedComponent)
-{
-    // cl_float3 is a cl_float4 on the host, the w component must not leak into 3D math
-    float3x3 m = convertEigen(Eigen::Matrix3f(Eigen::Matrix3f::Identity() * 2.f));
-    cl_float3 v = {{1.f, 2.f, 3.f}};
-    v.s[3] = kNaN;
-    const cl_float3 r = m * v;
-    EXPECT_FLOAT_EQ(r.s[0], 2.f);
-    EXPECT_FLOAT_EQ(r.s[1], 4.f);
-    EXPECT_FLOAT_EQ(r.s[2], 6.f);
-
-    cl_float3 u = {{3.f, 0.f, 4.f}};
-    u.s[3] = 100.f;
-    EXPECT_FLOAT_EQ(length(u), 5.f);
-    const cl_float3 n = normalize(u);
-    EXPECT_FLOAT_EQ(n.s[0], 0.6f);
-    EXPECT_FLOAT_EQ(n.s[2], 0.8f);
-}
-
-TEST(HostMath, ProjectPointWithIntrinsics)
-{
-    Eigen::Matrix3f k;
-    k << 500.f, 0.f, 320.f,
-         0.f, 400.f, 240.f,
-         0.f, 0.f, 1.f;
-    cl_float3 v = {{0.2f, -0.1f, 2.f}};
-    v.s[3] = 12345.f;
-    const cl_float2 p = projectPoint(v, convertEigen(k));
-    EXPECT_FLOAT_EQ(p.s[0], 320.f + 500.f * 0.1f);
-    EXPECT_FLOAT_EQ(p.s[1], 240.f - 400.f * 0.05f);
-}
-
-TEST(HostMath, Matrix4ConversionRoundTrip)
-{
-    Eigen::Matrix4f m;
-    m << 1, 2, 3, 4,
-         5, 6, 7, 8,
-         9, 10, 11, 12,
-         13, 14, 15, 16;
-    EXPECT_TRUE(convertEigen(convertEigen(m)).isApprox(m));
 }
 
 TEST(HostMath, CentroidIgnoresInvalidVerticesAndHandlesEmptyMaps)

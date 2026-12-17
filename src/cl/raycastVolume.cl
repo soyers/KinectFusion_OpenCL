@@ -1,6 +1,94 @@
 #define RAYCASTER_DIR_MIN_VALUE       0.000001f
 #define RAYCASTER_STEP                1.0f   // ray marching step in voxels
 
+inline float loadTSDFValue(__global const float* d_valuesTSDF, const uint3 pos, const uint volumeRes)
+{
+  return d_valuesTSDF[pos.x + volumeRes * (pos.y + volumeRes * pos.z)];
+}
+
+inline float3 loadTSDFColor(__global const float* d_colorTSDF, const uint3 pos, const uint volumeRes)
+{
+  uint idxX = pos.x + volumeRes * (pos.y + volumeRes * pos.z);
+  uint idxY = idxX + volumeRes * volumeRes * volumeRes;
+  uint idxZ = idxY + volumeRes * volumeRes * volumeRes;
+  return (float3){d_colorTSDF[idxX], d_colorTSDF[idxY], d_colorTSDF[idxZ]};
+}
+
+// Trilinear interpolation of the TSDF. Unobserved voxels are NaN.
+// skipUnobserved = true: unobserved corners are ignored and the weights of the observed corners
+//   are renormalized, so unobserved voxels neither invalidate nor bias the result. NaN is only
+//   returned if no corner was observed.
+// skipUnobserved = false: NaN is returned as soon as a corner with nonzero weight is unobserved.
+// Requires point + 1 < volumeRes on every axis.
+inline float trilinearTSDFValues(__global const float* d_valuesTSDF, float3 point, const uint volumeRes, bool skipUnobserved)
+{
+    uint3 floored = (uint3){(uint)point.x, (uint)point.y, (uint)point.z};
+    float3 posInside = point - (float3){(float)floored.x, (float)floored.y, (float)floored.z};
+
+    float sum = 0.f;
+    float weightSum = 0.f;
+    for (uint dz = 0; dz < 2; ++dz)
+    {
+        for (uint dy = 0; dy < 2; ++dy)
+        {
+            for (uint dx = 0; dx < 2; ++dx)
+            {
+                float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) * (dz ? posInside.z : 1.f - posInside.z);
+                if (weight <= 0.f) continue;
+                float value = loadTSDFValue(d_valuesTSDF, floored + (uint3){dx, dy, dz}, volumeRes);
+                if (isnan(value))
+                {
+                    if (!skipUnobserved) return NAN;
+                    continue;
+                }
+                sum += weight * value;
+                weightSum += weight;
+            }
+        }
+    }
+    return weightSum > 0.f ? sum / weightSum : NAN;
+}
+
+// Trilinear interpolation of the colors of the observed voxels (see trilinearTSDFValues)
+inline float3 trilinearTSDFColors(__global const float* d_colorTSDF, __global const float* d_valuesTSDF, float3 point, const uint volumeRes)
+{
+    uint3 floored = (uint3){(uint)point.x, (uint)point.y, (uint)point.z};
+    float3 posInside = point - (float3){(float)floored.x, (float)floored.y, (float)floored.z};
+
+    float3 sum = (float3){0.f, 0.f, 0.f};
+    float weightSum = 0.f;
+    for (uint dz = 0; dz < 2; ++dz)
+    {
+        for (uint dy = 0; dy < 2; ++dy)
+        {
+            for (uint dx = 0; dx < 2; ++dx)
+            {
+                float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) * (dz ? posInside.z : 1.f - posInside.z);
+                if (weight <= 0.f) continue;
+                uint3 corner = floored + (uint3){dx, dy, dz};
+                if (isnan(loadTSDFValue(d_valuesTSDF, corner, volumeRes))) continue;
+                sum += weight * loadTSDFColor(d_colorTSDF, corner, volumeRes);
+                weightSum += weight;
+            }
+        }
+    }
+    return weightSum > 0.f ? sum / weightSum : (float3){0.f, 0.f, 0.f};
+}
+
+inline float3 safeLoadColor(__global const float* d_colorTSDF, __global const float* d_valuesTSDF, const float3 pos, const uint volumeRes, const float volumeSize)
+{
+    //return zero vector if position is out of volume bounds
+    if(pos.x <= 0 || pos.x + 1 >= volumeRes || pos.y <= 0 || pos.y + 1 >= volumeRes || pos.z <= 0 || pos.z + 1 >= volumeRes) return (float3){0, 0, 0};
+    return trilinearTSDFColors(d_colorTSDF, d_valuesTSDF, pos, volumeRes);
+}
+
+inline float safeLoadTSDF(__global const float* d_valuesTSDF, const float3 pos, const uint volumeRes, bool skipUnobserved)
+{
+    //return NaN if out of or on bounds
+    if(pos.x <= 0 || pos.x + 1 >= volumeRes || pos.y <= 0 || pos.y + 1 >= volumeRes || pos.z <= 0 || pos.z + 1 >= volumeRes) return NAN;
+    return trilinearTSDFValues(d_valuesTSDF, pos, volumeRes, skipUnobserved);
+}
+
 // 1/v without producing infinities for (almost) axis parallel rays
 inline float safeInverse(float v)
 {

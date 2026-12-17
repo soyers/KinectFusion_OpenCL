@@ -54,23 +54,17 @@ std::string deviceInfo(cl_device_id device, cl_device_info name)
     return value.data();
 }
 
-// Builds a program as OpenCL C 1.2. The device functions of clMath.hpp and helpers.hpp are compiled
-// in front of its source. Each embedded source starts with a #line directive, so the build log
-// names the original file and line.
+// Builds a program as OpenCL C 1.2, with the device functions of common.cl compiled in front of its
+// source. Each embedded source starts with a #line directive, so the build log names the original
+// file and line.
 cl_program createProgram(cl_context context, cl_device_id device, const ProgramSource& program, const std::string& extraBuildOptions)
 {
     cl_int error;
 
-    const std::string_view sources[] = {kinfu::kernels::clMath_hpp, kinfu::kernels::helpers_hpp, program.source};
-    const char* sourceArray[3];
-    size_t lengthArray[3];
-    for (size_t i = 0; i < 3; ++i)
-    {
-        sourceArray[i] = sources[i].data();
-        lengthArray[i] = sources[i].size();
-    }
+    const char* sourceArray[2] = {kinfu::kernels::common_cl.data(), program.source.data()};
+    size_t lengthArray[2] = {kinfu::kernels::common_cl.size(), program.source.size()};
 
-    cl_program result = clCreateProgramWithSource(context, 3, sourceArray, lengthArray, &error);
+    cl_program result = clCreateProgramWithSource(context, 2, sourceArray, lengthArray, &error);
     CHECK_OPENCL_CALL(error);
 
     const std::string options = "-cl-std=CL1.2 " + extraBuildOptions;

@@ -2,13 +2,10 @@
 #define KERNELEXECUTORS_HPP
 
 
-#ifndef __OPENCL_C_VERSION__
 #ifdef __APPLE__
     #include "OpenCL/opencl.h"
 #else
     #include "CL/cl.h"
-#endif
-  #include <cmath>
 #endif
 
 #include "OpenclFrame.hpp"

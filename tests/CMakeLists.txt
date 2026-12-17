@@ -11,8 +11,18 @@ target_link_libraries(kinfu_trajectory_tests PRIVATE kinfu_trajectory_evaluation
 gtest_discover_tests(kinfu_trajectory_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 60 LABELS host)
 
 # Kernel and pipeline tests, they need an OpenCL device (PoCL in CI)
-add_executable(kinfu_kernel_tests test_kernels.cpp)
-target_link_libraries(kinfu_kernel_tests PRIVATE kinfu_core GTest::gtest_main)
+find_package(OpenCLHeaders REQUIRED)
+find_package(OpenCLHeadersCpp REQUIRED)
+add_executable(kinfu_kernel_tests test_kernels.cpp test_kernel_helpers.cpp)
+target_link_libraries(kinfu_kernel_tests PRIVATE kinfu_core OpenCL::HeadersCpp GTest::gtest_main)
+target_compile_definitions(kinfu_kernel_tests PRIVATE
+    CL_HPP_TARGET_OPENCL_VERSION=120 CL_HPP_MINIMUM_OPENCL_VERSION=120 CL_HPP_ENABLE_EXCEPTIONS)
+# The device functions of the kernels and the test kernels that evaluate them
+kinfu_embed_kernels(kinfu_kernel_tests NAMESPACE kinfu::test::kernels BASE_DIR ${PROJECT_SOURCE_DIR} SOURCES
+    ${PROJECT_SOURCE_DIR}/src/cl/common.cl
+    ${PROJECT_SOURCE_DIR}/src/cl/normalMap.cl
+    kernel_helpers.cl
+)
 gtest_discover_tests(kinfu_kernel_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 300 LABELS opencl)
 
 add_executable(kinfu_pipeline_tests test_pipeline.cpp)

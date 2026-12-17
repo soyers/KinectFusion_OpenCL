@@ -82,8 +82,7 @@ target_compile_definitions(kinfu_core PUBLIC CL_TARGET_OPENCL_VERSION=120)
 # The sources of the OpenCL programs are compiled into the library, so the executable needs no
 # files of the source tree at run time
 kinfu_embed_kernels(kinfu_core NAMESPACE kinfu::kernels BASE_DIR src SOURCES
-    src/clMath.hpp
-    src/helpers.hpp
+    src/cl/common.cl
     src/cl/normalMap.cl
     src/cl/raycastVolume.cl
     src/cl/tsdfIntegration.cl

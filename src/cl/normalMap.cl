@@ -1,3 +1,9 @@
+// Limits the magnitude of a derivative to threshold
+inline float truncateDerivative(float dev, float threshold)
+{
+    return threshold < fabs(dev) ? threshold * sign(dev) : dev;
+}
+
 __kernel void normalMap_kernel(__global float* d_normalMap, __global const float* d_vertexMap, float derivativeTrunc, uint w, uint h)
 {
     // calculate thread indices
