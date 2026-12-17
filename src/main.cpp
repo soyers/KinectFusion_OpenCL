@@ -158,6 +158,7 @@ int main(int argc, char * argv[])
         cl_uint maxNumFrames = benchProvider.size();
         if (paramProv.maxFrames() > 0 && paramProv.maxFrames() < maxNumFrames)
             maxNumFrames = paramProv.maxFrames();
+        cl_uint trackingFailures = 0;
 
         //Estimated camera pose of every frame, identified by the timestamp of its depth image
         std::ofstream trajectory;
@@ -197,6 +198,7 @@ int main(int argc, char * argv[])
             }
 
             //Find new pose
+            bool tracked = true;
             if (paramProv.isUseICP())
             {
                 //Start ICP timer
@@ -209,7 +211,7 @@ int main(int argc, char * argv[])
                 //Approximate new pose using ICP
                 if (frameNumber > 0)
                 {
-                    icpInstance.calculateTransform(raycastColor, raycastDepth, nextColor, nextDepth);
+                    tracked = icpInstance.calculateTransform(raycastColor, raycastDepth, nextColor, nextDepth);
                 }
 
                 pose = icpInstance.getCurrPos();
@@ -221,7 +223,7 @@ int main(int argc, char * argv[])
                 pose = initialPoseInv * benchProvider.currentPos();
             }
 
-            //calculate current pose
+            //calculate current pose, the previous one if tracking failed
             Eigen::Matrix4f trans = centroidTrans * pose;
             if (trajectory.is_open())
                 writeTumPose(trajectory, benchProvider.currentDepthTimestamp(), trans);
@@ -229,49 +231,59 @@ int main(int argc, char * argv[])
             //Run normalmap Kernel
             calculateNormalMap(clFrame, normalMap.deviceBuffer(), vertexMap.deviceBuffer(), paramProv.normalDerivTrunc(), w, h);
 
-            //Start tsdf integration timer
-            tsdfIntegrationTime.start();
-            //Integrate frame into tsdf volume
-            tsdfInstance.integrate(depth.deviceBuffer(), colorImage.deviceBuffer(), k, Eigen::Matrix4f(trans.inverse()), paramProv.tsdfMaxTrunc(), paramProv.tsdfMinTrunc(), paramProv.tsdfMaxWeight(), w, h, paramProv.volumeRes(), paramProv.volumeSize());
-            //Stop tsdf integration timer
-            tsdfIntegrationTime.end();
-
-            //Start raycast timer
-            raycastTime.start();
-            //Raycast volume
-            rc.raycastVolume(tsdfInstance, trans);
-            //Stop raycast timer
-            raycastTime.end();
-
-            //Set raycast depth and color for the next frame (model prediction for ICP)
-            rc.depthMapBuffer().download();
-            rc.colorMapBuffer().download();
-            interleave(raycastDepth, rc.depthMapBuffer().hostBuffer());
-            interleave(raycastColor, rc.colorMapBuffer().hostBuffer());
-
-            //Report how well the model predicted from the current pose explains the measured depth
+            if (tracked)
             {
-                const cv::Mat measured = benchProvider.currentDepth();
-                size_t validMeasurements = 0, covered = 0;
-                double depthDiffSum = 0.0;
-                for (int v = 0; v < measured.rows; ++v)
+                //Start tsdf integration timer
+                tsdfIntegrationTime.start();
+                //Integrate frame into tsdf volume
+                tsdfInstance.integrate(depth.deviceBuffer(), colorImage.deviceBuffer(), k, Eigen::Matrix4f(trans.inverse()), paramProv.tsdfMaxTrunc(), paramProv.tsdfMinTrunc(), paramProv.tsdfMaxWeight(), w, h, paramProv.volumeRes(), paramProv.volumeSize());
+                //Stop tsdf integration timer
+                tsdfIntegrationTime.end();
+
+                //Start raycast timer
+                raycastTime.start();
+                //Raycast volume
+                rc.raycastVolume(tsdfInstance, trans);
+                //Stop raycast timer
+                raycastTime.end();
+
+                //Set raycast depth and color for the next frame (model prediction for ICP)
+                rc.depthMapBuffer().download();
+                rc.colorMapBuffer().download();
+                interleave(raycastDepth, rc.depthMapBuffer().hostBuffer());
+                interleave(raycastColor, rc.colorMapBuffer().hostBuffer());
+
+                //Report how well the model predicted from the current pose explains the measured depth
                 {
-                    for (int u = 0; u < measured.cols; ++u)
+                    const cv::Mat measured = benchProvider.currentDepth();
+                    size_t validMeasurements = 0, covered = 0;
+                    double depthDiffSum = 0.0;
+                    for (int v = 0; v < measured.rows; ++v)
                     {
-                        const float d = measured.at<float>(v, u);
-                        if (!isValidDepth(d, paramProv.depthTruncation())) continue;
-                        ++validMeasurements;
-                        const float r = raycastDepth.at<float>(v, u);
-                        if (isnan(r)) continue;
-                        ++covered;
-                        depthDiffSum += std::fabs(r - d);
+                        for (int u = 0; u < measured.cols; ++u)
+                        {
+                            const float d = measured.at<float>(v, u);
+                            if (!isValidDepth(d, paramProv.depthTruncation())) continue;
+                            ++validMeasurements;
+                            const float r = raycastDepth.at<float>(v, u);
+                            if (isnan(r)) continue;
+                            ++covered;
+                            depthDiffSum += std::fabs(r - d);
+                        }
                     }
+                    std::cout << std::fixed << std::setprecision(5)
+                              << "Model agreement: coverage=" << (validMeasurements ? (double)covered / validMeasurements : 0.0)
+                              << " mean_abs_depth_diff=" << (covered ? depthDiffSum / covered : 0.0) << std::endl;
+                    std::cout.unsetf(std::ios_base::floatfield);
+                    std::cout << std::setprecision(6);
                 }
-                std::cout << std::fixed << std::setprecision(5)
-                          << "Model agreement: coverage=" << (validMeasurements ? (double)covered / validMeasurements : 0.0)
-                          << " mean_abs_depth_diff=" << (covered ? depthDiffSum / covered : 0.0) << std::endl;
-                std::cout.unsetf(std::ios_base::floatfield);
-                std::cout << std::setprecision(6);
+            }
+            else
+            {
+                //Fusing the frame at a wrong pose would corrupt the model. The model prediction of
+                //the previous frame stays valid for tracking the next frame.
+                ++trackingFailures;
+                std::cout << "Model agreement: skipped (tracking failed)" << std::endl;
             }
 
             //Output
@@ -294,18 +306,22 @@ int main(int argc, char * argv[])
                 cv::waitKey(FRAME_TIME);
             }
 
-            std::cout << "Frame: " << frameNumber << " integrated" << std::endl;
+            std::cout << "Frame: " << frameNumber << (tracked ? " integrated" : " not integrated (tracking failed)") << std::endl;
 
             //Stop timer for entire frame
             frameTime.end();
 
             //Print timings
             std::cout << "Frame time: " <<  frameTime.measurement() * 1000.f << "ms" << std::endl;
-            std::cout << "TSDF integration time: " <<  tsdfIntegrationTime.measurement() * 1000.f << "ms" << std::endl;
             if (paramProv.isUseICP())
                 std::cout << "ICP time: " <<  icpTime.measurement() * 1000.f << "ms" << std::endl;
-            std::cout << "Raycast time: " <<  raycastTime.measurement() * 1000.f << "ms" << std::endl;
+            if (tracked)
+            {
+                std::cout << "TSDF integration time: " <<  tsdfIntegrationTime.measurement() * 1000.f << "ms" << std::endl;
+                std::cout << "Raycast time: " <<  raycastTime.measurement() * 1000.f << "ms" << std::endl;
+            }
         }
+        std::cout << "Tracking failures: " << trackingFailures << " of " << maxNumFrames << " frames" << std::endl;
 
         if (trajectory.is_open())
         {

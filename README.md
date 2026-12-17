@@ -39,6 +39,7 @@ Without arguments the reconstruction runs on the downloaded fr1/xyz sequence. `-
 - `--trajectory <file>`: write the estimated camera pose of every frame in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`)
 
 For every frame the program reports how well the raycasted model explains the measured depth (`Model agreement: coverage=... mean_abs_depth_diff=...`).
+A frame whose tracking fails keeps the pose of the previous frame and is not fused into the model (`Model agreement: skipped (tracking failed)`); the number of such frames is reported at the end.
 
 ## Tests
     ctest --test-dir build --output-on-failure

@@ -19,13 +19,15 @@ add_executable(kinfu_pipeline_tests test_pipeline.cpp)
 target_link_libraries(kinfu_pipeline_tests PRIVATE kinfu_core GTest::gtest_main)
 gtest_discover_tests(kinfu_pipeline_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 300 LABELS opencl)
 
-# End to end tests of the executable on a synthetic TUM sequence
+# End to end tests of the executable on synthetic TUM sequences
 add_executable(make_synthetic_tum make_synthetic_tum.cpp)
 target_link_libraries(make_synthetic_tum PRIVATE kinfu_core)
 
-set(E2E_DATASET ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum)
-add_test(NAME e2e.generate_dataset COMMAND make_synthetic_tum ${E2E_DATASET} 6)
+add_test(NAME e2e.generate_dataset COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum 6)
 set_tests_properties(e2e.generate_dataset PROPERTIES FIXTURES_SETUP synthetic_tum LABELS e2e)
+add_test(NAME e2e.generate_untrackable_dataset
+         COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_untrackable 6 --untrackable-frame 3)
+set_tests_properties(e2e.generate_untrackable_dataset PROPERTIES FIXTURES_SETUP synthetic_tum_untrackable LABELS e2e)
 
 add_test(NAME e2e.help COMMAND KinectFusion_OpenCL --help)
 set_tests_properties(e2e.help PROPERTIES PASS_REGULAR_EXPRESSION "--use-icp" LABELS e2e)
@@ -33,38 +35,42 @@ set_tests_properties(e2e.help PROPERTIES PASS_REGULAR_EXPRESSION "--use-icp" LAB
 add_test(NAME e2e.missing_dataset_fails COMMAND KinectFusion_OpenCL --headless --input ${CMAKE_CURRENT_BINARY_DIR}/does_not_exist)
 set_tests_properties(e2e.missing_dataset_fails PROPERTIES WILL_FAIL TRUE LABELS e2e)
 
-# Limits with a margin over the values measured with PoCL. In ground truth mode the poses are only
-# rounded to float (ATE 6e-8 m, RPE 1.1e-7 m and 1.8e-6 degrees). The ICP tracks the noise-free
-# sequence with an ATE of 7.4e-5 m and an RPE of 8.8e-5 m and 0.063 degrees.
-foreach(mode groundtruth icp)
-    if(mode STREQUAL "icp")
-        set(use_icp 1)
-        set(max_ate 5e-4)
-        set(max_rpe_translation 5e-4)
-        set(max_rpe_rotation 0.3)
-    else()
-        set(use_icp 0)
-        set(max_ate 1e-6)
-        set(max_rpe_translation 1e-6)
-        set(max_rpe_rotation 1e-4)
-    endif()
-    add_test(NAME e2e.${mode}
+# Runs the executable on a generated sequence and checks the result with run_e2e.cmake:
+#   add_e2e_test(<name> DATASET <dataset> USE_ICP 0|1 MAX_ATE <ATE RMSE limit in m>
+#                MAX_RPE_TRANSLATION <RPE (1 frame) translation RMSE limit in m>
+#                MAX_RPE_ROTATION <RPE (1 frame) rotation RMSE limit in degrees>
+#                [TRACKING_FAILURES <frames whose tracking must fail>...])
+function(add_e2e_test name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "DATASET;USE_ICP;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION"
+                          "TRACKING_FAILURES")
+    add_test(NAME e2e.${name}
         COMMAND ${CMAKE_COMMAND}
             -DEXE=$<TARGET_FILE:KinectFusion_OpenCL>
             -DEVALUATE=$<TARGET_FILE:kinfu_evaluate_trajectory>
-            -DDATASET=${E2E_DATASET}
-            -DUSE_ICP=${use_icp}
+            -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/${arg_DATASET}
+            -DUSE_ICP=${arg_USE_ICP}
             -DVOLUME_RES=192
             -DVOLUME_SIZE=3
-            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/e2e_${mode}
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/e2e_${name}
             -DMIN_COVERAGE=0.99
             -DMAX_DEPTH_DIFF=0.005
-            -DMAX_ATE=${max_ate}
-            -DMAX_RPE_TRANSLATION=${max_rpe_translation}
-            -DMAX_RPE_ROTATION=${max_rpe_rotation}
+            -DMAX_ATE=${arg_MAX_ATE}
+            -DMAX_RPE_TRANSLATION=${arg_MAX_RPE_TRANSLATION}
+            -DMAX_RPE_ROTATION=${arg_MAX_RPE_ROTATION}
+            "-DTRACKING_FAILURES=${arg_TRACKING_FAILURES}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
-    set_tests_properties(e2e.${mode} PROPERTIES FIXTURES_REQUIRED synthetic_tum TIMEOUT 600 LABELS e2e)
-endforeach()
+    set_tests_properties(e2e.${name} PROPERTIES FIXTURES_REQUIRED ${arg_DATASET} TIMEOUT 600 LABELS e2e)
+endfunction()
+
+# Limits with a margin over the values measured with PoCL. In ground truth mode the poses are only
+# rounded to float (ATE 6e-8 m, RPE 1.1e-7 m and 1.8e-6 degrees). The ICP tracks the noise-free
+# sequence with an ATE of 7.4e-5 m and an RPE of 8.8e-5 m and 0.063 degrees (7.4e-5 m, 9.7e-5 m and
+# 0.060 degrees on the sequence with an untrackable frame).
+add_e2e_test(groundtruth DATASET synthetic_tum USE_ICP 0 MAX_ATE 1e-6 MAX_RPE_TRANSLATION 1e-6 MAX_RPE_ROTATION 1e-4)
+add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3)
+# A frame whose tracking fails must not be fused, the following frames are tracked as before
+add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1
+             MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 TRACKING_FAILURES 3)
 
 # Dataset download and association scripts
 find_package(Python3 COMPONENTS Interpreter)
