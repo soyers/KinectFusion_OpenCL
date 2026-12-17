@@ -1,0 +1,64 @@
+revision 879ee1c
+baseline yes
+date 2026-12-17T02:25:09Z
+build.type Release
+host.cpus 2
+host.cpu_max 200000 100000
+env.POCL_CPU_MAX_CU_NUM 2
+dataset rgbd_dataset_freiburg1_xyz
+frame_set docs/benchmarks/associations/fr1_xyz.txt
+frame_set.cksum 3615481979
+opencl.platform Portable Computing Language
+opencl.platform_version OpenCL 3.0 PoCL 5.0+debian  Linux, None+Asserts, RELOC, SPIR, LLVM 16.0.6, SLEEF, DISTRO, POCL_DEBUG
+opencl.device cpu-haswell-AMD Ryzen 5 7430U with Radeon Graphics
+opencl.device_version OpenCL 3.0 PoCL HSTR: cpu-x86_64-pc-linux-gnu-haswell
+opencl.driver_version 5.0+debian
+parameters.use_icp 0
+parameters.max_frames 0
+parameters.volume_res 256
+parameters.volume_size_m 3
+parameters.depth_truncation_m 3
+parameters.normal_deriv_trunc_m 0.3
+parameters.tsdf_max_trunc_m 0.03
+parameters.tsdf_min_trunc_m 0.03
+parameters.tsdf_max_weight 128
+frames.processed 757
+frames.tracking_failures 0
+poses.estimated 757
+poses.associated 757
+ate.rmse_m 1.08229899e-07
+ate.mean_m 9.87687696e-08
+ate.median_m 9.32099053e-08
+ate.p99_m 2.2641245e-07
+ate.max_m 2.72130831e-07
+rpe.1frame.pairs 756
+rpe.1frame.translation.rmse_m 1.351983e-07
+rpe.1frame.translation.mean_m 1.21878383e-07
+rpe.1frame.translation.median_m 1.12925481e-07
+rpe.1frame.translation.p99_m 2.92782687e-07
+rpe.1frame.translation.max_m 4.18165181e-07
+rpe.1frame.rotation.rmse_deg 6.88278942e-06
+rpe.1frame.rotation.mean_deg 6.26095368e-06
+rpe.1frame.rotation.median_deg 5.97064455e-06
+rpe.1frame.rotation.p99_deg 1.45761163e-05
+rpe.1frame.rotation.max_deg 1.74847484e-05
+rpe.1s.pairs 726
+rpe.1s.translation.rmse_m 1.55199367e-07
+rpe.1s.translation.mean_m 1.42576596e-07
+rpe.1s.translation.median_m 1.37811316e-07
+rpe.1s.translation.p99_m 2.93347895e-07
+rpe.1s.translation.max_m 3.48199595e-07
+rpe.1s.rotation.rmse_deg 7.02131681e-06
+rpe.1s.rotation.mean_deg 6.38951884e-06
+rpe.1s.rotation.median_deg 6.12756424e-06
+rpe.1s.rotation.p99_deg 1.35098509e-05
+rpe.1s.rotation.max_deg 1.7872692e-05
+timing.frames 747
+timing.frame.median_ms 1435.62
+timing.frame.p95_ms 2152.86
+timing.icp.median_ms nan
+timing.icp.p95_ms nan
+timing.tsdf_integration.median_ms 168.858
+timing.tsdf_integration.p95_ms 256.101
+timing.raycast.median_ms 1189.7
+timing.raycast.p95_ms 1762.67

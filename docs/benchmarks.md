@@ -79,6 +79,35 @@ both frame sets
 * ATE RMSE <= max(1.1 x baseline, baseline + 3 mm) and
 * RPE (1 frame) translation RMSE and rotation RMSE <= 1.1 x baseline.
 
+## Baselines
+
+The baselines of the CPU ICP (OpenCV `cv::rgbd::ICPOdometry`) were recorded with
+`tools/benchmark.sh --baseline` at revision 879ee1c in the CI image (Ubuntu 24.04, OpenCV 4.6,
+PoCL 5.0 on an AMD Ryzen 5 7430U), limited to 2 CPUs with 2 PoCL threads.
+[benchmarks/baseline](benchmarks/baseline) holds the trajectory, the per-frame CSV and the
+summary of every run.
+
+| Run | Frames | Tracking failures | ATE RMSE | RPE (1 frame) translation RMSE | RPE (1 frame) rotation RMSE | Frame time median / p95 |
+|-----|--------|-------------------|----------|--------------------------------|-----------------------------|-------------------------|
+| [fr1/xyz, ICP](benchmarks/baseline/fr1_xyz_icp/summary.txt) | 757 | 0 | 15.69 mm | 3.153 mm | 0.4759° | 1429 / 2014 ms |
+| [fr1/xyz, ground truth](benchmarks/baseline/fr1_xyz_groundtruth/summary.txt) | 757 | - | 1.1e-4 mm | 1.4e-4 mm | 6.9e-6° | 1436 / 2153 ms |
+| [fr1/desk, ICP](benchmarks/baseline/fr1_desk_icp/summary.txt) | 551 | 141 | 686.6 mm | 32.26 mm | 2.115° | 1299 / 2013 ms |
+
+In ground truth mode the ATE and the RPE only show the rounding of the poses to float.
+
+The CPU ICP does not track fr1/desk through. Its tracking fails for 141 frames in 16 runs
+between frames 151 and 460, and after the failures of frames 301 to 356 the model no longer
+matches the depth images: from frame 357 on, the mean absolute depth difference of the model
+agreement is 0.47 to 0.70 m, against at most 31 mm with ICP on fr1/xyz. The ATE of 0.69 m
+therefore measures a lost camera rather than the accuracy of the tracking; the number of tracking
+failures and the model agreement per frame show changes on this frame set more directly.
+
+The fr1/xyz ICP run reproduces an earlier measurement of the code before the benchmark tools
+were added (ATE RMSE 15.7 mm): no frame failed tracking, so not fusing such frames changes
+nothing here, and all 757 positions and the model agreement of every frame are identical. The
+orientations differ by at most 7e-7 degrees, because the trajectory is written with quaternions
+normalized in float, while the earlier measurement printed them with norms up to 3.9e-7 off 1.
+
 ## Running a benchmark
 
 Download the sequences and build the project in release mode:
