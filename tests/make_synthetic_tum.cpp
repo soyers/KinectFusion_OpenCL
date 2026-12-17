@@ -31,8 +31,7 @@ int main(int argc, char* argv[])
     int resizedFrame = -1;
     float depthScale = 5000.f;
     bool valid = argc == 2 || (argc >= 3 && argc % 2 == 1);
-    for (int i = 3; valid && i + 1 < argc; i += 2)
-    {
+    for (int i = 3; valid && i + 1 < argc; i += 2) {
         const std::string option = argv[i];
         if (option == "--untrackable-frame")
             untrackableFrame = std::atoi(argv[i + 1]);
@@ -45,8 +44,7 @@ int main(int argc, char* argv[])
     }
     // Frame 0 is never tracked, it defines the origin and the image size
     const auto validFrame = [frames](int frame) { return frame == -1 || (frame >= 1 && frame < frames); };
-    if (!valid || !validFrame(untrackableFrame) || !validFrame(resizedFrame) || !(depthScale > 0.f))
-    {
+    if (!valid || !validFrame(untrackableFrame) || !validFrame(resizedFrame) || !(depthScale > 0.f)) {
         std::cerr << "usage: " << argv[0]
                   << " <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]"
                      " [--depth-scale <units per metre>]]"
@@ -71,17 +69,16 @@ int main(int argc, char* argv[])
 
     std::vector<Eigen::Matrix4f> poses = synthetic::trajectory(frames);
     if (untrackableFrame >= 0)
-        poses[untrackableFrame] = poses[untrackableFrame] * synthetic::makePose(0.f, 0.f, Eigen::Vector3f(0.f, 0.f, -0.6f));
-    for (int i = 0; i < frames; ++i)
-    {
+        poses[untrackableFrame] =
+            poses[untrackableFrame] * synthetic::makePose(0.f, 0.f, Eigen::Vector3f(0.f, 0.f, -0.6f));
+    for (int i = 0; i < frames; ++i) {
         const synthetic::Intrinsics frameIntrinsics = i == resizedFrame ? intr.scaled(2) : intr;
         const synthetic::Rendering r = synthetic::render(scene, frameIntrinsics, poses[i], 4.f);
 
         // TUM depth: 16 bit, depthScale (in TUM 5000) units per meter, 0 = no measurement
         cv::Mat depth16(r.depth.size(), CV_16UC1);
         for (int v = 0; v < r.depth.rows; ++v)
-            for (int u = 0; u < r.depth.cols; ++u)
-            {
+            for (int u = 0; u < r.depth.cols; ++u) {
                 const float d = r.depth.at<float>(v, u);
                 depth16.at<uint16_t>(v, u) = std::isnan(d) ? 0 : cv::saturate_cast<uint16_t>(d * depthScale + 0.5f);
             }
@@ -90,8 +87,7 @@ int main(int argc, char* argv[])
 
         const std::string depthFile = "depth/" + std::to_string(i) + ".png";
         const std::string colorFile = "rgb/" + std::to_string(i) + ".png";
-        if (!cv::imwrite((out / depthFile).string(), depth16) || !cv::imwrite((out / colorFile).string(), color8))
-        {
+        if (!cv::imwrite((out / depthFile).string(), depth16) || !cv::imwrite((out / colorFile).string(), color8)) {
             std::cerr << "failed to write images to " << out << std::endl;
             return 1;
         }
@@ -100,8 +96,8 @@ int main(int argc, char* argv[])
         const Eigen::Quaternionf q(Eigen::Matrix3f(world.topLeftCorner<3, 3>()));
         const double t = 1000.0 + i / 30.0;
         std::ostringstream pose;
-        pose << std::fixed << std::setprecision(7) << t << " " << world(0, 3) << " " << world(1, 3) << " " << world(2, 3) << " "
-             << q.x() << " " << q.y() << " " << q.z() << " " << q.w();
+        pose << std::fixed << std::setprecision(7) << t << " " << world(0, 3) << " " << world(1, 3) << " "
+             << world(2, 3) << " " << q.x() << " " << q.y() << " " << q.z() << " " << q.w();
         groundTruth << pose.str() << "\n";
         assoc << pose.str() << " " << t << " " << depthFile << " " << t << " " << colorFile << "\n";
     }

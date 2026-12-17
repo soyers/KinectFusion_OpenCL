@@ -13,11 +13,9 @@
 
 #include <Eigen/Geometry>
 
-namespace trajectory_evaluation
-{
+namespace trajectory_evaluation {
 
-struct StampedPose
-{
+struct StampedPose {
     double timestamp;   // seconds
     Eigen::Isometry3d pose;
 };
@@ -30,8 +28,7 @@ std::vector<StampedPose> readTrajectory(std::istream& in, const std::string& nam
 std::vector<StampedPose> readTrajectory(const std::string& path);
 
 // A ground truth pose and an estimated pose of the same frame
-struct Association
-{
+struct Association {
     std::size_t groundTruth;   // index into the ground truth trajectory
     std::size_t estimate;      // index into the estimated trajectory
 };
@@ -39,12 +36,12 @@ struct Association
 // Pairs poses whose timestamps differ by less than maxDifference seconds. Candidate pairs are
 // accepted in the order of increasing time difference and every pose is used at most once.
 // The result is sorted by the timestamps of the estimate.
-std::vector<Association> associate(const std::vector<StampedPose>& groundTruth, const std::vector<StampedPose>& estimate,
+std::vector<Association> associate(const std::vector<StampedPose>& groundTruth,
+                                   const std::vector<StampedPose>& estimate,
                                    double maxDifference);
 
 // Statistics of a set of errors, all NaN for an empty set
-struct ErrorStatistics
-{
+struct ErrorStatistics {
     double rmse;     // root mean square
     double mean;
     double median;   // mean of the two middle values for an even count
@@ -62,7 +59,8 @@ double rotationAngleDegrees(const Eigen::Matrix3d& rotation);
 // squared position errors (Umeyama), the statistics of the remaining position errors are
 // returned in meters. Orientations are not compared. Throws std::invalid_argument for less
 // than 3 associations.
-ErrorStatistics absoluteTrajectoryError(const std::vector<StampedPose>& groundTruth, const std::vector<StampedPose>& estimate,
+ErrorStatistics absoluteTrajectoryError(const std::vector<StampedPose>& groundTruth,
+                                        const std::vector<StampedPose>& estimate,
                                         const std::vector<Association>& associations);
 
 // Relative pose error (RPE) of pairs of associated frames i < j with ground truth poses Q and
@@ -72,22 +70,23 @@ ErrorStatistics absoluteTrajectoryError(const std::vector<StampedPose>& groundTr
 // on the world frames, so no alignment is needed. The translation error of a pair is the length
 // of the translation of E_ij in meters, the rotation error is the rotation angle of E_ij in
 // degrees.
-struct RelativePoseError
-{
+struct RelativePoseError {
     std::size_t pairs;
     ErrorStatistics translation;   // meters
     ErrorStatistics rotation;      // degrees
 };
 
 // RPE over one frame: every association is paired with the next one
-RelativePoseError relativePoseErrorPerFrame(const std::vector<StampedPose>& groundTruth, const std::vector<StampedPose>& estimate,
+RelativePoseError relativePoseErrorPerFrame(const std::vector<StampedPose>& groundTruth,
+                                            const std::vector<StampedPose>& estimate,
                                             const std::vector<Association>& associations);
 
 // RPE over a time interval: every association is paired with the first association whose
 // estimate is at least `seconds` later. Associations without such a partner are skipped.
-RelativePoseError relativePoseErrorPerInterval(const std::vector<StampedPose>& groundTruth, const std::vector<StampedPose>& estimate,
+RelativePoseError relativePoseErrorPerInterval(const std::vector<StampedPose>& groundTruth,
+                                               const std::vector<StampedPose>& estimate,
                                                const std::vector<Association>& associations, double seconds);
 
-}
+} // namespace trajectory_evaluation
 
 #endif

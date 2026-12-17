@@ -29,8 +29,7 @@ namespace kinfu::app::test {
 
 namespace fs = std::filesystem;
 
-namespace
-{
+namespace {
 const float kNaN = std::numeric_limits<float>::quiet_NaN();
 }
 
@@ -117,15 +116,14 @@ TEST(PlanarImage, InterleaveRejectsNonFloatImages)
 
 // ------------------------------------------------------------------ TUM dataset
 
-class TumDatasetTest : public ::testing::Test
-{
+class TumDatasetTest : public ::testing::Test {
 protected:
     fs::path dir;
 
     void SetUp() override
     {
         dir = fs::temp_directory_path() / ("kinfu_tum_" + std::to_string(::getpid()) + "_" +
-              ::testing::UnitTest::GetInstance()->current_test_info()->name());
+                                           ::testing::UnitTest::GetInstance()->current_test_info()->name());
         fs::create_directories(dir / "depth");
         fs::create_directories(dir / "rgb");
 
@@ -152,12 +150,9 @@ protected:
     std::string errorOf(const std::string& content)
     {
         writeAssoc(content);
-        try
-        {
+        try {
             const TumDataset dataset(dir, "assoc.txt");
-        }
-        catch (const std::runtime_error& error)
-        {
+        } catch (const std::runtime_error& error) {
             return error.what();
         }
         return {};
@@ -204,8 +199,8 @@ TEST_F(TumDatasetTest, ParsesFramesSkippingCommentsBlankLinesAndCRLF)
 
     Eigen::Isometry3d expected = Eigen::Isometry3d::Identity();
     expected.linear() << 0, -1, 0,
-                         1, 0, 0,
-                         0, 0, 1;
+        1, 0, 0,
+        0, 0, 1;
     expected.translation() << 1, 2, 3;
     EXPECT_TRUE(frame.T_world_camera.isApprox(expected, 1e-6)) << frame.T_world_camera.matrix();
     EXPECT_EQ(frame.depthTimestamp, "1305031102.160407");
@@ -313,8 +308,7 @@ TEST(TumTrajectoryWriter, FailsIfTheFileCannotBeCreated)
 
 // ------------------------------------------------------------------ options
 
-namespace
-{
+namespace {
 std::variant<Options, HelpRequest> parse(std::vector<std::string> args)
 {
     args.insert(args.begin(), "kinect_fusion");
@@ -340,7 +334,7 @@ std::string parseError(const std::vector<std::string>& args)
     ADD_FAILURE() << "no error";
     return {};
 }
-}
+} // namespace
 
 TEST(Options, Defaults)
 {

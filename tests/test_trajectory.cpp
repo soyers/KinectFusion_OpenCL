@@ -11,8 +11,7 @@
 
 using namespace trajectory_evaluation;
 
-namespace
-{
+namespace {
 const double kPi = 3.14159265358979323846;
 
 Eigen::Isometry3d makePose(const Eigen::Vector3d& axis, double angleDeg, const Eigen::Vector3d& translation)
@@ -27,8 +26,7 @@ Eigen::Isometry3d makePose(const Eigen::Vector3d& axis, double angleDeg, const E
 std::vector<StampedPose> handHeldTrajectory(int count, double frameTime)
 {
     std::vector<StampedPose> trajectory;
-    for (int k = 0; k < count; ++k)
-    {
+    for (int k = 0; k < count; ++k) {
         const double s = 0.1 * k;
         trajectory.push_back({1000.0 + k * frameTime,
                               makePose(Eigen::Vector3d(std::sin(s), 1.0, 0.3), 5.0 * s,
@@ -50,7 +48,7 @@ std::vector<StampedPose> read(const std::string& content)
     std::istringstream in(content);
     return readTrajectory(in, "test");
 }
-}
+} // namespace
 
 // ------------------------------------------------------------------ reading
 
@@ -64,7 +62,8 @@ TEST(TrajectoryReader, ParsesTumFormatSkippingCommentsBlankLinesAndCRLF)
     ASSERT_EQ(t.size(), 2u);
     EXPECT_EQ(t[0].timestamp, 1305031102.160407);
     EXPECT_TRUE(t[0].pose.translation().isApprox(Eigen::Vector3d(1, 2, 3)));
-    EXPECT_TRUE(t[0].pose.linear().isApprox(makePose(Eigen::Vector3d::UnitZ(), 90.0, Eigen::Vector3d::Zero()).linear()));
+    EXPECT_TRUE(
+        t[0].pose.linear().isApprox(makePose(Eigen::Vector3d::UnitZ(), 90.0, Eigen::Vector3d::Zero()).linear()));
     EXPECT_EQ(t[1].timestamp, 2.5);
     EXPECT_EQ(t[1].pose.translation().x(), -1e-3);
     EXPECT_TRUE(t[1].pose.linear().isIdentity());
@@ -78,13 +77,10 @@ TEST(TrajectoryReader, RejectsMalformedLines)
                                    "1 2 3 4 0 0 0 0"})       // zero quaternion
     {
         SCOPED_TRACE(line);
-        try
-        {
+        try {
             read("0 0 0 0 0 0 0 1\n" + line + "\n");
             ADD_FAILURE() << "no exception";
-        }
-        catch (const std::runtime_error& e)
-        {
+        } catch (const std::runtime_error& e) {
             EXPECT_EQ(std::string(e.what()).rfind("test:2: ", 0), 0u) << e.what();
         }
     }
@@ -140,14 +136,17 @@ TEST(ErrorStatistics, OfKnownValues)
 TEST(TrajectoryErrors, RotationAngleInDegrees)
 {
     EXPECT_NEAR(rotationAngleDegrees(Eigen::Matrix3d::Identity()), 0.0, 1e-12);
-    EXPECT_NEAR(rotationAngleDegrees(makePose(Eigen::Vector3d(1, 2, -1), -30.0, Eigen::Vector3d::Zero()).linear()), 30.0, 1e-9);
-    EXPECT_NEAR(rotationAngleDegrees(makePose(Eigen::Vector3d(0, 1, 1), 180.0, Eigen::Vector3d::Zero()).linear()), 180.0, 1e-9);
+    EXPECT_NEAR(rotationAngleDegrees(makePose(Eigen::Vector3d(1, 2, -1), -30.0, Eigen::Vector3d::Zero()).linear()),
+                30.0, 1e-9);
+    EXPECT_NEAR(rotationAngleDegrees(makePose(Eigen::Vector3d(0, 1, 1), 180.0, Eigen::Vector3d::Zero()).linear()),
+                180.0, 1e-9);
 }
 
 TEST(TrajectoryErrors, EstimateInAnotherWorldFrameHasNoError)
 {
     const std::vector<StampedPose> groundTruth = handHeldTrajectory(60, 0.05);
-    std::vector<StampedPose> estimate = transformed(groundTruth, makePose(Eigen::Vector3d(1, -2, 0.5), 30.0, Eigen::Vector3d(1, -2, 0.5)));
+    std::vector<StampedPose> estimate =
+        transformed(groundTruth, makePose(Eigen::Vector3d(1, -2, 0.5), 30.0, Eigen::Vector3d(1, -2, 0.5)));
     for (StampedPose& p : estimate)
         p.timestamp += 0.004;
     const std::vector<Association> a = associate(groundTruth, estimate, 0.02);
@@ -158,8 +157,7 @@ TEST(TrajectoryErrors, EstimateInAnotherWorldFrameHasNoError)
     EXPECT_LT(ate.rmse, 1e-9);
 
     for (const RelativePoseError& rpe : {relativePoseErrorPerFrame(groundTruth, estimate, a),
-                                         relativePoseErrorPerInterval(groundTruth, estimate, a, 1.0)})
-    {
+                                         relativePoseErrorPerInterval(groundTruth, estimate, a, 1.0)}) {
         EXPECT_GT(rpe.pairs, 0u);
         EXPECT_LT(rpe.translation.max, 1e-9);
         EXPECT_LT(rpe.rotation.max, 1e-6);
@@ -174,10 +172,10 @@ TEST(TrajectoryErrors, KnownPositionNoiseGivesKnownAte)
     const double a = 0.01, b = 0.02;
     const double noise[8] = {a, -a, b, -b, a, -a, b, -b};
     std::vector<StampedPose> groundTruth, estimate;
-    for (int k = 0; k < 8; ++k)
-    {
+    for (int k = 0; k < 8; ++k) {
         const double angle = 2.0 * kPi * k / 8;
-        const Eigen::Isometry3d pose = makePose(Eigen::Vector3d::UnitZ(), 10.0 * k, Eigen::Vector3d(std::cos(angle), std::sin(angle), 0.0));
+        const Eigen::Isometry3d pose =
+            makePose(Eigen::Vector3d::UnitZ(), 10.0 * k, Eigen::Vector3d(std::cos(angle), std::sin(angle), 0.0));
         Eigen::Isometry3d noisy = pose;
         noisy.translation().z() += noise[k];
         groundTruth.push_back({k * 0.1, pose});
@@ -198,13 +196,13 @@ TEST(TrajectoryErrors, ConstantDriftPerFrameGivesKnownRpe)
     const Eigen::Isometry3d drift = makePose(Eigen::Vector3d(1, 1, 0), 0.5, Eigen::Vector3d(0.003, 0.0, -0.004));
     const std::vector<StampedPose> groundTruth = handHeldTrajectory(40, 0.05);
     std::vector<StampedPose> estimate = {groundTruth[0]};
-    for (size_t k = 1; k < groundTruth.size(); ++k)
-    {
+    for (size_t k = 1; k < groundTruth.size(); ++k) {
         const Eigen::Isometry3d trueMotion = groundTruth[k - 1].pose.inverse() * groundTruth[k].pose;
         estimate.push_back({groundTruth[k].timestamp, estimate.back().pose * trueMotion * drift});
     }
 
-    const RelativePoseError rpe = relativePoseErrorPerFrame(groundTruth, estimate, associate(groundTruth, estimate, 0.02));
+    const RelativePoseError rpe =
+        relativePoseErrorPerFrame(groundTruth, estimate, associate(groundTruth, estimate, 0.02));
     EXPECT_EQ(rpe.pairs, 39u);
     for (const double translation : {rpe.translation.rmse, rpe.translation.p99, rpe.translation.max})
         EXPECT_NEAR(translation, 0.005, 1e-12);
@@ -220,8 +218,7 @@ TEST(TrajectoryErrors, DriftAccumulatesOverTheInterval)
         return makePose(Eigen::Vector3d::UnitZ(), angleDeg, Eigen::Vector3d(0.0, 0.0, translation));
     };
     std::vector<StampedPose> groundTruth, estimate;
-    for (int k = 0; k < 80; ++k)
-    {
+    for (int k = 0; k < 80; ++k) {
         groundTruth.push_back({k / 32.0, screw(2.0 * k, 0.01 * k)});
         estimate.push_back({k / 32.0, screw((2.0 + 0.1) * k, (0.01 + 0.001) * k)});
     }
@@ -247,7 +244,8 @@ TEST(TrajectoryErrors, TooShortTrajectories)
     EXPECT_THROW(absoluteTrajectoryError(groundTruth, estimate, a), std::invalid_argument);
 
     // 10 frames cover less than one second
-    const RelativePoseError rpe = relativePoseErrorPerInterval(groundTruth, groundTruth, associate(groundTruth, groundTruth, 0.02), 1.0);
+    const RelativePoseError rpe =
+        relativePoseErrorPerInterval(groundTruth, groundTruth, associate(groundTruth, groundTruth, 0.02), 1.0);
     EXPECT_EQ(rpe.pairs, 0u);
     EXPECT_TRUE(std::isnan(rpe.translation.rmse));
     EXPECT_TRUE(std::isnan(rpe.rotation.rmse));
