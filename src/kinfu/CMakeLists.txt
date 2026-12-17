@@ -25,6 +25,11 @@ kinfu_embed_kernels(kinfu NAMESPACE kinfu::kernels SOURCES
     kernels/vertex_map.cl
 )
 target_link_libraries(kinfu PUBLIC OpenCL::OpenCL OpenCL::HeadersCpp Eigen3::Eigen)
+# Stricter warnings than for the rest of the project, as in the tracking core: implicit narrowing
+# and shadowed names are errors in the library
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(kinfu PRIVATE -Wshadow -Wconversion)
+endif()
 # The host code uses the OpenCL 1.2 API through the C++ bindings, which report errors as exceptions
 target_compile_definitions(kinfu PUBLIC
     CL_HPP_TARGET_OPENCL_VERSION=120
