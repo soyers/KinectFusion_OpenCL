@@ -1,0 +1,36 @@
+# Format of the C++ code, for clang-format 21. It follows the code of the OpenCL tracking core:
+# 4 spaces, braces on their own line only for function bodies, at most 120 columns.
+#
+# ColumnLimit 0 keeps the line breaks of the code instead of re-wrapping it, so the 120 columns are
+# up to the author: with a limit, clang-format would join lines that are deliberately wrapped
+# earlier. clang-format 21 cannot keep a short enum on one line with ColumnLimit 0, so every
+# enumerator gets a line of its own (AllowShortEnumsOnASingleLine).
+Language: Cpp
+BasedOnStyle: LLVM
+ColumnLimit: 0
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ConstructorInitializerIndentWidth: 4
+AccessModifierOffset: -4
+NamespaceIndentation: None
+FixNamespaceComments: true
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  SplitEmptyFunction: false
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortLambdasOnASingleLine: All
+AlwaysBreakTemplateDeclarations: Yes
+BreakConstructorInitializers: BeforeColon
+PackConstructorInitializers: BinPack
+PointerAlignment: Left
+SpacesBeforeTrailingComments: 1
+AlignTrailingComments:
+  Kind: Leave
+IncludeBlocks: Preserve
+SortIncludes: CaseSensitive
+KeepEmptyLinesAtTheStartOfBlocks: false

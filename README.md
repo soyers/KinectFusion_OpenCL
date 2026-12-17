@@ -73,6 +73,8 @@ The methodology, the parameters, the acceptance rules and how to reproduce a run
 ## Contributing
 `main` is protected: changes are merged through pull requests only, and the `Build and test` check of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged. It passes only if the jobs `gcc-release`, `clang-release` and `asan-ubsan` (one per CI preset) all succeed.
 
+C++ code follows [.clang-format](.clang-format) (clang-format 21, installed by [ci/install-deps.sh](ci/install-deps.sh)): format new and rewritten files with `clang-format -i <file>`.
+
 # References
 - [KinectFusion Paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/ismar2011.pdf)
 - [OpenCV](https://opencv.org)
