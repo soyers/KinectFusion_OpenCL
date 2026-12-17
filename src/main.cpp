@@ -32,6 +32,7 @@
 #include <fstream>
 #include <exception>
 #include <filesystem>
+#include <limits>
 
 #define FRAME_TIME                    33  //in milliseconds, set to <= 0 to disable
 #define KINECT                    0   //1 use kinect, 0 use files
@@ -71,6 +72,16 @@ void outputVolume(const float* volume, size_t w, size_t h, size_t d, const std::
         throw std::runtime_error("Unable to write " + ss.str());
   }
   std::cout << "printed slices for " << name << " to " << directory << std::endl;
+}
+
+// Writes a pose as one line of a TUM RGB-D trajectory: timestamp tx ty tz qx qy qz qw.
+// The pose is written with enough digits to be read back exactly.
+void writeTumPose(std::ostream& out, const std::string& timestamp, const Eigen::Matrix4f& pose)
+{
+    const Eigen::Quaternionf q = Eigen::Quaternionf(Eigen::Matrix3f(pose.topLeftCorner<3, 3>())).normalized();
+    out << timestamp << std::setprecision(std::numeric_limits<float>::max_digits10)
+        << " " << pose(0, 3) << " " << pose(1, 3) << " " << pose(2, 3)
+        << " " << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << "\n";
 }
 
 
@@ -148,6 +159,17 @@ int main(int argc, char * argv[])
         if (paramProv.maxFrames() > 0 && paramProv.maxFrames() < maxNumFrames)
             maxNumFrames = paramProv.maxFrames();
 
+        //Estimated camera pose of every frame, identified by the timestamp of its depth image
+        std::ofstream trajectory;
+        if (!paramProv.trajectoryPath().empty())
+        {
+            trajectory.open(paramProv.trajectoryPath());
+            if (!trajectory.is_open())
+                throw std::runtime_error("Unable to write " + paramProv.trajectoryPath());
+            trajectory << "# estimated camera poses T_volume_camera" << std::endl
+                       << "# timestamp tx ty tz qx qy qz qw" << std::endl;
+        }
+
         for (cl_uint frameNumber = 0; frameNumber < maxNumFrames; ++frameNumber)
         {
             //Start timer for entire frame
@@ -201,6 +223,8 @@ int main(int argc, char * argv[])
 
             //calculate current pose
             Eigen::Matrix4f trans = centroidTrans * pose;
+            if (trajectory.is_open())
+                writeTumPose(trajectory, benchProvider.currentDepthTimestamp(), trans);
 
             //Run normalmap Kernel
             calculateNormalMap(clFrame, normalMap.deviceBuffer(), vertexMap.deviceBuffer(), paramProv.normalDerivTrunc(), w, h);
@@ -281,6 +305,13 @@ int main(int argc, char * argv[])
             if (paramProv.isUseICP())
                 std::cout << "ICP time: " <<  icpTime.measurement() * 1000.f << "ms" << std::endl;
             std::cout << "Raycast time: " <<  raycastTime.measurement() * 1000.f << "ms" << std::endl;
+        }
+
+        if (trajectory.is_open())
+        {
+            trajectory.close();
+            if (trajectory.fail())
+                throw std::runtime_error("Unable to write " + paramProv.trajectoryPath());
         }
 
         //Print volume slices

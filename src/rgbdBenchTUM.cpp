@@ -92,6 +92,7 @@ bool rgbdBenchTUM::fetchData(cl_uint lineNumber)
     depthImg.convertTo(currDepth, CV_32FC1, (1.0 / 5000.0));
     colorImg.convertTo(currColor, CV_32FC3, 1.0f / 255.0f);
     currPos = pose;
+    currDepthTimestamp = parts[8];
 
     //Save current line number
     currentLineNumber = lineNumber;
@@ -121,6 +122,12 @@ Eigen::Matrix4f rgbdBenchTUM::currentPos()
 {
     checkFrameLoaded();
     return currPos;
+}
+
+std::string rgbdBenchTUM::currentDepthTimestamp()
+{
+    checkFrameLoaded();
+    return currDepthTimestamp;
 }
 
 cl_uint rgbdBenchTUM::size()

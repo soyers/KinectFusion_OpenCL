@@ -30,6 +30,7 @@ class rgbdBenchTUM
         cv::Mat currDepth;
         cv::Mat currColor;
         Eigen::Matrix4f currPos;
+        std::string currDepthTimestamp;
         cl_uint currentLineNumber;
         bool hasFrame;
         void checkFrameLoaded() const;
@@ -41,6 +42,9 @@ class rgbdBenchTUM
         cv::Mat currentDepth();
         cv::Mat currentColor();
         Eigen::Matrix4f currentPos();
+        // Timestamp of the depth image in seconds as written in the association file. It
+        // identifies the frame in trajectory files.
+        std::string currentDepthTimestamp();
         cl_uint size();
         cl_uint currentLine();
         ~rgbdBenchTUM();

@@ -36,6 +36,7 @@ Without arguments the reconstruction runs on the downloaded fr1/xyz sequence. `-
 - `--use-icp 0`: use the ground truth poses of the dataset instead of ICP tracking
 - `--headless`: do not open any windows, `--max-frames <n>`: stop after n frames
 - `--slices-dir <dir>`: where the TSDF slices are written at the end (empty string disables them)
+- `--trajectory <file>`: write the estimated camera pose of every frame in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`)
 
 For every frame the program reports how well the raycasted model explains the measured depth (`Model agreement: coverage=... mean_abs_depth_diff=...`).
 

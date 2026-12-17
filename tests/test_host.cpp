@@ -205,7 +205,7 @@ TEST_F(TumReaderTest, ParsesFramesSkippingCommentsBlankLinesAndCRLF)
     std::ostringstream ss;
     ss << "# timestamp tx ty tz qx qy qz qw ...\r\n"
        << "\r\n"
-       << "1.0 1 2 3 0 0 " << q << " " << q << " 1.1 depth/0.png 1.2 rgb/0.png\r\n"
+       << "1.0 1 2 3 0 0 " << q << " " << q << " 1305031102.160407 depth/0.png 1.2 rgb/0.png\r\n"
        << "2.0  1 2 3 0 0 0 1 2.1 depth/0.png 2.2 rgb/0.png   \n";
     writeAssoc(ss.str());
 
@@ -234,9 +234,11 @@ TEST_F(TumReaderTest, ParsesFramesSkippingCommentsBlankLinesAndCRLF)
                                       0, 0, 1;
     expected.topRightCorner<3, 1>() << 1, 2, 3;
     EXPECT_TRUE(reader.currentPos().isApprox(expected, 1e-5f)) << reader.currentPos();
+    EXPECT_EQ(reader.currentDepthTimestamp(), "1305031102.160407");
 
     ASSERT_TRUE(reader.fetchData(1));
     EXPECT_EQ(reader.currentLine(), 1u);
+    EXPECT_EQ(reader.currentDepthTimestamp(), "2.1");
 }
 
 TEST_F(TumReaderTest, RejectsInvalidAccess)
@@ -247,6 +249,7 @@ TEST_F(TumReaderTest, RejectsInvalidAccess)
     rgbdBenchTUM reader(dir.string() + "/", "assoc.txt");
     ASSERT_EQ(reader.size(), 3u);
     EXPECT_THROW(reader.currentDepth(), std::logic_error);   // nothing loaded yet
+    EXPECT_THROW(reader.currentDepthTimestamp(), std::logic_error);
     EXPECT_THROW(reader.fetchData(1), std::runtime_error);   // malformed line
     EXPECT_THROW(reader.fetchData(2), std::runtime_error);   // missing image
     EXPECT_THROW(reader.fetchData(3), std::out_of_range);    // out of range
@@ -279,12 +282,14 @@ TEST(Parameters, Defaults)
     EXPECT_TRUE(p.isUseICP());
     EXPECT_FALSE(p.isHeadless());
     EXPECT_EQ(p.maxFrames(), 0u);
+    EXPECT_TRUE(p.trajectoryPath().empty());
 }
 
 TEST(Parameters, ParsesOptions)
 {
     paramProvider p = parse({"--input", "/data/seq", "--filename", "other.txt", "--volume-res", "64",
-                             "--use-icp", "0", "--headless", "--max-frames", "5", "--slices-dir", ""});
+                             "--use-icp", "0", "--headless", "--max-frames", "5", "--slices-dir", "",
+                             "--trajectory", "/out/trajectory.txt"});
     EXPECT_EQ(p.inputPath(), "/data/seq");
     EXPECT_EQ(p.assocFilename(), "other.txt");
     EXPECT_EQ(p.volumeRes(), 64u);
@@ -292,6 +297,7 @@ TEST(Parameters, ParsesOptions)
     EXPECT_TRUE(p.isHeadless());
     EXPECT_EQ(p.maxFrames(), 5u);
     EXPECT_TRUE(p.slicesDir().empty());
+    EXPECT_EQ(p.trajectoryPath(), "/out/trajectory.txt");
 }
 
 TEST(Parameters, HelpIsReportedSeparately)
