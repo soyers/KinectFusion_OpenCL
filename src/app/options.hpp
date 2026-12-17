@@ -4,7 +4,8 @@
 #include <string>
 #include <variant>
 
-#include "kinfu/pipeline.hpp"
+#include "kinfu/intrinsics.hpp"
+#include "kinfu/settings.hpp"
 
 #include "camera_tracker.hpp"
 #include "tum_dataset.hpp"

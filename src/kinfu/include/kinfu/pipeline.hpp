@@ -6,24 +6,18 @@
 #include <CL/opencl.hpp>
 #include <Eigen/Geometry>
 
-#include "kinfu/depth_range.hpp"
+#include "kinfu/depth_frame.hpp"
 #include "kinfu/gpu/device.hpp"
 #include "kinfu/gpu/stopwatch.hpp"
 #include "kinfu/input_frame.hpp"
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/raycaster.hpp"
+#include "kinfu/settings.hpp"
 #include "kinfu/surface_measurement.hpp"
 #include "kinfu/tracking_status.hpp"
 #include "kinfu/tsdf_volume.hpp"
 
 namespace kinfu {
-
-// The parameters of the reconstruction. The defaults suit the Kinect of the TUM RGB-D benchmark.
-struct Settings {
-    TsdfSettings volume{};
-    DepthRange depthRange{};                 // of the measured depths that are used
-    float normalDerivativeTruncation = 0.3f; // [m], see SurfaceMeasurement
-};
 
 // Statistics of the tracking of a frame by the pipeline. There are none yet: the pipeline does not
 // track the camera itself (see Pipeline::processFrame).

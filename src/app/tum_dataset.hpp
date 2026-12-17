@@ -8,7 +8,7 @@
 #include <Eigen/Geometry>
 #include <opencv2/core.hpp>
 
-#include "kinfu/input_frame.hpp"
+#include "kinfu/depth_frame.hpp"
 
 namespace kinfu::app {
 

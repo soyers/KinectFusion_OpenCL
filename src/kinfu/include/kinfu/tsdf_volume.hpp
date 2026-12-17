@@ -6,16 +6,9 @@
 #include <Eigen/Geometry>
 
 #include "kinfu/intrinsics.hpp"
+#include "kinfu/settings.hpp"
 
 namespace kinfu {
-
-struct TsdfSettings {
-    int resolution = 256;        // voxels along each axis
-    float size = 3.f;            // [m], side of the cube, centred at the origin of the volume frame
-    float maxTruncation = 0.03f; // [m], samples farther behind the surface are not fused
-    float minTruncation = 0.03f; // [m], samples farther in front of the surface are truncated to -1
-    float maxWeight = 128.f;     // limit of the accumulated weight, so that the model can still adapt
-};
 
 // The truncated signed distance function of the reconstructed surface on a regular voxel grid, with
 // a weight and a color per voxel. Voxel (x, y, z) lies at the point (x, y, z) size / resolution -
