@@ -29,17 +29,29 @@ class DatasetTest(unittest.TestCase):
                           "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk.tgz"))
         self.assertEqual(downloadFreiburg.dataset("fr1/room")[0],
                          "rgbd_dataset_freiburg1_room")
+        self.assertEqual(downloadFreiburg.dataset("fr2/xyz"),
+                         ("rgbd_dataset_freiburg2_xyz",
+                          "https://cvg.cit.tum.de/rgbd/dataset/freiburg2/rgbd_dataset_freiburg2_xyz.tgz"))
+        self.assertEqual(downloadFreiburg.dataset("fr3/long_office_household"),
+                         ("rgbd_dataset_freiburg3_long_office_household",
+                          "https://cvg.cit.tum.de/rgbd/dataset/freiburg3/"
+                          "rgbd_dataset_freiburg3_long_office_household.tgz"))
 
     def test_rejects_unknown_sequence_names(self):
         for sequence in ["", "xyz", "fr4/xyz", "freiburg1_xyz", "fr1/../xyz", "fr1/xyz/"]:
             with self.assertRaisesRegex(ValueError, "Unknown sequence", msg=sequence):
                 downloadFreiburg.dataset(sequence)
+            with self.assertRaisesRegex(ValueError, "Unknown sequence", msg=sequence):
+                downloadFreiburg.command_line(sequence, "data")
 
-    def test_rejects_sequences_of_other_cameras(self):
-        # The executable uses the fr1 intrinsics
-        for sequence in ["fr2/xyz", "fr3/long_office_household"]:
-            with self.assertRaisesRegex(ValueError, "intrinsics of the fr1 camera", msg=sequence):
-                downloadFreiburg.dataset(sequence)
+    def test_command_line_gives_the_intrinsics_of_the_camera(self):
+        # The fr1 camera is the default of the executable
+        self.assertEqual(downloadFreiburg.command_line("fr1/desk", "data/rgbd_dataset_freiburg1_desk"),
+                         ["--input", "data/rgbd_dataset_freiburg1_desk"])
+        self.assertEqual(downloadFreiburg.command_line("fr2/xyz", "d"),
+                         ["--input", "d", "--fx", "520.9", "--fy", "521.0", "--cx", "325.1", "--cy", "249.7"])
+        self.assertEqual(downloadFreiburg.command_line("fr3/long_office_household", "d"),
+                         ["--input", "d", "--fx", "535.4", "--fy", "539.2", "--cx", "320.1", "--cy", "247.6"])
 
 
 class AssociationTest(unittest.TestCase):

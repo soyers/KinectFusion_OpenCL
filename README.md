@@ -20,12 +20,14 @@ If your system does not provide OpenCV with the contrib modules, [setup_external
 
 ## Datasets
 The project reads the associated rgb and depth files of a sequence in the format of the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset).
-The intrinsics of the depth camera default to those of the fr1 sequences; other cameras are given with `--fx`, `--fy`, `--cx`, `--cy` and `--depth-scale`.
-The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads a fr1 sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt` into its dataset folder.
-Without an argument it downloads [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz), other fr1 sequences are named as in the benchmark (fr2 and fr3 sequences are refused):
+The intrinsics of the depth camera default to those of the fr1 sequences; other cameras are given with `--fx`, `--fy`, `--cx` and `--cy`. All sequences of the benchmark store the depth with 5000 units per metre, the default of `--depth-scale`, which other datasets may need.
+The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads a sequence into the [data](data/) folder, writes the association file `rgbd_assoc_poses.txt` into its dataset folder and prints the command line that reconstructs it, with the calibrated intrinsics of the fr2 and fr3 cameras as options (TUM also suggests the ROS defaults for all cameras; the fr1 default and the baselines use the calibrated values).
+The default volume, a 3 m cube, and the default depth truncation of 3 m suit the desk-sized fr1 scenes; scenes that reach farther, such as most fr2 sequences, need larger `--volume-size` and `--depth-truncation`.
+Without an argument it downloads [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz), other sequences are named as in the benchmark:
 
     python3 data/downloadFreiburg.py
     python3 data/downloadFreiburg.py fr1/desk    # into data/rgbd_dataset_freiburg1_desk
+    python3 data/downloadFreiburg.py fr2/xyz     # into data/rgbd_dataset_freiburg2_xyz
 
 ## Build and run
 The build configurations are CMake presets ([CMakePresets.json](CMakePresets.json)), each builds into `build/<preset>`:
