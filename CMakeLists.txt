@@ -75,10 +75,6 @@ target_compile_definitions(kinfu_core PUBLIC
     KINFU_KERNEL_DIR="${PROJECT_SOURCE_DIR}/src"
     # The host code uses the OpenCL 1.2 API
     CL_TARGET_OPENCL_VERSION=120
-    # Disable vectorization and static alignment to prevent alignment issues. These must be
-    # identical in every translation unit, therefore they are set here and not in headers.
-    EIGEN_DONT_VECTORIZE
-    EIGEN_DONT_ALIGN_STATICALLY
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(kinfu_core PUBLIC -funroll-loops)
