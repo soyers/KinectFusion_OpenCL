@@ -1,6 +1,6 @@
 #include "raycaster.hpp"
 
-raycaster::raycaster(OpenclFrame& clFrame, cl_uint w, cl_uint h, Eigen::Matrix3f k) : frame(clFrame), w(w), h(h), k(k), normalMap(frame, w*h*3), vertexMap(frame, w*h*3), colorMap(frame, w*h*3), depthMap(frame, w*h)
+raycaster::raycaster(OpenclFrame& clFrame, cl_uint w, cl_uint h, Eigen::Matrix3f k) : frame(clFrame), w(w), h(h), normalMap(frame, w*h*3), vertexMap(frame, w*h*3), colorMap(frame, w*h*3), depthMap(frame, w*h), k(k)
 {
 }
 

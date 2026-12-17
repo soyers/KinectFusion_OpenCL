@@ -8,7 +8,7 @@ This repository is a development repository for creating an OpenCL implementatio
 
 # Installation
 ## Dependencies
-- A C++20 compiler and CMake 3.16 or newer
+- A C++20 compiler and CMake 3.24 or newer
 - OpenCL 1.2 headers, ICD loader and a driver (any GPU driver, or [PoCL](https://portablecl.org) for CPUs)
 - [OpenCV](https://github.com/opencv/opencv) 3.1 or newer (4.x recommended) with the `rgbd` module from [OpenCV Contrib](https://github.com/opencv/opencv_contrib)
 - Boost.Program_options

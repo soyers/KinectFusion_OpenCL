@@ -1,7 +1,7 @@
 # Build:  cmake -S . -B build && cmake --build build
 # Test:   ctest --test-dir build --output-on-failure
 # A custom OpenCV installation can be selected with -DOpenCV_DIR=<path to OpenCVConfig.cmake>
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.24)
 
 if(POLICY CMP0167)
     # Use the BoostConfig.cmake shipped with Boost instead of the removed FindBoost module
@@ -23,6 +23,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(KINFU_BUILD_TESTS "Build the test suite" ON)
+option(KINFU_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 
 #############################################################################
@@ -51,6 +52,12 @@ find_package(OpenCL REQUIRED)
 #############################################################################
 ########################### set compiler options ############################
 #############################################################################
+# Warnings for every target of the project, including the tests
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+set(CMAKE_COMPILE_WARNING_AS_ERROR ${KINFU_WARNINGS_AS_ERRORS})
+
 add_library(kinfu_core STATIC
     src/OpenclFrame.cpp
     src/kernelExecutors.cpp
@@ -60,7 +67,7 @@ add_library(kinfu_core STATIC
     src/rgbdBenchTUM.cpp
     src/paramProvider.cpp
 )
-target_include_directories(kinfu_core PUBLIC ${PROJECT_SOURCE_DIR}/src ${OpenCV_INCLUDE_DIRS})
+target_include_directories(kinfu_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(kinfu_core PUBLIC
     ${OpenCV_LIBS}
     OpenCL::OpenCL

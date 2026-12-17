@@ -19,12 +19,13 @@ inline OpenclFrame& sharedFrame()
     return frame;
 }
 
-inline float percentile(std::vector<float> values, float p)
+inline float percentile(const std::vector<float>& values, float p)
 {
     if (values.empty()) return std::nanf("");
-    std::sort(values.begin(), values.end());
-    size_t idx = static_cast<size_t>(p * (values.size() - 1) + 0.5f);
-    return values[std::min(idx, values.size() - 1)];
+    std::vector<float> sorted(values);
+    std::sort(sorted.begin(), sorted.end());
+    size_t idx = static_cast<size_t>(p * (sorted.size() - 1) + 0.5f);
+    return sorted[std::min(idx, sorted.size() - 1)];
 }
 
 }
