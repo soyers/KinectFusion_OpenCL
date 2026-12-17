@@ -19,10 +19,12 @@ On Ubuntu 24.04 everything is installed by [ci/install-deps.sh](ci/install-deps.
 If your system does not provide OpenCV with the contrib modules, [setup_external.sh](setup_external.sh) builds a pinned OpenCV release into `libs/opencv`, which is then found automatically.
 
 ## Datasets
-The project is able to read the associated rgb and depth files from all sequences in the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset).
-The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads the [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz) sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt`:
+The project reads the associated rgb and depth files of a sequence in the format of the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset), but it has the intrinsics of the fr1 camera built in, so only the fr1 sequences are supported.
+The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads a fr1 sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt` into its dataset folder.
+Without an argument it downloads [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz), other fr1 sequences are named as in the benchmark (fr2 and fr3 sequences are refused):
 
     python3 data/downloadFreiburg.py
+    python3 data/downloadFreiburg.py fr1/desk    # into data/rgbd_dataset_freiburg1_desk
 
 ## Build and run
     cmake -S . -B build
