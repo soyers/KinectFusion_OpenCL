@@ -39,7 +39,10 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
         ("slices-dir", po::value<std::string>(&m_slicesDir)->default_value("slices"),
             "Directory for the TSDF slice images written at the end (empty string disables the output)")
         ("trajectory", po::value<std::string>(&m_trajectoryPath)->default_value(""),
-            "File for the estimated camera pose of every frame in the TUM RGB-D format (empty string disables the output)");
+            "File for the estimated camera pose of every frame in the TUM RGB-D format (empty string disables the output)")
+        ("opencl-device", po::value<std::string>(&m_openclDevice)->default_value(""),
+            "OpenCL device to use, by a part of its name (empty string: the device named by the environment variable "
+            "KINFU_OPENCL_DEVICE, otherwise the first GPU, otherwise the first device)");
 
     po::variables_map vm;
     try
@@ -88,6 +91,7 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
     std::cout << "    m_maxFrames: " << m_maxFrames << std::endl;
     std::cout << "    m_slicesDir: " << m_slicesDir << std::endl;
     std::cout << "    m_trajectoryPath: " << m_trajectoryPath << std::endl;
+    std::cout << "    m_openclDevice: " << m_openclDevice << std::endl;
 }
 
 void paramProvider::validate() const
@@ -175,6 +179,11 @@ std::string paramProvider::slicesDir()
 std::string paramProvider::trajectoryPath()
 {
     return m_trajectoryPath;
+}
+
+std::string paramProvider::openclDevice()
+{
+    return m_openclDevice;
 }
 
 } // namespace kinfu::app

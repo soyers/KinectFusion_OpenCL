@@ -3,8 +3,6 @@
 // device that runs the kernels, so the tests also cover how the host passes matrices to it.
 #include <cstddef>
 #include <limits>
-#include <stdexcept>
-#include <string>
 #include <vector>
 
 #include <CL/opencl.hpp>
@@ -13,6 +11,8 @@
 
 #include "embedded_kernels.hpp"
 #include "gpu/kernel_arguments.hpp"
+#include "gpu/program.hpp"
+#include "kinfu/gpu/buffer.hpp"
 #include "test_common.hpp"
 
 namespace kinfu::test {
@@ -24,20 +24,9 @@ const float kNaN = std::numeric_limits<float>::quiet_NaN();
 // kernel source, here normal_map.cl, which defines truncateDerivative, followed by the test kernels.
 const cl::Program& helperProgram()
 {
-    static const cl::Program program = [] {
-        const cl::Device device(sharedFrame().device, true);
-        cl::Program built(cl::Context(sharedFrame().context, true),
-                          cl::Program::Sources{std::string(kernels::common_cl),
-                                               std::string(kernels::normal_map_cl),
-                                               std::string(kernels::kernel_helpers_cl)});
-        try {
-            built.build({device}, "-cl-std=CL1.2 -Werror");
-        } catch (const cl::BuildError&) {
-            throw std::runtime_error("Building the test kernels failed:\n" +
-                                     built.getBuildInfo<CL_PROGRAM_BUILD_LOG>(device));
-        }
-        return built;
-    }();
+    static const cl::Program program =
+        gpu::buildProgram(testContext(), openclEnvironment().device.device(), "the test kernels",
+                          {kernels::common_cl, kernels::normal_map_cl, kernels::kernel_helpers_cl}, kProgramOptions);
     return program;
 }
 
@@ -47,16 +36,14 @@ template <typename... Arguments>
 std::vector<float> evaluate(const char* kernelName, std::vector<float> inputs, std::size_t inputSize,
                             std::size_t outputSize, Arguments... arguments)
 {
-    const cl::Context context(sharedFrame().context, true);
-    cl::CommandQueue queue(sharedFrame().queue, true);
+    cl::CommandQueue queue = testQueue();
     const std::size_t count = inputs.size() / inputSize;
-    cl::Buffer input(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(float) * inputs.size(), inputs.data());
-    cl::Buffer output(context, CL_MEM_WRITE_ONLY, sizeof(float) * count * outputSize);
+    const cl::Buffer input(testContext(), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(float) * inputs.size(),
+                           inputs.data());
+    const cl::Buffer output(testContext(), CL_MEM_WRITE_ONLY, sizeof(float) * count * outputSize);
     cl::KernelFunctor<cl::Buffer, Arguments..., cl::Buffer> kernel(helperProgram(), kernelName);
     kernel(cl::EnqueueArgs(queue, cl::NDRange(count)), input, arguments..., output);
-    std::vector<float> outputs(count * outputSize);
-    queue.enqueueReadBuffer(output, CL_TRUE, 0, sizeof(float) * outputs.size(), outputs.data());
-    return outputs;
+    return gpu::download<float>(queue, output);
 }
 
 } // namespace

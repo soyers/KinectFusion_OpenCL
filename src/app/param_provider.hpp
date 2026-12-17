@@ -41,6 +41,7 @@ class paramProvider
         unsigned int maxFrames();
         std::string slicesDir();
         std::string trajectoryPath();
+        std::string openclDevice();
     private:
         po::options_description desc;
         std::string m_inputPath;
@@ -57,6 +58,7 @@ class paramProvider
         unsigned int m_maxFrames;
         std::string m_slicesDir;
         std::string m_trajectoryPath;
+        std::string m_openclDevice;
         void validate() const;
 };
 

@@ -1,39 +1,45 @@
-__kernel void tsdfIntegration_kernel(__global float* d_values, __global float* d_weights, __global float* d_colors, __global const float* d_depthMap, __global const float* d_colorImage, Matrix4 k, Matrix4 transInv, float maxTrunc, float minTrunc, float maxWeight, uint w, uint h, uint volumeRes, float volumeSize)
+// TSDF integration of a depth image with its colors (planar RGB), one work-item per voxel: the
+// truncated signed distance and the color of voxel (x, y, z) become weighted means over the frames.
+// The sample is the depth of the pixel onto which the voxel projects (nearest neighbour). Distances
+// behind the surface beyond maxTrunc are not fused, distances in front of it are truncated to -1 at
+// minTrunc. A sample's weight falls from 1 at the surface to 0 at maxTrunc behind it. k is the camera
+// matrix, transInv the pose T_camera_volume.
+//
+// The kernel does all of its work in its body: PoCL runs it about 60 % slower if the work is moved
+// into a function of its own.
+__kernel void tsdf_integration(__global float* restrict values, __global float* restrict weights,
+                               __global float* restrict colors, __global const float* restrict depthMap,
+                               __global const float* restrict colorImage, const Matrix4 k, const Matrix4 transInv,
+                               const float maxTrunc, const float minTrunc, const float maxWeight, const uint w,
+                               const uint h, const uint volumeRes, const float volumeSize)
 {
-    // calculate thread indices
-    uint idxX = get_global_id(0);
-    uint idxY = get_global_id(1);
-    uint idxZ = get_global_id(2);
+    const uint x = (uint)get_global_id(0);
+    const uint y = (uint)get_global_id(1);
+    const uint z = (uint)get_global_id(2);
+    if (x >= volumeRes || y >= volumeRes || z >= volumeRes)
+        return;
 
-    // return if thread is out of bounds
-    if (idxX >= volumeRes || idxY >= volumeRes || idxZ >= volumeRes) return;
+    const uint ind = x + volumeRes * (y + volumeRes * z);
+    const float3 vGlobalCoord = convertVoxelGlobal((float3)((float)x, (float)y, (float)z), volumeRes, volumeSize);
+    const float3 vertex = transformVector(transInv, vGlobalCoord);
 
-    // calculate the index of the current voxel
-    uint ind = idxX + volumeRes * (idxY + volumeRes * idxZ);
+    // Voxels behind or too close to the camera can not be observed
+    if (vertex.z < 0.01f)
+        return;
 
-    // compute global coordinates
-    float3 vGlobalCoord = convertVoxelGlobal((float3){idxX, idxY, idxZ}, volumeRes, volumeSize);
-    float3 vertex = transformVector(transInv, vGlobalCoord);
+    const float2 vProjected = projectPoint(vertex, k);
+    const int2 p = (int2)((int)floor(vProjected.x + 0.5f), (int)floor(vProjected.y + 0.5f));
 
-    // voxels behind or too close to the camera can not be observed
-    if (vertex.z < 0.01f) return;
+    // Outside of the camera frustum
+    if (p.x < 0 || p.y < 0 || p.x >= (int)w || p.y >= (int)h)
+        return;
 
-    // perspective project vertex coordinates
-    float2 vProjected = projectPoint(vertex, k);
+    const uint pixel = (uint)p.x + (uint)p.y * w;
+    const float depth = depthMap[pixel];
+    if (isnan(depth) || depth <= 0.f)
+        return;
 
-    // interpolate depth value with nearest neighbour
-    int2 p = (int2){(int)floor(vProjected.x + 0.5f), (int)floor(vProjected.y + 0.5f)};
-
-    // Stop if projected point is outside of camera frustum
-    if (p.x < 0 || p.y < 0 || p.x >= (int)w || p.y >= (int)h) return;
-
-    float depth = d_depthMap[p.x + p.y * w];
-    if (isnan(depth) || depth <= 0.f) return;
-
-    //Calculate sdf and weight
-    float sdf = vertex.z - depth;
-
-    //truncate sdf
+    const float sdf = vertex.z - depth;
     if (sdf <= maxTrunc) {
         float tsdfNew;
         float weightNew;
@@ -47,25 +53,23 @@ __kernel void tsdfIntegration_kernel(__global float* d_values, __global float* d
 
         // A zero weight carries no information. Integrating it into a voxel that was never
         // observed would compute 0/0 and poison the voxel with NaN forever.
-        if (!(weightNew > 0.f)) return;
+        if (!(weightNew > 0.f))
+            return;
 
-        float weightOld = d_weights[ind];
-        float weightSum = weightOld + weightNew;
+        const float weightOld = weights[ind];
+        const float weightSum = weightOld + weightNew;
 
-        //compute updated TSDF value, unobserved voxels (weight 0) store NaN
-        float valueOld = weightOld > 0.f ? d_values[ind] : 0.f;
-        d_values[ind] = (valueOld * weightOld + tsdfNew * weightNew) / weightSum;
+        // Unobserved voxels (weight 0) store NaN
+        const float valueOld = weightOld > 0.f ? values[ind] : 0.f;
+        values[ind] = (valueOld * weightOld + tsdfNew * weightNew) / weightSum;
 
-        //updade colors
-        uint volumeNPixels = volumeRes * volumeRes * volumeRes;
-        float3 oldColor = (float3){d_colors[ind], d_colors[ind + volumeNPixels], d_colors[ind + volumeNPixels * 2]};
-        float3 color = (float3){d_colorImage[p.x + p.y * w], d_colorImage[p.x + p.y * w + w*h], d_colorImage[p.x + p.y * w + w*h*2]};
+        const uint voxelCount = volumeRes * volumeRes * volumeRes;
+        const float3 oldColor = load3(colors, ind, voxelCount);
+        float3 color = load3(colorImage, pixel, w * h);
         color = (oldColor * weightOld + color * weightNew) / weightSum;
-        d_colors[ind] = color.x;
-        d_colors[ind + volumeNPixels] = color.y;
-        d_colors[ind + volumeNPixels * 2] = color.z;
+        store3(colors, ind, voxelCount, color);
 
-        //store the new weight, limited to maxWeight so the model can still adapt to changes
-        d_weights[ind] = min(weightSum, maxWeight);
+        // Limited to maxWeight, so that the model can still adapt to changes
+        weights[ind] = min(weightSum, maxWeight);
     }
 }

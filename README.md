@@ -50,6 +50,11 @@ Without arguments, started from the repository root, the reconstruction runs on 
 - `--headless`: do not open any windows, `--max-frames <n>`: stop after n frames
 - `--slices-dir <dir>`: where the TSDF slices are written at the end (default: `slices` in the working directory, an empty string disables them)
 - `--trajectory <file>`: write the estimated camera pose of every frame in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`)
+- `--opencl-device <name>`: run on the OpenCL device whose name contains `<name>`
+
+Without `--opencl-device`, the device is chosen by the environment variable `KINFU_OPENCL_DEVICE` in the same way, otherwise the first GPU is used, otherwise the first OpenCL device.
+A given name that no device name contains is an error, the program does not fall back to another device.
+The OpenCL tests select their device by `KINFU_OPENCL_DEVICE` as well.
 
 For every frame the program reports how well the raycasted model explains the measured depth (`Model agreement: coverage=... mean_abs_depth_diff=...`).
 A frame whose tracking fails keeps the pose of the previous frame and is not fused into the model (`Model agreement: skipped (tracking failed)`); the number of such frames is reported at the end.
@@ -57,7 +62,7 @@ A frame whose tracking fails keeps the pose of the previous frame and is not fus
 ## Tests
     ctest --preset release
 
-The suite contains host unit tests, tests of every OpenCL kernel, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence, compared with [golden outputs](tests/golden/README.md), and tests of the dataset scripts.
+The suite contains host unit tests, tests of the OpenCL layer and of every component of the reconstruction with its kernels, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence, compared with [golden outputs](tests/golden/README.md), and tests of the dataset scripts.
 The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubuntu 26.04 with PoCL) locally, for example with the `asan-ubsan` preset:
 
     docker build -t kinfu-ci:26.04 --target base -f ci/Dockerfile ci
@@ -71,7 +76,7 @@ The `gpu` target of [ci/Dockerfile](ci/Dockerfile) additionally contains the Mes
 The methodology, the parameters, the acceptance rules and how to reproduce a run are described in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Source layout
-- [src/kinfu](src/kinfu): the reconstruction library `kinfu` (vertex and normal maps, TSDF integration, raycasting on an OpenCL device). It depends on OpenCL and Eigen only. Its kernels in [src/kinfu/kernels](src/kinfu/kernels) are compiled into it, every program is built with [common.cl](src/kinfu/kernels/common.cl) in front.
+- [src/kinfu](src/kinfu): the reconstruction library `kinfu` on an OpenCL device. It depends on OpenCL (through the Khronos C++ bindings) and Eigen only. Its components `SurfaceMeasurement` (vertex and normal maps), `TsdfVolume` (TSDF integration) and `Raycaster` own their kernels and device buffers. The OpenCL layer in [src/kinfu/gpu](src/kinfu/gpu) selects the device, builds the programs and reports OpenCL errors as exceptions that say what failed. The kernels in [src/kinfu/kernels](src/kinfu/kernels) are compiled into the library, every program is built with [common.cl](src/kinfu/kernels/common.cl) in front.
 - [src/app](src/app): the executable with everything that needs OpenCV: reading TUM RGB-D sequences, the ICP tracking of OpenCV, the windows and the TSDF slices.
 - [tools](tools): trajectory evaluation and benchmark scripts, [tests](tests): the test suite.
 

@@ -1,24 +1,27 @@
+#include <cstddef>
 #include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <Eigen/Geometry>
 #include <Eigen/LU>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-#include "kinfu/cl_buffer.hpp"
+#include "kinfu/gpu/buffer.hpp"
+#include "kinfu/gpu/device.hpp"
+#include "kinfu/gpu/stopwatch.hpp"
 #include "kinfu/intrinsics.hpp"
-#include "kinfu/kernel_executors.hpp"
-#include "kinfu/opencl_frame.hpp"
 #include "kinfu/raycaster.hpp"
-#include "kinfu/timer.hpp"
-#include "kinfu/tsdf.hpp"
+#include "kinfu/surface_measurement.hpp"
+#include "kinfu/tsdf_volume.hpp"
 
 #include "cpu_icp.hpp"
 #include "model_agreement.hpp"
@@ -49,6 +52,23 @@ Eigen::Matrix3f cameraMatrix(const Intrinsics& intrinsics)
     return k;
 }
 
+// The device named by --opencl-device, otherwise by KINFU_OPENCL_DEVICE (see gpu::selectDevice)
+gpu::Device openclDevice(paramProvider& parameters)
+{
+    const std::string name = parameters.openclDevice();
+    return gpu::Device({.name = name.empty() ? gpu::deviceNameFromEnvironment() : name});
+}
+
+// Identifies the device in the output, results and timings depend on it
+void printDevice(const gpu::Device& device)
+{
+    std::cout << "OpenCL platform: " << device.platform().getInfo<CL_PLATFORM_NAME>() << std::endl;
+    std::cout << "OpenCL platform version: " << device.platform().getInfo<CL_PLATFORM_VERSION>() << std::endl;
+    std::cout << "OpenCL device: " << device.device().getInfo<CL_DEVICE_NAME>() << std::endl;
+    std::cout << "OpenCL device version: " << device.device().getInfo<CL_DEVICE_VERSION>() << std::endl;
+    std::cout << "OpenCL driver version: " << device.device().getInfo<CL_DRIVER_VERSION>() << std::endl;
+}
+
 // Writes a pose as one line of a TUM RGB-D trajectory: timestamp tx ty tz qx qy qz qw.
 // The pose is written with enough digits to be read back exactly.
 void writeTumPose(std::ostream& out, const std::string& timestamp, const Eigen::Matrix4f& pose)
@@ -73,28 +93,29 @@ int run(int argc, char * argv[])
         if (benchProvider.size() == 0)
             throw std::runtime_error("The association file does not contain any frames");
 
-        //Init OpenCL context
-        OpenclFrame clFrame;
+        gpu::Device device = openclDevice(paramProv);
+        printDevice(device);
+        const cl::Context& context = device.context();
+        const cl::CommandQueue& queue = device.queue();
 
         //Initialize timers
-        timer frameTime(clFrame);
-        timer tsdfIntegrationTime(clFrame);
-        timer raycastTime(clFrame);
-        timer icpTime(clFrame);
+        gpu::Stopwatch frameTime(queue);
+        gpu::Stopwatch tsdfIntegrationTime(queue);
+        gpu::Stopwatch raycastTime(queue);
+        gpu::Stopwatch icpTime(queue);
 
         //load first frame to determine width and height of our images and initial pose
         benchProvider.fetchData(0);
         const Intrinsics intrinsics = fr1Camera(benchProvider.currentDepth().cols, benchProvider.currentDepth().rows);
-        const Eigen::Matrix3f k = cameraMatrix(intrinsics);
-        const Eigen::Matrix3f kInv = k.inverse();
-        cl_uint w = intrinsics.width;
-        cl_uint h = intrinsics.height;
+        const int w = intrinsics.width;
+        const int h = intrinsics.height;
+        const std::size_t pixels = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
         Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
         Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
         Eigen::Matrix4f initialPoseInv = Eigen::Matrix4f::Identity();
 
          //Init ICP
-        CpuIcp icpInstance(paramProv.depthTruncation(), k);
+        CpuIcp icpInstance(paramProv.depthTruncation(), cameraMatrix(intrinsics));
 
         if (!paramProv.isUseICP())
         {
@@ -104,15 +125,20 @@ int run(int argc, char * argv[])
             initialPoseInv = initialPose.inverse();
         }
 
-        //Init raycaster
-        raycaster rc(clFrame, w, h, k);
-
-        //Create buffers
-        clBuffer<cl_float> depth(clFrame, w*h);
-        clBuffer<cl_float> colorImage(clFrame, w*h*3);
-        clBuffer<cl_float> vertexMap(clFrame, w*h*3);
-        clBuffer<cl_float> normalMap(clFrame, w*h*3);
-        tsdf tsdfInstance(clFrame, paramProv.volumeRes(), paramProv.volumeSize());
+        //Components of the reconstruction and the buffers of the input frame
+        SurfaceMeasurement surfaceMeasurement(context, queue,
+                                              SurfaceMeasurement::buildProgram(context, device.device()), intrinsics,
+                                              {paramProv.depthTruncation(), paramProv.normalDerivTrunc()});
+        const TsdfSettings tsdfSettings{static_cast<int>(paramProv.volumeRes()), paramProv.volumeSize(),
+                                        paramProv.tsdfMaxTrunc(), paramProv.tsdfMinTrunc(), paramProv.tsdfMaxWeight()};
+        TsdfVolume tsdfInstance(context, queue, TsdfVolume::buildProgram(context, device.device()), tsdfSettings);
+        Raycaster rc(context, queue, Raycaster::buildProgram(context, device.device()), intrinsics);
+        const cl::Buffer depth = gpu::createBuffer(context, CL_MEM_READ_WRITE, sizeof(float) * pixels, "the depth image");
+        const cl::Buffer colorImage =
+            gpu::createBuffer(context, CL_MEM_READ_ONLY, 3 * sizeof(float) * pixels, "the color image");
+        std::vector<float> hostDepth(pixels);
+        std::vector<float> hostColors(3 * pixels);
+        std::vector<float> hostMap(3 * pixels);
 
         //Fuse every frame into TSDF
         Eigen::Matrix4f centroidTrans = Eigen::Matrix4f(Eigen::Matrix4f::Identity());
@@ -147,34 +173,34 @@ int run(int argc, char * argv[])
 
             //Fetch current frame
             benchProvider.fetchData(frameNumber);
-            if ((cl_uint)benchProvider.currentDepth().cols != w || (cl_uint)benchProvider.currentDepth().rows != h)
+            if (benchProvider.currentDepth().cols != w || benchProvider.currentDepth().rows != h)
                 throw std::runtime_error("All frames of a sequence must have the same size");
 
             //Copy depth and color to buffer
-            layer(depth.hostBuffer(), benchProvider.currentDepth());
-            depth.upload();
-            layer(colorImage.hostBuffer(), benchProvider.currentColor());
-            colorImage.upload();
+            layer(hostDepth.data(), benchProvider.currentDepth());
+            gpu::upload(queue, depth, std::span<const float>(hostDepth));
+            layer(hostColors.data(), benchProvider.currentColor());
+            gpu::upload(queue, colorImage, std::span<const float>(hostColors));
 
-            //Run vertexmap Kernel (Sets invalid depth to nan which is needed by ICP algorithm in OpenCV)
-            calculateVertexMap(clFrame, vertexMap.deviceBuffer(), depth.deviceBuffer(), kInv, paramProv.depthTruncation(), (cl_uint)w, (cl_uint)h);
+            //Vertex and normal map, sets invalid depth to nan which is needed by ICP algorithm in OpenCV
+            surfaceMeasurement.compute(depth);
 
             //Calculate centroid of first frame fo center volume around desired object
             if (frameNumber == 0) {
-                vertexMap.download();
-                const Eigen::Vector3f cent = calculateCentroid(vertexMap.hostBuffer(), w, h);
+                gpu::download(queue, surfaceMeasurement.vertices(), std::span<float>(hostMap));
+                const Eigen::Vector3f cent = calculateCentroid(hostMap.data(), w, h);
                 centroidTrans.topRightCorner<3, 1>() = -cent;
             }
 
             //Find new pose
             bool tracked = true;
+            double icpMilliseconds = 0.;
             if (paramProv.isUseICP())
             {
-                //Start ICP timer
                 icpTime.start();
                 //Depth with nan for invalid values
-                depth.download();
-                interleave(nextDepth, depth.hostBuffer());
+                gpu::download(queue, depth, std::span<float>(hostDepth));
+                interleave(nextDepth, hostDepth.data());
 
                 cv::cvtColor(benchProvider.currentColor(), nextColor, cv::COLOR_BGR2GRAY);
                 //Approximate new pose using ICP
@@ -184,8 +210,7 @@ int run(int argc, char * argv[])
                 }
 
                 pose = icpInstance.getCurrPos();
-                //Stop ICP timer
-                icpTime.end();
+                icpMilliseconds = icpTime.elapsedMilliseconds();
             }
             else
             {
@@ -197,30 +222,23 @@ int run(int argc, char * argv[])
             if (trajectory.is_open())
                 writeTumPose(trajectory, benchProvider.currentDepthTimestamp(), trans);
 
-            //Run normalmap Kernel
-            calculateNormalMap(clFrame, normalMap.deviceBuffer(), vertexMap.deviceBuffer(), paramProv.normalDerivTrunc(), w, h);
-
+            double tsdfIntegrationMilliseconds = 0.;
+            double raycastMilliseconds = 0.;
             if (tracked)
             {
-                //Start tsdf integration timer
                 tsdfIntegrationTime.start();
-                //Integrate frame into tsdf volume
-                tsdfInstance.integrate(depth.deviceBuffer(), colorImage.deviceBuffer(), k, Eigen::Matrix4f(trans.inverse()), paramProv.tsdfMaxTrunc(), paramProv.tsdfMinTrunc(), paramProv.tsdfMaxWeight(), w, h, paramProv.volumeRes(), paramProv.volumeSize());
-                //Stop tsdf integration timer
-                tsdfIntegrationTime.end();
+                tsdfInstance.integrate(depth, colorImage, intrinsics, trans);
+                tsdfIntegrationMilliseconds = tsdfIntegrationTime.elapsedMilliseconds();
 
-                //Start raycast timer
                 raycastTime.start();
-                //Raycast volume
-                rc.raycastVolume(tsdfInstance, trans);
-                //Stop raycast timer
-                raycastTime.end();
+                rc.raycast(tsdfInstance, trans);
+                raycastMilliseconds = raycastTime.elapsedMilliseconds();
 
                 //Set raycast depth and color for the next frame (model prediction for ICP)
-                rc.depthMapBuffer().download();
-                rc.colorMapBuffer().download();
-                interleave(raycastDepth, rc.depthMapBuffer().hostBuffer());
-                interleave(raycastColor, rc.colorMapBuffer().hostBuffer());
+                gpu::download(queue, rc.depth(), std::span<float>(hostDepth));
+                interleave(raycastDepth, hostDepth.data());
+                gpu::download(queue, rc.colors(), std::span<float>(hostColors));
+                interleave(raycastColor, hostColors.data());
 
                 //Report how well the model predicted from the current pose explains the measured depth
                 const ModelAgreement agreement = modelAgreement(benchProvider.currentDepth(), raycastDepth, paramProv.depthTruncation());
@@ -242,16 +260,17 @@ int run(int argc, char * argv[])
             //Output
             if (showWindows)
             {
-                normalMap.download();
-                show3DData(normalMap.hostBuffer(), w, h, "Normals", 100, 50);
+                gpu::download(queue, surfaceMeasurement.normals(), std::span<float>(hostMap));
+                show3DData(hostMap.data(), w, h, "Normals", 100, 50);
 
-                rc.normalMapBuffer().download();
-                show3DData(rc.normalMapBuffer().hostBuffer(), w, h, "RaycastNormals", 100, 50+h);
+                gpu::download(queue, rc.normals(), std::span<float>(hostMap));
+                show3DData(hostMap.data(), w, h, "RaycastNormals", 100, 50+h);
 
-                show3DData(rc.colorMapBuffer().hostBuffer(), w, h, "Raycast Colors", 100+w, 50);
+                gpu::download(queue, rc.colors(), std::span<float>(hostMap));
+                show3DData(hostMap.data(), w, h, "Raycast Colors", 100+w, 50);
 
-                rc.vertexMapBuffer().download();
-                show3DData(rc.vertexMapBuffer().hostBuffer(), w, h, "Raycast Vertices", 100+w*2, 50);
+                gpu::download(queue, rc.vertices(), std::span<float>(hostMap));
+                show3DData(hostMap.data(), w, h, "Raycast Vertices", 100+w*2, 50);
 
                 displayImage(raycastDepth, "Raycast Depth", 100+w, 50+h);
 
@@ -261,17 +280,14 @@ int run(int argc, char * argv[])
 
             std::cout << "Frame: " << frameNumber << (tracked ? " integrated" : " not integrated (tracking failed)") << std::endl;
 
-            //Stop timer for entire frame
-            frameTime.end();
-
             //Print timings
-            std::cout << "Frame time: " <<  frameTime.measurement() * 1000.f << "ms" << std::endl;
+            std::cout << "Frame time: " << frameTime.elapsedMilliseconds() << "ms" << std::endl;
             if (paramProv.isUseICP())
-                std::cout << "ICP time: " <<  icpTime.measurement() * 1000.f << "ms" << std::endl;
+                std::cout << "ICP time: " << icpMilliseconds << "ms" << std::endl;
             if (tracked)
             {
-                std::cout << "TSDF integration time: " <<  tsdfIntegrationTime.measurement() * 1000.f << "ms" << std::endl;
-                std::cout << "Raycast time: " <<  raycastTime.measurement() * 1000.f << "ms" << std::endl;
+                std::cout << "TSDF integration time: " << tsdfIntegrationMilliseconds << "ms" << std::endl;
+                std::cout << "Raycast time: " << raycastMilliseconds << "ms" << std::endl;
             }
         }
         std::cout << "Tracking failures: " << trackingFailures << " of " << maxNumFrames << " frames" << std::endl;
@@ -286,8 +302,9 @@ int run(int argc, char * argv[])
         //Print volume slices
         if (!paramProv.slicesDir().empty())
         {
-            tsdfInstance.valuesBuffer().download();
-            writeVolumeSlices(tsdfInstance.valuesBuffer().hostBuffer(), paramProv.volumeRes(), paramProv.volumeRes(), paramProv.volumeRes(), paramProv.slicesDir(), "TSDFValues");
+            const std::vector<float> values = gpu::download<float>(queue, tsdfInstance.values());
+            const std::size_t res = paramProv.volumeRes();
+            writeVolumeSlices(values.data(), res, res, res, paramProv.slicesDir(), "TSDFValues");
         }
     }
     catch (const helpCalled& e)

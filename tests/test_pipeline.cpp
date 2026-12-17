@@ -1,16 +1,15 @@
 // Integration tests: fusion of several frames of an analytic scene and ICP pose estimation.
 #include <cmath>
+#include <cstddef>
 #include <limits>
+#include <span>
 #include <vector>
 
 #include <gtest/gtest.h>
 #include <opencv2/imgproc/imgproc.hpp>
 
 #include "cpu_icp.hpp"
-#include "kinfu/cl_buffer.hpp"
-#include "kinfu/kernel_executors.hpp"
-#include "kinfu/raycaster.hpp"
-#include "kinfu/tsdf.hpp"
+#include "kinfu/gpu/buffer.hpp"
 #include "planar_image.hpp"
 #include "synthetic_scene.hpp"
 #include "test_common.hpp"
@@ -29,36 +28,37 @@ struct FusionFixture
 {
     synthetic::Scene scene = synthetic::defaultScene();
     synthetic::Intrinsics intr = synthetic::Intrinsics::tum().scaled(4);
-    Eigen::Matrix3f k = intr.matrix();
-    cl_uint w = intr.width, h = intr.height;
+    Intrinsics intrinsics{intr.fx, intr.fy, intr.cx, intr.cy, intr.width, intr.height};
+    int w = intr.width, h = intr.height;
+    std::size_t pixels = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
     float volumeSize = 2.f;
-    cl_uint volumeRes = 128;
+    int volumeRes = 128;
     float trunc = 0.05f;
 
-    clBuffer<cl_float> depth{sharedFrame(), (size_t)w * h};
-    clBuffer<cl_float> color{sharedFrame(), (size_t)w * h * 3};
-    clBuffer<cl_float> vertices{sharedFrame(), (size_t)w * h * 3};
-    clBuffer<cl_float> normals{sharedFrame(), (size_t)w * h * 3};
-    tsdf volume{sharedFrame(), volumeRes, volumeSize};
-    raycaster rc{sharedFrame(), w, h, k};
+    cl::Buffer depth = gpu::createBuffer(testContext(), CL_MEM_READ_WRITE, sizeof(float) * pixels, "the depth image");
+    cl::Buffer color = gpu::createBuffer(testContext(), CL_MEM_READ_ONLY, 3 * sizeof(float) * pixels, "the colors");
+    std::vector<float> hostDepth = std::vector<float>(pixels);
+    std::vector<float> hostColor = std::vector<float>(3 * pixels);
+    SurfaceMeasurement measurement = makeSurfaceMeasurement(intrinsics, {5.f, 0.3f});
+    TsdfVolume volume = makeTsdfVolume({volumeRes, volumeSize, trunc, trunc, 64.f});
+    Raycaster rc = makeRaycaster(intrinsics);
 
     float voxelSize() const { return volumeSize / volumeRes; }
 
     // Uploads a rendered frame and computes its vertex and normal map
     void upload(const synthetic::Rendering& r)
     {
-        layer(depth.hostBuffer(), r.depth);
-        depth.upload();
-        layer(color.hostBuffer(), r.color);
-        color.upload();
-        calculateVertexMap(sharedFrame(), vertices.deviceBuffer(), depth.deviceBuffer(), Eigen::Matrix3f(k.inverse()), 5.f, w, h);
-        calculateNormalMap(sharedFrame(), normals.deviceBuffer(), vertices.deviceBuffer(), 0.3f, w, h);
+        layer(hostDepth.data(), r.depth);
+        gpu::upload(testQueue(), depth, std::span<const float>(hostDepth));
+        layer(hostColor.data(), r.color);
+        gpu::upload(testQueue(), color, std::span<const float>(hostColor));
+        measurement.compute(depth);
     }
 
     void integrate(const Eigen::Matrix4f& pose)
     {
         upload(synthetic::render(scene, intr, pose));
-        volume.integrate(depth.deviceBuffer(), color.deviceBuffer(), k, Eigen::Matrix4f(pose.inverse()), trunc, trunc, 64.f, w, h, volumeRes, volumeSize);
+        volume.integrate(depth, color, intrinsics, pose);
     }
 
     // True if the surface seen at pixel (u, v) lies well inside the volume
@@ -85,13 +85,12 @@ Comparison compareWithGroundTruth(FusionFixture& f, const Eigen::Matrix4f& pose)
 {
     const synthetic::Rendering truth = synthetic::render(f.scene, f.intr, pose);
     f.upload(truth);   // normal map of the ground truth depth for comparison
-    f.normals.download();
-    f.rc.raycastVolume(f.volume, pose);
-    f.rc.depthMapBuffer().download();
-    f.rc.normalMapBuffer().download();
-    f.rc.colorMapBuffer().download();
+    const std::vector<float> tn = gpu::download<float>(testQueue(), f.measurement.normals());
+    f.rc.raycast(f.volume, pose);
+    const std::vector<float> raycastDepth = gpu::download<float>(testQueue(), f.rc.depth());
+    const std::vector<float> rn = gpu::download<float>(testQueue(), f.rc.normals());
     cv::Mat raycastColor(f.h, f.w, CV_32FC3);
-    interleave(raycastColor, f.rc.colorMapBuffer().hostBuffer());
+    interleave(raycastColor, gpu::download<float>(testQueue(), f.rc.colors()).data());
 
     // Color edges are blurred by trilinear interpolation, so only compare pixels away from them
     cv::Mat gray, edges;
@@ -111,12 +110,10 @@ Comparison compareWithGroundTruth(FusionFixture& f, const Eigen::Matrix4f& pose)
             if (std::isnan(d) || !f.insideVolume(pose, u, v, d)) continue;
             ++expected;
             const size_t i = u + (size_t)f.w * v;
-            const float r = f.rc.depthMapBuffer().hostBuffer()[i];
+            const float r = raycastDepth[i];
             if (std::isnan(r)) continue;
             depthErrors.push_back(std::fabs(r - d));
 
-            const float* rn = f.rc.normalMapBuffer().hostBuffer();
-            const float* tn = f.normals.hostBuffer();
             const float dot = rn[i] * tn[i] + rn[i + n] * tn[i + n] + rn[i + 2 * n] * tn[i + 2 * n];
             if (!std::isnan(dot))
             {

@@ -237,13 +237,14 @@ TEST(Parameters, Defaults)
     EXPECT_FALSE(p.isHeadless());
     EXPECT_EQ(p.maxFrames(), 0u);
     EXPECT_TRUE(p.trajectoryPath().empty());
+    EXPECT_TRUE(p.openclDevice().empty());
 }
 
 TEST(Parameters, ParsesOptions)
 {
     paramProvider p = parse({"--input", "/data/seq", "--filename", "other.txt", "--volume-res", "64",
                              "--use-icp", "0", "--headless", "--max-frames", "5", "--slices-dir", "",
-                             "--trajectory", "/out/trajectory.txt"});
+                             "--trajectory", "/out/trajectory.txt", "--opencl-device", "Ryzen"});
     EXPECT_EQ(p.inputPath(), "/data/seq");
     EXPECT_EQ(p.assocFilename(), "other.txt");
     EXPECT_EQ(p.volumeRes(), 64u);
@@ -252,6 +253,7 @@ TEST(Parameters, ParsesOptions)
     EXPECT_EQ(p.maxFrames(), 5u);
     EXPECT_TRUE(p.slicesDir().empty());
     EXPECT_EQ(p.trajectoryPath(), "/out/trajectory.txt");
+    EXPECT_EQ(p.openclDevice(), "Ryzen");
 }
 
 TEST(Parameters, HelpIsReportedSeparately)

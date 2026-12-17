@@ -1,17 +1,9 @@
-#define RAYCASTER_DIR_MIN_VALUE       0.000001f
-#define RAYCASTER_STEP                1.0f   // ray marching step in voxels
+#define RAYCASTER_DIR_MIN_VALUE 0.000001f
+#define RAYCASTER_STEP 1.0f // ray marching step in voxels
 
-inline float loadTSDFValue(__global const float* d_valuesTSDF, const uint3 pos, const uint volumeRes)
+inline uint voxelIndex(const uint3 pos, const uint volumeRes)
 {
-  return d_valuesTSDF[pos.x + volumeRes * (pos.y + volumeRes * pos.z)];
-}
-
-inline float3 loadTSDFColor(__global const float* d_colorTSDF, const uint3 pos, const uint volumeRes)
-{
-  uint idxX = pos.x + volumeRes * (pos.y + volumeRes * pos.z);
-  uint idxY = idxX + volumeRes * volumeRes * volumeRes;
-  uint idxZ = idxY + volumeRes * volumeRes * volumeRes;
-  return (float3){d_colorTSDF[idxX], d_colorTSDF[idxY], d_colorTSDF[idxZ]};
+    return pos.x + volumeRes * (pos.y + volumeRes * pos.z);
 }
 
 // Trilinear interpolation of the TSDF. Unobserved voxels are NaN.
@@ -20,25 +12,25 @@ inline float3 loadTSDFColor(__global const float* d_colorTSDF, const uint3 pos, 
 //   returned if no corner was observed.
 // skipUnobserved = false: NaN is returned as soon as a corner with nonzero weight is unobserved.
 // Requires point + 1 < volumeRes on every axis.
-inline float trilinearTSDFValues(__global const float* d_valuesTSDF, float3 point, const uint volumeRes, bool skipUnobserved)
+inline float trilinearTSDFValues(__global const float* restrict values, const float3 point, const uint volumeRes,
+                                 const bool skipUnobserved)
 {
-    uint3 floored = (uint3){(uint)point.x, (uint)point.y, (uint)point.z};
-    float3 posInside = point - (float3){(float)floored.x, (float)floored.y, (float)floored.z};
+    const uint3 floored = (uint3)((uint)point.x, (uint)point.y, (uint)point.z);
+    const float3 posInside = point - (float3)((float)floored.x, (float)floored.y, (float)floored.z);
 
     float sum = 0.f;
     float weightSum = 0.f;
-    for (uint dz = 0; dz < 2; ++dz)
-    {
-        for (uint dy = 0; dy < 2; ++dy)
-        {
-            for (uint dx = 0; dx < 2; ++dx)
-            {
-                float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) * (dz ? posInside.z : 1.f - posInside.z);
-                if (weight <= 0.f) continue;
-                float value = loadTSDFValue(d_valuesTSDF, floored + (uint3){dx, dy, dz}, volumeRes);
-                if (isnan(value))
-                {
-                    if (!skipUnobserved) return NAN;
+    for (uint dz = 0; dz < 2; ++dz) {
+        for (uint dy = 0; dy < 2; ++dy) {
+            for (uint dx = 0; dx < 2; ++dx) {
+                const float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) *
+                                     (dz ? posInside.z : 1.f - posInside.z);
+                if (weight <= 0.f)
+                    continue;
+                const float value = values[voxelIndex(floored + (uint3)(dx, dy, dz), volumeRes)];
+                if (isnan(value)) {
+                    if (!skipUnobserved)
+                        return NAN;
                     continue;
                 }
                 sum += weight * value;
@@ -50,163 +42,155 @@ inline float trilinearTSDFValues(__global const float* d_valuesTSDF, float3 poin
 }
 
 // Trilinear interpolation of the colors of the observed voxels (see trilinearTSDFValues)
-inline float3 trilinearTSDFColors(__global const float* d_colorTSDF, __global const float* d_valuesTSDF, float3 point, const uint volumeRes)
+inline float3 trilinearTSDFColors(__global const float* restrict colors, __global const float* restrict values,
+                                  const float3 point, const uint volumeRes)
 {
-    uint3 floored = (uint3){(uint)point.x, (uint)point.y, (uint)point.z};
-    float3 posInside = point - (float3){(float)floored.x, (float)floored.y, (float)floored.z};
+    const uint3 floored = (uint3)((uint)point.x, (uint)point.y, (uint)point.z);
+    const float3 posInside = point - (float3)((float)floored.x, (float)floored.y, (float)floored.z);
 
-    float3 sum = (float3){0.f, 0.f, 0.f};
+    float3 sum = (float3)(0.f, 0.f, 0.f);
     float weightSum = 0.f;
-    for (uint dz = 0; dz < 2; ++dz)
-    {
-        for (uint dy = 0; dy < 2; ++dy)
-        {
-            for (uint dx = 0; dx < 2; ++dx)
-            {
-                float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) * (dz ? posInside.z : 1.f - posInside.z);
-                if (weight <= 0.f) continue;
-                uint3 corner = floored + (uint3){dx, dy, dz};
-                if (isnan(loadTSDFValue(d_valuesTSDF, corner, volumeRes))) continue;
-                sum += weight * loadTSDFColor(d_colorTSDF, corner, volumeRes);
+    for (uint dz = 0; dz < 2; ++dz) {
+        for (uint dy = 0; dy < 2; ++dy) {
+            for (uint dx = 0; dx < 2; ++dx) {
+                const float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) *
+                                     (dz ? posInside.z : 1.f - posInside.z);
+                if (weight <= 0.f)
+                    continue;
+                const uint corner = voxelIndex(floored + (uint3)(dx, dy, dz), volumeRes);
+                if (isnan(values[corner]))
+                    continue;
+                sum += weight * load3(colors, corner, volumeRes * volumeRes * volumeRes);
                 weightSum += weight;
             }
         }
     }
-    return weightSum > 0.f ? sum / weightSum : (float3){0.f, 0.f, 0.f};
+    return weightSum > 0.f ? sum / weightSum : (float3)(0.f, 0.f, 0.f);
 }
 
-inline float3 safeLoadColor(__global const float* d_colorTSDF, __global const float* d_valuesTSDF, const float3 pos, const uint volumeRes, const float volumeSize)
+// Whether the trilinear interpolations are defined at pos: inside the volume, off its border voxels
+inline bool isInterpolable(const float3 pos, const uint volumeRes)
 {
-    //return zero vector if position is out of volume bounds
-    if(pos.x <= 0 || pos.x + 1 >= volumeRes || pos.y <= 0 || pos.y + 1 >= volumeRes || pos.z <= 0 || pos.z + 1 >= volumeRes) return (float3){0, 0, 0};
-    return trilinearTSDFColors(d_colorTSDF, d_valuesTSDF, pos, volumeRes);
+    return !(pos.x <= 0 || pos.x + 1 >= volumeRes || pos.y <= 0 || pos.y + 1 >= volumeRes || pos.z <= 0 ||
+             pos.z + 1 >= volumeRes);
 }
 
-inline float safeLoadTSDF(__global const float* d_valuesTSDF, const float3 pos, const uint volumeRes, bool skipUnobserved)
+// The color at pos, black outside of the volume
+inline float3 safeLoadColor(__global const float* restrict colors, __global const float* restrict values,
+                            const float3 pos, const uint volumeRes)
 {
-    //return NaN if out of or on bounds
-    if(pos.x <= 0 || pos.x + 1 >= volumeRes || pos.y <= 0 || pos.y + 1 >= volumeRes || pos.z <= 0 || pos.z + 1 >= volumeRes) return NAN;
-    return trilinearTSDFValues(d_valuesTSDF, pos, volumeRes, skipUnobserved);
+    if (!isInterpolable(pos, volumeRes))
+        return (float3)(0.f, 0.f, 0.f);
+    return trilinearTSDFColors(colors, values, pos, volumeRes);
+}
+
+// The TSDF at pos, NaN outside of the volume
+inline float safeLoadTSDF(__global const float* restrict values, const float3 pos, const uint volumeRes,
+                          const bool skipUnobserved)
+{
+    if (!isInterpolable(pos, volumeRes))
+        return NAN;
+    return trilinearTSDFValues(values, pos, volumeRes, skipUnobserved);
+}
+
+// Gradient of the TSDF at pos from central differences over one voxel, NaN unless all six samples
+// are defined without unobserved voxels: unlike the surface search, the normals require completely
+// observed neighbourhoods.
+inline float3 tsdfGradient(__global const float* restrict values, const float3 pos, const uint volumeRes)
+{
+    const float3 lower = (float3)(safeLoadTSDF(values, pos - (float3)(1.f, 0.f, 0.f), volumeRes, false),
+                                  safeLoadTSDF(values, pos - (float3)(0.f, 1.f, 0.f), volumeRes, false),
+                                  safeLoadTSDF(values, pos - (float3)(0.f, 0.f, 1.f), volumeRes, false));
+    const float3 upper = (float3)(safeLoadTSDF(values, pos + (float3)(1.f, 0.f, 0.f), volumeRes, false),
+                                  safeLoadTSDF(values, pos + (float3)(0.f, 1.f, 0.f), volumeRes, false),
+                                  safeLoadTSDF(values, pos + (float3)(0.f, 0.f, 1.f), volumeRes, false));
+    if (any(isnan(lower)) || any(isnan(upper)))
+        return (float3)(NAN, NAN, NAN);
+    return upper - lower;
 }
 
 // 1/v without producing infinities for (almost) axis parallel rays
 inline float safeInverse(float v)
 {
-    if (fabs(v) < RAYCASTER_DIR_MIN_VALUE) v = (v < 0.f) ? -RAYCASTER_DIR_MIN_VALUE : RAYCASTER_DIR_MIN_VALUE;
+    if (fabs(v) < RAYCASTER_DIR_MIN_VALUE)
+        v = (v < 0.f) ? -RAYCASTER_DIR_MIN_VALUE : RAYCASTER_DIR_MIN_VALUE;
     return 1.0f / v;
 }
 
 // Slab test of a ray against the axis aligned box [boxMin, boxMax]^3.
 // tNear is clamped to 0 so rays starting inside the box start at their origin.
-inline bool intersectBox(float3 origin, float3 dir, float boxMin, float boxMax, float* tNear, float* tFar)
+inline bool intersectBox(const float3 origin, const float3 dir, const float boxMin, const float boxMax,
+                         float* restrict tNear, float* restrict tFar)
 {
-    float3 invDir = (float3){safeInverse(dir.x), safeInverse(dir.y), safeInverse(dir.z)};
-    float3 t0 = ((float3)(boxMin) - origin) * invDir;
-    float3 t1 = ((float3)(boxMax) - origin) * invDir;
-    float3 tMin = fmin(t0, t1);
-    float3 tMax = fmax(t0, t1);
+    const float3 invDir = (float3)(safeInverse(dir.x), safeInverse(dir.y), safeInverse(dir.z));
+    const float3 t0 = (boxMin - origin) * invDir;
+    const float3 t1 = (boxMax - origin) * invDir;
+    const float3 tMin = fmin(t0, t1);
+    const float3 tMax = fmax(t0, t1);
     *tNear = fmax(fmax(tMin.x, tMin.y), fmax(tMin.z, 0.f));
     *tFar = fmin(fmin(tMax.x, tMax.y), tMax.z);
     return *tNear <= *tFar;
 }
 
-__kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* d_normalMap, __global float* d_depthMap, __global float* d_colorMap, __global const float* d_colorsTSDF, __global const float* d_valuesTSDF, Matrix4 kInv, Matrix4 trans, Matrix4 transInv, uint w, uint h, uint volumeRes, float volumeSize)
+// Predicts the surface seen by the camera at the pose trans = T_volume_camera (transInv its
+// inverse, kInv the inverse camera matrix) by marching the ray through each pixel and finding
+// the first zero crossing of the TSDF from in front of the surface to behind it. Writes the
+// vertex, the normal (both in the camera frame), the depth and the color of the surface; pixels
+// without one get NaN and black.
+__kernel void raycast_volume(__global float* restrict vertices, __global float* restrict normals,
+                             __global float* restrict depths, __global float* restrict colorMap,
+                             __global const float* restrict colors, __global const float* restrict values,
+                             const Matrix4 kInv, const Matrix4 trans, const Matrix4 transInv, const uint w,
+                             const uint h, const uint volumeRes, const float volumeSize)
 {
-    // calculate thread indices
-    uint idxX = get_global_id(0);
-    uint idxY = get_global_id(1);
+    const uint x = (uint)get_global_id(0);
+    const uint y = (uint)get_global_id(1);
+    if (x >= w || y >= h)
+        return;
 
-    // return if thread is out of bounds
-    if (idxX >= w || idxY >= h) return;
+    const uint pixel = x + w * y;
+    const uint n = w * h;
+    store3(vertices, pixel, n, (float3)(NAN, NAN, NAN));
+    store3(normals, pixel, n, (float3)(NAN, NAN, NAN));
+    depths[pixel] = NAN;
+    store3(colorMap, pixel, n, (float3)(0.f, 0.f, 0.f));
 
-    // calculate output 3D indices
-    uint x = idxX + w * idxY;
-    uint y = x + w * h;
-    uint z = y + w * h;
-
-    // initialize vertexmap, depthmap and normalmap with NaN
-    d_vertexMap[x] = NAN;
-    d_vertexMap[y] = NAN;
-    d_vertexMap[z] = NAN;
-    d_normalMap[x] = NAN;
-    d_normalMap[y] = NAN;
-    d_normalMap[z] = NAN;
-    d_depthMap[x] = NAN;
-    // initialize colormap with 0.f
-    d_colorMap[x] = 0.f;
-    d_colorMap[y] = 0.f;
-    d_colorMap[z] = 0.f;
-
-    //Backproject, transform to global space and transform to voxel space (Input: (x,y,z) with x in [0..imgWidth], y in [0..imgHeight], z in [depth in meters]
-    float3 rayStart = convertGlobalVoxel(transformVector(trans, mulMV3(kInv, (float3){0.f, 0.f, 0.f})), volumeRes, volumeSize);
-    float3 rayNext = convertGlobalVoxel(transformVector(trans, mulMV3(kInv, (float3){(float)(idxX), (float)(idxY), 1.f})), volumeRes, volumeSize);
-    float3 rayDir = normalize(rayNext - rayStart);
+    // The ray from the camera centre through the pixel, in voxel coordinates
+    const float3 pixelRay = mulMV3(kInv, (float3)((float)x, (float)y, 1.f));
+    const float3 rayStart =
+        convertGlobalVoxel(transformVector(trans, mulMV3(kInv, (float3)(0.f, 0.f, 0.f))), volumeRes, volumeSize);
+    const float3 rayNext = convertGlobalVoxel(transformVector(trans, pixelRay), volumeRes, volumeSize);
+    const float3 rayDir = normalize(rayNext - rayStart);
 
     // Only march through the part of the ray inside the volume. safeLoadTSDF is defined for
     // positions in (0, volumeRes - 1), so the box is shrunk by one voxel on each side.
     // This also bounds the number of iterations for every ray direction.
-    float tNear, tFar;
-    if (!intersectBox(rayStart, rayDir, 1.0f, (float)volumeRes - 2.0f, &tNear, &tFar)) return;
-    int nSteps = (int)((tFar - tNear) / RAYCASTER_STEP);
+    float tNear;
+    float tFar;
+    if (!intersectBox(rayStart, rayDir, 1.0f, (float)volumeRes - 2.0f, &tNear, &tFar))
+        return;
+    const int nSteps = (int)((tFar - tNear) / RAYCASTER_STEP);
 
     float tPrev = tNear;
-    float tsdfPrev = safeLoadTSDF(d_valuesTSDF, rayStart + tNear * rayDir, volumeRes, true);
-
+    float tsdfPrev = safeLoadTSDF(values, rayStart + tNear * rayDir, volumeRes, true);
     for (int i = 1; i <= nSteps; ++i) {
-        float t = tNear + i * RAYCASTER_STEP;
-        float tsdfCurr = safeLoadTSDF(d_valuesTSDF, rayStart + t * rayDir, volumeRes, true);
-        if (tsdfPrev < 0 && tsdfCurr > 0) { //Zero crossing found
+        const float t = tNear + i * RAYCASTER_STEP;
+        const float tsdfCurr = safeLoadTSDF(values, rayStart + t * rayDir, volumeRes, true);
+        if (tsdfPrev < 0 && tsdfCurr > 0) {
             // Linear interpolation of the zero crossing between the two samples
-            float tHit = tPrev + (t - tPrev) * tsdfPrev / (tsdfPrev - tsdfCurr);
-            float3 currPos = rayStart + tHit * rayDir;
+            const float tHit = tPrev + (t - tPrev) * tsdfPrev / (tsdfPrev - tsdfCurr);
+            const float3 currPos = rayStart + tHit * rayDir;
 
-            //calculate vertex map
-            float3 vertex = transformVector(transInv, convertVoxelGlobal(currPos, volumeRes, volumeSize));
-            d_vertexMap[x] = vertex.x;
-            d_vertexMap[y] = vertex.y;
-            d_vertexMap[z] = vertex.z;
+            const float3 vertex = transformVector(transInv, convertVoxelGlobal(currPos, volumeRes, volumeSize));
+            store3(vertices, pixel, n, vertex);
+            // vertex = depth K^-1 (x, y, 1)
+            depths[pixel] = length(vertex) / length(pixelRay);
+            store3(colorMap, pixel, n, safeLoadColor(colors, values, currPos, volumeRes));
 
-            //calculate depth
-            //inverse of: vertex = (kInv * make_float3(x, y, 1.0f)) * depth;
-            d_depthMap[x] = length(vertex) / length(mulMV3(kInv, (float3){idxX, idxY, 1.0f}));
-
-            //Colors
-            float3 color = safeLoadColor(d_colorsTSDF, d_valuesTSDF, currPos, volumeRes, volumeSize);
-            d_colorMap[x] = color.x;
-            d_colorMap[y] = color.y;
-            d_colorMap[z] = color.z;
-
-            //compute normal from central differences. Unlike the surface search it requires fully
-            //observed neighbourhoods, otherwise the normal is left undefined (NaN)
-            float3 posForward, normal, f1, f2;
-            posForward = currPos;
-            posForward.x -= 1.f;
-            f1.x = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
-            posForward = currPos;
-            posForward.y -= 1.f;
-            f1.y = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
-            posForward = currPos;
-            posForward.z -= 1.f;
-            f1.z = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
-            posForward = currPos;
-            posForward.x += 1.f;
-            f2.x = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
-            posForward = currPos;
-            posForward.y += 1.f;
-            f2.y = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
-            posForward = currPos;
-            posForward.z += 1.f;
-            f2.z = safeLoadTSDF(d_valuesTSDF, posForward, volumeRes, false);
-            if(isnan(f1.x) || isnan(f1.y) || isnan(f1.z) || isnan(f2.x) || isnan(f2.y) || isnan(f2.z)) return;
-            normal = f2 - f1;
-            normal = normalize(normal);
-
-            //write normal to buffer
-            float3 transformedNormal = transformNormal(transInv, normal);
-            d_normalMap[x] = transformedNormal.x;
-            d_normalMap[y] = transformedNormal.y;
-            d_normalMap[z] = transformedNormal.z;
-            break;
+            const float3 gradient = tsdfGradient(values, currPos, volumeRes);
+            if (!any(isnan(gradient)))
+                store3(normals, pixel, n, transformNormal(transInv, normalize(gradient)));
+            return;
         }
         tsdfPrev = tsdfCurr;
         tPrev = t;

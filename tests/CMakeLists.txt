@@ -10,8 +10,9 @@ add_executable(kinfu_trajectory_tests test_trajectory.cpp)
 target_link_libraries(kinfu_trajectory_tests PRIVATE kinfu_trajectory_evaluation GTest::gtest_main)
 gtest_discover_tests(kinfu_trajectory_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 60 LABELS host)
 
-# Tests of the GPU layer, the kernels and the pipeline, they need an OpenCL device (PoCL in CI)
-add_executable(kinfu_kernel_tests test_gpu.cpp test_kernels.cpp test_kernel_helpers.cpp)
+# Tests of the GPU layer, the components of the reconstruction with their kernels and the pipeline,
+# they need an OpenCL device (PoCL in CI)
+add_executable(kinfu_kernel_tests test_gpu.cpp test_components.cpp test_kernel_helpers.cpp)
 target_link_libraries(kinfu_kernel_tests PRIVATE kinfu GTest::gtest_main)
 # The private headers of the library (gpu/*.hpp)
 target_include_directories(kinfu_kernel_tests PRIVATE $<TARGET_PROPERTY:kinfu,SOURCE_DIR>)
@@ -51,6 +52,16 @@ set_tests_properties(e2e.help PROPERTIES PASS_REGULAR_EXPRESSION "--use-icp" FAI
 add_test(NAME e2e.missing_dataset_fails COMMAND kinect_fusion --headless --input ${CMAKE_CURRENT_BINARY_DIR}/does_not_exist)
 set_tests_properties(e2e.missing_dataset_fails PROPERTIES
     PASS_REGULAR_EXPRESSION "Error: Unable to read input file" FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}" LABELS e2e)
+
+# A run meant for a particular device must not fall back to another one
+add_test(NAME e2e.unknown_device_fails
+         COMMAND kinect_fusion --headless --input ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum
+                 --opencl-device "no such device")
+set_tests_properties(e2e.unknown_device_fails PROPERTIES
+    FIXTURES_REQUIRED synthetic_tum
+    PASS_REGULAR_EXPRESSION "Error: No OpenCL device name contains \"no such device\""
+    FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}"
+    LABELS e2e)
 
 # Runs the executable on a generated sequence and checks the result with run_e2e.cmake:
 #   add_e2e_test(<name> DATASET <dataset> USE_ICP 0|1 MAX_ATE <ATE RMSE limit in m>

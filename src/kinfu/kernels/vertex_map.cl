@@ -1,28 +1,21 @@
-__kernel void vertexMap_kernel(__global float* d_vertexMap, __global float* d_depthMap, Matrix4 kInv, float depthTrunc, uint w, uint h)
+// Vertex map of a depth image: the point v = d K^-1 (x, y, 1) in the camera frame for every pixel
+// (x, y) with depth d. Sets the invalid depths (see isValidDepth) to NaN, their vertices are NaN.
+__kernel void vertex_map(__global float* restrict vertices, __global float* restrict depth, const Matrix4 kInv,
+                         const float depthTrunc, const uint w, const uint h)
 {
-    // calculate thread indices
-    uint idxX = get_global_id(0);
-    uint idxY = get_global_id(1);
+    const uint x = (uint)get_global_id(0);
+    const uint y = (uint)get_global_id(1);
+    if (x >= w || y >= h)
+        return;
 
-    // return if thread is out of bounds
-    if (idxX >= w || idxY >= h) return;
-
-    uint x = idxX + w * idxY;
-    uint y = x + w * h;
-    uint z = y + w * h;
-
-    // remove invalid depth values and set nan instead
+    const uint i = x + w * y;
     float3 vertex;
-    if (!isValidDepth(d_depthMap[x], depthTrunc)) {
-      d_depthMap[x] = NAN;
-      vertex = (float3){NAN, NAN, NAN};
+    if (!isValidDepth(depth[i], depthTrunc)) {
+        depth[i] = NAN;
+        vertex = (float3)(NAN, NAN, NAN);
+    } else {
+        const float3 screen = mulMV3(kInv, (float3)((float)x, (float)y, 1.f));
+        vertex = screen * depth[i];
     }
-    else {
-      // calculate formula v_i(x,y) = D_i(x,y) * K^-1 * [x,y|1]
-      float3 screen = mulMV3(kInv, (float3){idxX, idxY, 1.0f});
-      vertex = screen * d_depthMap[x];
-    }
-    d_vertexMap[x] = vertex.x;
-    d_vertexMap[y] = vertex.y;
-    d_vertexMap[z] = vertex.z;
+    store3(vertices, i, w * h, vertex);
 }
