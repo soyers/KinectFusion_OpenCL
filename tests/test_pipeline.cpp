@@ -9,7 +9,6 @@
 #include "cpu_icp.hpp"
 #include "kinfu/cl_buffer.hpp"
 #include "kinfu/kernel_executors.hpp"
-#include "kinfu/kernel_matrices.hpp"
 #include "kinfu/raycaster.hpp"
 #include "kinfu/tsdf.hpp"
 #include "planar_image.hpp"
@@ -52,7 +51,7 @@ struct FusionFixture
         depth.upload();
         layer(color.hostBuffer(), r.color);
         color.upload();
-        calculateVertexMap(sharedFrame(), vertices.deviceBuffer(), depth.deviceBuffer(), convertEigen(Eigen::Matrix3f(k.inverse())), 5.f, w, h);
+        calculateVertexMap(sharedFrame(), vertices.deviceBuffer(), depth.deviceBuffer(), Eigen::Matrix3f(k.inverse()), 5.f, w, h);
         calculateNormalMap(sharedFrame(), normals.deviceBuffer(), vertices.deviceBuffer(), 0.3f, w, h);
     }
 

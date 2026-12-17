@@ -1,4 +1,4 @@
-__kernel void vertexMap_kernel(__global float* d_vertexMap, __global float* d_depthMap, float3x3 kInv, float depthTrunc, uint w, uint h)
+__kernel void vertexMap_kernel(__global float* d_vertexMap, __global float* d_depthMap, Matrix4 kInv, float depthTrunc, uint w, uint h)
 {
     // calculate thread indices
     uint idxX = get_global_id(0);

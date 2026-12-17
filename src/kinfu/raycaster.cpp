@@ -3,7 +3,6 @@
 #include <Eigen/LU>
 
 #include "kinfu/kernel_executors.hpp"
-#include "kinfu/kernel_matrices.hpp"
 
 namespace kinfu {
 
@@ -13,7 +12,7 @@ raycaster::raycaster(OpenclFrame& clFrame, cl_uint w, cl_uint h, Eigen::Matrix3f
 
 void raycaster::raycastVolume(tsdf& tsdfInstance, Eigen::Matrix4f trans)
 {
-    raycastTSDF(frame, vertexMap.deviceBuffer(), normalMap.deviceBuffer(), depthMap.deviceBuffer(), colorMap.deviceBuffer(), tsdfInstance.colorsBuffer().deviceBuffer(), tsdfInstance.valuesBuffer().deviceBuffer(), convertEigen(k), convertEigen(Eigen::Matrix3f(k.inverse())), convertEigen(trans), convertEigen(Eigen::Matrix4f(trans.inverse())), w, h, tsdfInstance.volumeRes(), tsdfInstance.volumeSize());
+    raycastTSDF(frame, vertexMap.deviceBuffer(), normalMap.deviceBuffer(), depthMap.deviceBuffer(), colorMap.deviceBuffer(), tsdfInstance.colorsBuffer().deviceBuffer(), tsdfInstance.valuesBuffer().deviceBuffer(), Eigen::Matrix3f(k.inverse()), trans, Eigen::Matrix4f(trans.inverse()), w, h, tsdfInstance.volumeRes(), tsdfInstance.volumeSize());
 }
 
 clBuffer<cl_float>& raycaster::normalMapBuffer()

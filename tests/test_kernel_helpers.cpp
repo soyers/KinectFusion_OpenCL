@@ -12,7 +12,7 @@
 #include <gtest/gtest.h>
 
 #include "embedded_kernels.hpp"
-#include "kinfu/kernel_matrices.hpp"
+#include "gpu/kernel_arguments.hpp"
 #include "test_common.hpp"
 
 namespace kinfu::test {
@@ -95,17 +95,18 @@ TEST(KernelHelpers, ProjectPointWithIntrinsics)
 {
     Eigen::Matrix3f k; // fx = 500, fy = 400, cx = 320, cy = 240
     k << 500.f, 0.f, 320.f, 0.f, 400.f, 240.f, 0.f, 0.f, 1.f;
-    const std::vector<float> pixel = evaluate("project_point", {0.2f, -0.1f, 2.f}, 3, 2, convertEigen(k));
+    const std::vector<float> pixel = evaluate("project_point", {0.2f, -0.1f, 2.f}, 3, 2, gpu::toFloat16(k));
     EXPECT_FLOAT_EQ(pixel[0], 320.f + 500.f * 0.1f);
     EXPECT_FLOAT_EQ(pixel[1], 240.f - 400.f * 0.05f);
 }
 
-TEST(KernelHelpers, MatrixArgumentIgnoresPadding)
+TEST(KernelHelpers, ThreeByThreeMatrixArgumentIsTheUpperLeftBlock)
 {
-    // A row of float3x3 is a cl_float3 on the host, its fourth component is padding that must not
+    // A 3x3 matrix is passed as the upper left block of a 4x4 matrix, the other entries must not
     // leak into the products on the device
-    float3x3 m = convertEigen(Eigen::Matrix3f(Eigen::Matrix3f::Identity() * 2.f));
-    m.m0.s[3] = m.m1.s[3] = m.m2.s[3] = kNaN;
+    cl_float16 m = gpu::toFloat16(Eigen::Matrix3f(Eigen::Matrix3f::Identity() * 2.f));
+    for (const int unused : {3, 7, 11, 12, 13, 14, 15})
+        m.s[unused] = kNaN;
     EXPECT_EQ(evaluate("multiply_matrix_vector", {1.f, 2.f, 3.f}, 3, 3, m), (std::vector<float>{2.f, 4.f, 6.f}));
 }
 
@@ -115,11 +116,11 @@ TEST(KernelHelpers, TransformsWithRowMajorMatrices)
     Eigen::Matrix4f t = Eigen::Matrix4f::Identity();
     t.topLeftCorner<3, 3>() << 0, -1, 0, 1, 0, 0, 0, 0, 1;
     t.topRightCorner<3, 1>() << 1.f, 2.f, 3.f;
-    EXPECT_EQ(evaluate("transform_vector", {1.f, 2.f, 3.f}, 3, 3, convertEigen(t)),
+    EXPECT_EQ(evaluate("transform_vector", {1.f, 2.f, 3.f}, 3, 3, gpu::toFloat16(t)),
               (std::vector<float>{-1.f, 3.f, 6.f}));
 
     // Normals are only rotated, and normalized
-    const std::vector<float> normal = evaluate("transform_normal", {2.f, 0.f, 0.f}, 3, 3, convertEigen(t));
+    const std::vector<float> normal = evaluate("transform_normal", {2.f, 0.f, 0.f}, 3, 3, gpu::toFloat16(t));
     EXPECT_NEAR(normal[0], 0.f, 1e-6f);
     EXPECT_NEAR(normal[1], 1.f, 1e-6f);
     EXPECT_NEAR(normal[2], 0.f, 1e-6f);

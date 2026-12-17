@@ -1,4 +1,4 @@
-__kernel void tsdfIntegration_kernel(__global float* d_values, __global float* d_weights, __global float* d_colors, __global const float* d_depthMap, __global const float* d_colorImage, float3x3 k, float4x4 transInv, float maxTrunc, float minTrunc, float maxWeight, uint w, uint h, uint volumeRes, float volumeSize)
+__kernel void tsdfIntegration_kernel(__global float* d_values, __global float* d_weights, __global float* d_colors, __global const float* d_depthMap, __global const float* d_colorImage, Matrix4 k, Matrix4 transInv, float maxTrunc, float minTrunc, float maxWeight, uint w, uint h, uint volumeRes, float volumeSize)
 {
     // calculate thread indices
     uint idxX = get_global_id(0);

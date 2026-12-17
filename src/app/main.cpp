@@ -15,7 +15,6 @@
 #include "kinfu/cl_buffer.hpp"
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/kernel_executors.hpp"
-#include "kinfu/kernel_matrices.hpp"
 #include "kinfu/opencl_frame.hpp"
 #include "kinfu/raycaster.hpp"
 #include "kinfu/timer.hpp"
@@ -158,7 +157,7 @@ int run(int argc, char * argv[])
             colorImage.upload();
 
             //Run vertexmap Kernel (Sets invalid depth to nan which is needed by ICP algorithm in OpenCV)
-            calculateVertexMap(clFrame, vertexMap.deviceBuffer(), depth.deviceBuffer(), convertEigen(kInv), paramProv.depthTruncation(), (cl_uint)w, (cl_uint)h);
+            calculateVertexMap(clFrame, vertexMap.deviceBuffer(), depth.deviceBuffer(), kInv, paramProv.depthTruncation(), (cl_uint)w, (cl_uint)h);
 
             //Calculate centroid of first frame fo center volume around desired object
             if (frameNumber == 0) {

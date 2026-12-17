@@ -110,7 +110,7 @@ inline bool intersectBox(float3 origin, float3 dir, float boxMin, float boxMax, 
     return *tNear <= *tFar;
 }
 
-__kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* d_normalMap, __global float* d_depthMap, __global float* d_colorMap, __global const float* d_colorsTSDF, __global const float* d_valuesTSDF, float3x3 k, float3x3 kInv, float4x4 trans, float4x4 transInv, uint w, uint h, uint volumeRes, float volumeSize)
+__kernel void raycastVolume_kernel(__global float* d_vertexMap, __global float* d_normalMap, __global float* d_depthMap, __global float* d_colorMap, __global const float* d_colorsTSDF, __global const float* d_valuesTSDF, Matrix4 kInv, Matrix4 trans, Matrix4 transInv, uint w, uint h, uint volumeRes, float volumeSize)
 {
     // calculate thread indices
     uint idxX = get_global_id(0);

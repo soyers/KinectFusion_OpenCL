@@ -11,7 +11,6 @@
 
 #include "kinfu/cl_buffer.hpp"
 #include "kinfu/kernel_executors.hpp"
-#include "kinfu/kernel_matrices.hpp"
 #include "kinfu/raycaster.hpp"
 #include "kinfu/timer.hpp"
 #include "kinfu/tsdf.hpp"
@@ -48,7 +47,7 @@ void uploadDepth(clBuffer<cl_float>& depth, clBuffer<cl_float>& vertices, const 
 {
     std::copy(values.begin(), values.end(), depth.hostBuffer());
     depth.upload();
-    calculateVertexMap(sharedFrame(), vertices.deviceBuffer(), depth.deviceBuffer(), convertEigen(Eigen::Matrix3f(k.inverse())), depthTrunc, w, h);
+    calculateVertexMap(sharedFrame(), vertices.deviceBuffer(), depth.deviceBuffer(), Eigen::Matrix3f(k.inverse()), depthTrunc, w, h);
 }
 
 float voxelZ(cl_uint idx, cl_uint res, float size)

@@ -3,6 +3,7 @@
 add_library(kinfu STATIC
     gpu/device.cpp
     gpu/error.cpp
+    gpu/kernel_arguments.cpp
     gpu/program.cpp
     kernel_executors.cpp
     opencl_frame.cpp
