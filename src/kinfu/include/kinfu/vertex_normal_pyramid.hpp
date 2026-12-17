@@ -14,7 +14,8 @@ namespace kinfu {
 // in the camera frame of that image. Each map is a planar float buffer: the x components of
 // all pixels in row-major order, then the y components, then the z components. Invalid
 // entries are NaN; normals are unit vectors pointing away from the camera. The buffers are
-// allocated once; the components that fill them take the pyramid by non-const reference.
+// allocated once; the components that fill them take the pyramid by non-const reference. The
+// model pyramid adopts the maps of the raycast as its level 0 (see the second constructor).
 class VertexNormalPyramid {
 public:
     struct Level {
@@ -28,6 +29,12 @@ public:
     // intrinsics or an image too small for the pyramid, and gpu::Error if the device cannot
     // allocate the maps.
     VertexNormalPyramid(const cl::Context& context, const Intrinsics& intrinsics);
+    // Adopts the vertex and normal maps of images of the size of intrinsics as level 0, without
+    // copying them, and allocates the maps of the other levels: the pyramid of the model shares
+    // the maps of Raycaster::vertices and Raycaster::normals, so that it holds the last raycast.
+    // Throws std::invalid_argument also if a map does not have the size of the images.
+    VertexNormalPyramid(const cl::Context& context, const Intrinsics& intrinsics, cl::Buffer vertices,
+                        cl::Buffer normals);
     // A copy would share the maps
     VertexNormalPyramid(const VertexNormalPyramid&) = delete;
     VertexNormalPyramid& operator=(const VertexNormalPyramid&) = delete;
@@ -44,6 +51,9 @@ public:
     }
 
 private:
+    // Checks the intrinsics and allocates the maps of the levels from firstLevel on.
+    void allocate(const cl::Context& context, const Intrinsics& intrinsics, int firstLevel);
+
     std::array<Level, kPyramidLevels> levels_;
 };
 
