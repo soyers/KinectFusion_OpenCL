@@ -74,14 +74,30 @@ jobs:
       PRESET: asan-ubsan
     steps: *build-steps
 
+  format:
+    # The clang-format of Ubuntu 26.04, version 21 as in ci/install-deps.sh: .clang-format is
+    # written for it, and ci/check-format.sh refuses other versions, which format differently.
+    runs-on: ubuntu-26.04
+    container: ubuntu:26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install clang-format
+        run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends clang-format
+
+      - name: Check the format
+        run: ci/check-format.sh
+
   build-and-test:
     # This name is the required status check of the main branch protection.
     # Renaming it requires updating the branch protection as well.
     # The job runs even if a job above failed, because GitHub treats a skipped required check
-    # as passed; it fails unless every job above succeeded.
+    # as passed; it fails unless every job in needs succeeded, so every job above belongs there.
     name: Build and test
     if: always()
-    needs: [gcc-release, clang-release, asan-ubsan]
+    needs: [gcc-release, clang-release, asan-ubsan, format]
     runs-on: ubuntu-26.04
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')

@@ -1,10 +1,16 @@
-# Format of the C++ code, for clang-format 21. It follows the code of the OpenCL tracking core:
-# 4 spaces, braces on their own line only for function bodies, at most 120 columns.
+# Format of the C++ code and the OpenCL C kernels, for clang-format 21. It follows the style of the
+# OpenCL tracking core: 4 spaces, braces on their own line only for function bodies, at most 120
+# columns. ci/check-format.sh checks the sources.
 #
-# ColumnLimit 0 keeps the line breaks of the code instead of re-wrapping it, so the 120 columns are
-# up to the author: with a limit, clang-format would join lines that are deliberately wrapped
-# earlier. clang-format 21 cannot keep a short enum on one line with ColumnLimit 0, so every
-# enumerator gets a line of its own (AllowShortEnumsOnASingleLine).
+# ColumnLimit 0 keeps the line breaks of the code instead of re-wrapping it, so ci/check-format.sh
+# checks the 120 columns itself: with a limit, clang-format would join lines that are deliberately
+# wrapped earlier. Two rules still change line breaks. clang-format 21 cannot keep a short enum on
+# one line with ColumnLimit 0, so every enumerator gets a line of its own
+# (AllowShortEnumsOnASingleLine). And it joins a line that ends with a GNU attribute with the next
+# one, which would push the parameters of a kernel far to the right; a kernel with an attribute is
+# written with the attribute and its name on one line and the parameters below:
+#   __kernel __attribute__((reqd_work_group_size(64, 1, 1))) void reduce(
+#       __global const float* restrict values, __global float* restrict sums)
 Language: Cpp
 BasedOnStyle: LLVM
 ColumnLimit: 0

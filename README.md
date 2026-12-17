@@ -84,9 +84,9 @@ The methodology, the parameters, the acceptance rules and how to reproduce a run
 - [tools](tools): trajectory evaluation and benchmark scripts, [tests](tests): the test suite.
 
 ## Contributing
-`main` is protected: changes are merged through pull requests only, and the `Build and test` check of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged. It passes only if the jobs `gcc-release`, `clang-release` and `asan-ubsan` (one per CI preset) all succeed.
+`main` is protected: changes are merged through pull requests only, and the `Build and test` check of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged. It passes only if the jobs `gcc-release`, `clang-release` and `asan-ubsan` (one per CI preset) and `format` all succeed.
 
-C++ code follows [.clang-format](.clang-format) (clang-format 21, installed by [ci/install-deps.sh](ci/install-deps.sh)): format new and rewritten files with `clang-format -i <file>`.
+The C++ code and the OpenCL kernels follow [.clang-format](.clang-format) (clang-format 21, installed by [ci/install-deps.sh](ci/install-deps.sh)), with lines of at most 120 columns of ASCII text: format a file with `clang-format -i <file>`. [ci/check-format.sh](ci/check-format.sh) checks all sources, as the `format` job does. Other versions of clang-format format differently; where clang-format 21 is not the default, name it with `CLANG_FORMAT=clang-format-21 ci/check-format.sh`, or run the check in the image of the build container: `docker run --rm -v "$PWD":/src -w /src kinfu-ci:26.04 ci/check-format.sh`.
 
 # References
 - [KinectFusion Paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/ismar2011.pdf)
