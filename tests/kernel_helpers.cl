@@ -1,5 +1,5 @@
 // Test kernels that evaluate device functions of the reconstruction kernels for
-// test_kernel_helpers.cpp, one input per work-item. Built with common.cl and normalMap.cl in front.
+// test_kernel_helpers.cpp, one input per work-item. Built with common.cl and normal_map.cl in front.
 // Points, directions and pixels are stored as consecutive components (vload3, vstore2).
 
 __kernel void is_valid_depth(__global const float* depths, const float depthTrunc, __global float* valid)

@@ -1,38 +1,32 @@
-#include <iostream>
-#include <vector>
-
-#include <Eigen/Dense>
-
-#include <opencv2/core/core.hpp>
-#include <opencv2/highgui/highgui.hpp>
-#include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc/imgproc.hpp>
-#include <opencv2/rgbd.hpp>
-#ifdef __APPLE__
-    #include "OpenCL/opencl.h"
-#else
-    #include "CL/cl.h"
-#endif
-
-#include "math.hpp"
-#include "tsdf.hpp"
-#include "OpenclFrame.hpp"
-#include "clBuffer.hpp"
-#include "kernelExecutors.hpp"
-#include "helpers.hpp"
-#include "raycaster.hpp"
-#include "rgbdBenchTUM.hpp"
-#include "paramProvider.hpp"
-#include "icp.hpp"
-#include "timer.hpp"
-
-#include <string>
-#include <sstream>
-#include <iomanip>
-#include <fstream>
 #include <exception>
-#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
 #include <limits>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+#include <Eigen/Geometry>
+#include <Eigen/LU>
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include "kinfu/cl_buffer.hpp"
+#include "kinfu/kernel_executors.hpp"
+#include "kinfu/kernel_matrices.hpp"
+#include "kinfu/opencl_frame.hpp"
+#include "kinfu/raycaster.hpp"
+#include "kinfu/timer.hpp"
+#include "kinfu/tsdf.hpp"
+
+#include "cpu_icp.hpp"
+#include "model_agreement.hpp"
+#include "param_provider.hpp"
+#include "planar_image.hpp"
+#include "tum_dataset.hpp"
+#include "viewer.hpp"
+#include "volume_slices.hpp"
 
 #define FRAME_TIME                    33  //in milliseconds, set to <= 0 to disable
 #define KINECT                    0   //1 use kinect, 0 use files
@@ -48,31 +42,8 @@
 # define FY  516.5f
 #endif
 
-
-void outputVolume(const float* volume, size_t w, size_t h, size_t d, const std::string& directory, const char* name)
-{
-  std::filesystem::create_directories(directory);
-  cv::Mat mSlice(h, w, CV_32FC1);
-  for (size_t z = 0; z < d; ++z) {
-    const float* start = volume + (w * h * z);
-    float maxValue;
-    float minValue;
-    calcMinMax(start, w, h, 1, minValue, maxValue);
-    //output
-    interleave(mSlice, start);
-    //Unobserved voxels are NaN, show them like the minimum value
-    cv::patchNaNs(mSlice, isnan(minValue) ? 0.0 : minValue);
-    if (isnan(minValue) || minValue == maxValue)
-        mSlice = 0;
-    else
-        mSlice = (mSlice - minValue) / (maxValue - minValue);
-    std::stringstream ss;
-    ss << directory << "/" << name << "_" << z << ".png";
-    if (!cv::imwrite(ss.str(), mSlice * 255.f))
-        throw std::runtime_error("Unable to write " + ss.str());
-  }
-  std::cout << "printed slices for " << name << " to " << directory << std::endl;
-}
+namespace kinfu::app {
+namespace {
 
 // Writes a pose as one line of a TUM RGB-D trajectory: timestamp tx ty tz qx qy qz qw.
 // The pose is written with enough digits to be read back exactly.
@@ -84,8 +55,7 @@ void writeTumPose(std::ostream& out, const std::string& timestamp, const Eigen::
         << " " << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << "\n";
 }
 
-
-int main(int argc, char * argv[])
+int run(int argc, char * argv[])
 {
     //Read parameters
     try
@@ -103,7 +73,7 @@ int main(int argc, char * argv[])
         kInv = Eigen::Matrix3f(k.inverse());
 
         //Set up provider object for benchmark data
-        rgbdBenchTUM benchProvider(paramProv.inputPath(), paramProv.assocFilename());
+        TumDataset benchProvider(paramProv.inputPath(), paramProv.assocFilename());
         if (benchProvider.size() == 0)
             throw std::runtime_error("The association file does not contain any frames");
 
@@ -125,7 +95,7 @@ int main(int argc, char * argv[])
         Eigen::Matrix4f initialPoseInv = Eigen::Matrix4f::Identity();
 
          //Init ICP
-        icp icpInstance(paramProv.depthTruncation(), k);
+        CpuIcp icpInstance(paramProv.depthTruncation(), k);
 
         if (!paramProv.isUseICP())
         {
@@ -155,10 +125,10 @@ int main(int argc, char * argv[])
         cv::Mat nextColor(h, w, CV_32FC3);
 
         //Define maximum number of frames
-        cl_uint maxNumFrames = benchProvider.size();
+        std::size_t maxNumFrames = benchProvider.size();
         if (paramProv.maxFrames() > 0 && paramProv.maxFrames() < maxNumFrames)
             maxNumFrames = paramProv.maxFrames();
-        cl_uint trackingFailures = 0;
+        std::size_t trackingFailures = 0;
 
         //Estimated camera pose of every frame, identified by the timestamp of its depth image
         std::ofstream trajectory;
@@ -171,7 +141,7 @@ int main(int argc, char * argv[])
                        << "# timestamp tx ty tz qx qy qz qw" << std::endl;
         }
 
-        for (cl_uint frameNumber = 0; frameNumber < maxNumFrames; ++frameNumber)
+        for (std::size_t frameNumber = 0; frameNumber < maxNumFrames; ++frameNumber)
         {
             //Start timer for entire frame
             frameTime.start();
@@ -193,7 +163,7 @@ int main(int argc, char * argv[])
             //Calculate centroid of first frame fo center volume around desired object
             if (frameNumber == 0) {
                 vertexMap.download();
-                Eigen::Vector3f cent = convertEigen(calculateCentroid(vertexMap.hostBuffer(), w, h));
+                const Eigen::Vector3f cent = calculateCentroid(vertexMap.hostBuffer(), w, h);
                 centroidTrans.topRightCorner<3, 1>() = -cent;
             }
 
@@ -254,30 +224,13 @@ int main(int argc, char * argv[])
                 interleave(raycastColor, rc.colorMapBuffer().hostBuffer());
 
                 //Report how well the model predicted from the current pose explains the measured depth
-                {
-                    const cv::Mat measured = benchProvider.currentDepth();
-                    size_t validMeasurements = 0, covered = 0;
-                    double depthDiffSum = 0.0;
-                    for (int v = 0; v < measured.rows; ++v)
-                    {
-                        for (int u = 0; u < measured.cols; ++u)
-                        {
-                            const float d = measured.at<float>(v, u);
-                            if (!isValidDepth(d, paramProv.depthTruncation())) continue;
-                            ++validMeasurements;
-                            const float r = raycastDepth.at<float>(v, u);
-                            if (isnan(r)) continue;
-                            ++covered;
-                            depthDiffSum += std::fabs(r - d);
-                        }
-                    }
-                    //8 significant digits, so that comparisons of runs are not limited by the printed precision
-                    std::ostringstream agreementLine;
-                    agreementLine << std::setprecision(8)
-                                  << "Model agreement: coverage=" << (validMeasurements ? (double)covered / validMeasurements : 0.0)
-                                  << " mean_abs_depth_diff=" << (covered ? depthDiffSum / covered : 0.0);
-                    std::cout << agreementLine.str() << std::endl;
-                }
+                const ModelAgreement agreement = modelAgreement(benchProvider.currentDepth(), raycastDepth, paramProv.depthTruncation());
+                //8 significant digits, so that comparisons of runs are not limited by the printed precision
+                std::ostringstream agreementLine;
+                agreementLine << std::setprecision(8)
+                              << "Model agreement: coverage=" << agreement.coverage
+                              << " mean_abs_depth_diff=" << agreement.meanAbsDepthDiff;
+                std::cout << agreementLine.str() << std::endl;
             }
             else
             {
@@ -304,7 +257,7 @@ int main(int argc, char * argv[])
                 displayImage(raycastDepth, "Raycast Depth", 100+w, 50+h);
 
                 displayImage(benchProvider.currentDepth(), "Depth", 100+w*2, 50+h);
-                cv::waitKey(FRAME_TIME);
+                updateWindows(FRAME_TIME);
             }
 
             std::cout << "Frame: " << frameNumber << (tracked ? " integrated" : " not integrated (tracking failed)") << std::endl;
@@ -335,7 +288,7 @@ int main(int argc, char * argv[])
         if (!paramProv.slicesDir().empty())
         {
             tsdfInstance.valuesBuffer().download();
-            outputVolume(tsdfInstance.valuesBuffer().hostBuffer(), paramProv.volumeRes(), paramProv.volumeRes(), paramProv.volumeRes(), paramProv.slicesDir(), "TSDFValues");
+            writeVolumeSlices(tsdfInstance.valuesBuffer().hostBuffer(), paramProv.volumeRes(), paramProv.volumeRes(), paramProv.volumeRes(), paramProv.slicesDir(), "TSDFValues");
         }
     }
     catch (const helpCalled& e)
@@ -349,4 +302,12 @@ int main(int argc, char * argv[])
         return 1;
     }
     return 0;
+}
+
+} // namespace
+} // namespace kinfu::app
+
+int main(int argc, char* argv[])
+{
+    return kinfu::app::run(argc, argv);
 }

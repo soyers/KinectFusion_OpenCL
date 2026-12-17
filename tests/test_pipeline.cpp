@@ -6,16 +6,21 @@
 #include <gtest/gtest.h>
 #include <opencv2/imgproc/imgproc.hpp>
 
-#include "clBuffer.hpp"
-#include "icp.hpp"
-#include "kernelExecutors.hpp"
-#include "raycaster.hpp"
+#include "cpu_icp.hpp"
+#include "kinfu/cl_buffer.hpp"
+#include "kinfu/kernel_executors.hpp"
+#include "kinfu/kernel_matrices.hpp"
+#include "kinfu/raycaster.hpp"
+#include "kinfu/tsdf.hpp"
+#include "planar_image.hpp"
 #include "synthetic_scene.hpp"
 #include "test_common.hpp"
-#include "tsdf.hpp"
 
-using testing_helpers::percentile;
-using testing_helpers::sharedFrame;
+namespace kinfu::test {
+
+using app::CpuIcp;
+using app::interleave;
+using app::layer;
 
 namespace
 {
@@ -173,7 +178,7 @@ TEST(Pipeline, IcpRecoversSmallCameraMotion)
     cv::Mat nextGray;
     cv::cvtColor(next.color, nextGray, cv::COLOR_BGR2GRAY);
 
-    icp tracker(3.f, intr.matrix());
+    CpuIcp tracker(3.f, intr.matrix());
     ASSERT_TRUE(tracker.calculateTransform(prev.color, prev.depth, nextGray, next.depth));
 
     const Eigen::Matrix4f estimated = tracker.getCurrPos();
@@ -190,7 +195,9 @@ TEST(Pipeline, IcpFailureKeepsPose)
     cv::Mat invalid(intr.height, intr.width, CV_32FC1, cv::Scalar(kNaN));
     cv::Mat gray(intr.height, intr.width, CV_32FC1, cv::Scalar(0.f));
 
-    icp tracker(3.f, intr.matrix());
+    CpuIcp tracker(3.f, intr.matrix());
     EXPECT_FALSE(tracker.calculateTransform(prev.color, prev.depth, gray, invalid));
     EXPECT_TRUE(tracker.getCurrPos().isApprox(Eigen::Matrix4f::Identity()));
 }
+
+} // namespace kinfu::test

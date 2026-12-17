@@ -1,4 +1,11 @@
-#include "raycaster.hpp"
+#include "kinfu/raycaster.hpp"
+
+#include <Eigen/LU>
+
+#include "kinfu/kernel_executors.hpp"
+#include "kinfu/kernel_matrices.hpp"
+
+namespace kinfu {
 
 raycaster::raycaster(OpenclFrame& clFrame, cl_uint w, cl_uint h, Eigen::Matrix3f k) : frame(clFrame), w(w), h(h), normalMap(frame, w*h*3), vertexMap(frame, w*h*3), colorMap(frame, w*h*3), depthMap(frame, w*h), k(k)
 {
@@ -32,3 +39,5 @@ clBuffer<cl_float>& raycaster::depthMapBuffer()
 raycaster::~raycaster()
 {
 }
+
+} // namespace kinfu

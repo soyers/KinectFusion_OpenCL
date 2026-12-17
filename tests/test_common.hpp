@@ -1,5 +1,4 @@
-#ifndef KINFU_TESTS_COMMON_HPP
-#define KINFU_TESTS_COMMON_HPP
+#pragma once
 
 #include <algorithm>
 #include <cmath>
@@ -7,10 +6,9 @@
 
 #include <gtest/gtest.h>
 
-#include "OpenclFrame.hpp"
+#include "kinfu/opencl_frame.hpp"
 
-namespace testing_helpers
-{
+namespace kinfu::test {
 
 // Building all kernels takes a moment, so every test binary shares one OpenCL context. The tests
 // build the kernels with warnings as errors.
@@ -29,6 +27,4 @@ inline float percentile(const std::vector<float>& values, float p)
     return sorted[std::min(idx, sorted.size() - 1)];
 }
 
-}
-
-#endif
+} // namespace kinfu::test

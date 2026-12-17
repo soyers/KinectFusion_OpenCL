@@ -1,8 +1,10 @@
-#include "paramProvider.hpp"
+#include "param_provider.hpp"
 
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+
+namespace kinfu::app {
 
 paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("Options")
 {
@@ -14,25 +16,25 @@ paramProvider::paramProvider(const int argc, const char * const argv[]) : desc("
             "Input directory")
         ("filename,f", po::value<std::string>(&m_assocFilename)->default_value("rgbd_assoc_poses.txt"),
             "Association file, relative to the input directory or absolute")
-        ("volume-res", po::value<cl_uint>(&m_volumeRes)->default_value(256),
+        ("volume-res", po::value<unsigned int>(&m_volumeRes)->default_value(256),
             "Resolution of the voxel grid (1..1024)")
-        ("volume-size", po::value<cl_float>(&m_volumeSize)->default_value(3.0f),
+        ("volume-size", po::value<float>(&m_volumeSize)->default_value(3.0f),
             "Size of the voxel grid in meters")
-        ("depth-truncation", po::value<cl_float>(&m_depthTruncation)->default_value(3.0f),
+        ("depth-truncation", po::value<float>(&m_depthTruncation)->default_value(3.0f),
             "Maximum considered distance in meters")
-        ("normal-deriv-trunc", po::value<cl_float>(&m_normalDerivTrunc)->default_value(0.3f),
+        ("normal-deriv-trunc", po::value<float>(&m_normalDerivTrunc)->default_value(0.3f),
             "Derivative truncation value during normal map calculation in meters")
-        ("tsdf-max-trunc", po::value<cl_float>(&m_tsdfMaxTrunc)->default_value(0.03f),
+        ("tsdf-max-trunc", po::value<float>(&m_tsdfMaxTrunc)->default_value(0.03f),
             "Upper truncation value for tsdf in meters")
-        ("tsdf-min-trunc", po::value<cl_float>(&m_tsdfMinTrunc)->default_value(0.03f),
+        ("tsdf-min-trunc", po::value<float>(&m_tsdfMinTrunc)->default_value(0.03f),
             "Lower truncation value for tsdf in meters")
-        ("tsdf-max-weight", po::value<cl_float>(&m_tsdfMaxWeight)->default_value(128.0f),
+        ("tsdf-max-weight", po::value<float>(&m_tsdfMaxWeight)->default_value(128.0f),
             "Maximum accumulated weight of a voxel")
         ("use-icp", po::value<bool>(&m_useICP)->default_value(true),
             "Enable icp (0 uses the ground truth poses of the dataset)")
         ("headless", po::bool_switch(&m_headless),
             "Do not open any windows")
-        ("max-frames", po::value<cl_uint>(&m_maxFrames)->default_value(0),
+        ("max-frames", po::value<unsigned int>(&m_maxFrames)->default_value(0),
             "Maximum number of frames to process (0 processes all frames)")
         ("slices-dir", po::value<std::string>(&m_slicesDir)->default_value("slices"),
             "Directory for the TSDF slice images written at the end (empty string disables the output)")
@@ -115,37 +117,37 @@ std::string paramProvider::inputPath()
     return m_inputPath;
 }
 
-cl_uint paramProvider::volumeRes()
+unsigned int paramProvider::volumeRes()
 {
     return m_volumeRes;
 }
 
-cl_float paramProvider::volumeSize()
+float paramProvider::volumeSize()
 {
     return m_volumeSize;
 }
 
-cl_float paramProvider::depthTruncation()
+float paramProvider::depthTruncation()
 {
     return m_depthTruncation;
 }
 
-cl_float paramProvider::normalDerivTrunc()
+float paramProvider::normalDerivTrunc()
 {
     return m_normalDerivTrunc;
 }
 
-cl_float paramProvider::tsdfMaxTrunc()
+float paramProvider::tsdfMaxTrunc()
 {
     return m_tsdfMaxTrunc;
 }
 
-cl_float paramProvider::tsdfMinTrunc()
+float paramProvider::tsdfMinTrunc()
 {
     return m_tsdfMinTrunc;
 }
 
-cl_float paramProvider::tsdfMaxWeight()
+float paramProvider::tsdfMaxWeight()
 {
     return m_tsdfMaxWeight;
 }
@@ -160,7 +162,7 @@ bool paramProvider::isHeadless()
     return m_headless;
 }
 
-cl_uint paramProvider::maxFrames()
+unsigned int paramProvider::maxFrames()
 {
     return m_maxFrames;
 }
@@ -174,3 +176,5 @@ std::string paramProvider::trajectoryPath()
 {
     return m_trajectoryPath;
 }
+
+} // namespace kinfu::app

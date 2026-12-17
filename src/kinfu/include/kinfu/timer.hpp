@@ -1,16 +1,13 @@
-#ifndef TIMER_HPP
-#define TIMER_HPP
+#pragma once
 
 #include <chrono>
 
-#include "OpenclFrame.hpp"
-#include "helpers.hpp"
+#include <CL/cl.h>
 
-#ifdef __APPLE__
-    #include "OpenCL/opencl.h"
-#else
-    #include "CL/cl.h"
-#endif
+#include "kinfu/opencl_check.hpp"
+#include "kinfu/opencl_frame.hpp"
+
+namespace kinfu {
 
 // Measures wall clock time including all OpenCL work enqueued before start() and end().
 // clock() must not be used here: it measures the CPU time of the process, which does not
@@ -42,4 +39,4 @@ class timer
         }
 };
 
-#endif
+} // namespace kinfu

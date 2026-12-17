@@ -12,25 +12,23 @@
 #include <gtest/gtest.h>
 
 #include "embedded_kernels.hpp"
-#include "math.hpp"
+#include "kinfu/kernel_matrices.hpp"
 #include "test_common.hpp"
 
 namespace kinfu::test {
 namespace {
 
-using testing_helpers::sharedFrame;
-
 const float kNaN = std::numeric_limits<float>::quiet_NaN();
 
 // The functions under test, built like a program of the reconstruction: common.cl in front of a
-// kernel source, here normalMap.cl, which defines truncateDerivative, followed by the test kernels.
+// kernel source, here normal_map.cl, which defines truncateDerivative, followed by the test kernels.
 const cl::Program& helperProgram()
 {
     static const cl::Program program = [] {
         const cl::Device device(sharedFrame().device, true);
         cl::Program built(cl::Context(sharedFrame().context, true),
                           cl::Program::Sources{std::string(kernels::common_cl),
-                                               std::string(kernels::normalMap_cl),
+                                               std::string(kernels::normal_map_cl),
                                                std::string(kernels::kernel_helpers_cl)});
         try {
             built.build({device}, "-cl-std=CL1.2 -Werror");

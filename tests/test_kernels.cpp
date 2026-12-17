@@ -6,16 +6,18 @@
 #include <thread>
 #include <vector>
 
+#include <Eigen/Dense>
 #include <gtest/gtest.h>
 
-#include "clBuffer.hpp"
-#include "kernelExecutors.hpp"
-#include "raycaster.hpp"
+#include "kinfu/cl_buffer.hpp"
+#include "kinfu/kernel_executors.hpp"
+#include "kinfu/kernel_matrices.hpp"
+#include "kinfu/raycaster.hpp"
+#include "kinfu/timer.hpp"
+#include "kinfu/tsdf.hpp"
 #include "test_common.hpp"
-#include "timer.hpp"
-#include "tsdf.hpp"
 
-using testing_helpers::sharedFrame;
+namespace kinfu::test {
 
 namespace
 {
@@ -436,3 +438,5 @@ TEST(Timer, MeasuresWallClockTime)
     EXPECT_GE(t.measurement(), 0.05f);
     EXPECT_LT(t.measurement(), 5.f);
 }
+
+} // namespace kinfu::test

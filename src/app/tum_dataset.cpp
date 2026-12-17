@@ -1,22 +1,26 @@
-#include "rgbdBenchTUM.hpp"
+#include "tum_dataset.hpp"
 
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <stdexcept>
 
+#include <Eigen/Geometry>
 #include <boost/algorithm/string.hpp>
 #include <opencv2/imgcodecs.hpp>
 
-namespace
-{
+namespace kinfu::app {
+namespace {
+
 // An absolute file path is used as it is
 std::string joinPath(const std::string& folder, const std::string& file)
 {
     return (std::filesystem::path(folder) / file).string();
 }
-}
 
-rgbdBenchTUM::rgbdBenchTUM(const std::string& inputFolder, const std::string& inputFilename)
+} // namespace
+
+TumDataset::TumDataset(const std::string& inputFolder, const std::string& inputFilename)
     : inputFolder(inputFolder), currPos(Eigen::Matrix4f::Identity()), currentLineNumber(0), hasFrame(false)
 {
     const std::string path = joinPath(inputFolder, inputFilename);
@@ -33,7 +37,7 @@ rgbdBenchTUM::rgbdBenchTUM(const std::string& inputFolder, const std::string& in
     }
 }
 
-bool rgbdBenchTUM::fetchData(cl_uint lineNumber)
+bool TumDataset::fetchData(std::size_t lineNumber)
 {
     if (lineNumber >= inputLines.size())
     {
@@ -101,45 +105,47 @@ bool rgbdBenchTUM::fetchData(cl_uint lineNumber)
     return true;
 }
 
-void rgbdBenchTUM::checkFrameLoaded() const
+void TumDataset::checkFrameLoaded() const
 {
     if (!hasFrame) throw std::logic_error("No frame loaded, call fetchData first");
 }
 
-cv::Mat rgbdBenchTUM::currentDepth()
+cv::Mat TumDataset::currentDepth()
 {
     checkFrameLoaded();
     return currDepth;
 }
 
-cv::Mat rgbdBenchTUM::currentColor()
+cv::Mat TumDataset::currentColor()
 {
     checkFrameLoaded();
     return currColor;
 }
 
-Eigen::Matrix4f rgbdBenchTUM::currentPos()
+Eigen::Matrix4f TumDataset::currentPos()
 {
     checkFrameLoaded();
     return currPos;
 }
 
-std::string rgbdBenchTUM::currentDepthTimestamp()
+std::string TumDataset::currentDepthTimestamp()
 {
     checkFrameLoaded();
     return currDepthTimestamp;
 }
 
-cl_uint rgbdBenchTUM::size()
+std::size_t TumDataset::size()
 {
     return inputLines.size();
 }
 
-cl_uint rgbdBenchTUM::currentLine()
+std::size_t TumDataset::currentLine()
 {
     return currentLineNumber;
 }
 
-rgbdBenchTUM::~rgbdBenchTUM()
+TumDataset::~TumDataset()
 {
 }
+
+} // namespace kinfu::app

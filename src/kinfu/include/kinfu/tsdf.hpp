@@ -1,15 +1,12 @@
-#ifndef TSDF_HPP
-#define TSDF_HPP
+#pragma once
 
-#include "OpenclFrame.hpp"
-#include "clBuffer.hpp"
-#include "kernelExecutors.hpp"
-#ifdef __APPLE__
-    #include "OpenCL/opencl.h"
-#else
-    #include "CL/cl.h"
-#endif
-#include <Eigen/Dense>
+#include <CL/cl.h>
+#include <Eigen/Core>
+
+#include "kinfu/cl_buffer.hpp"
+#include "kinfu/opencl_frame.hpp"
+
+namespace kinfu {
 
 class tsdf
 {    
@@ -30,4 +27,5 @@ class tsdf
         clBuffer<cl_float>& weightsBuffer();
         ~tsdf();
 };
-#endif
+
+} // namespace kinfu

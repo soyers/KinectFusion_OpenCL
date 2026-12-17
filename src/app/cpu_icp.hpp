@@ -1,34 +1,26 @@
-#ifndef ICP_HPP
-#define ICP_HPP
+#pragma once
 
-#ifdef __APPLE__
-    #include "OpenCL/opencl.h"
-#else
-    #include "CL/cl.h"
-#endif
-
-#include <Eigen/Dense>
-
-#include <cmath>
-#include <opencv2/core/eigen.hpp>
+#include <Eigen/Core>
+#include <opencv2/core.hpp>
 #include <opencv2/rgbd.hpp>
 
-#include "helpers.hpp"
+namespace kinfu::app {
 
-class icp
+// Tracks the camera with the ICP odometry of OpenCV (rgbd module of opencv_contrib)
+class CpuIcp
 {
     private:
         cv::Mat cameraMatrix;
         cv::Ptr<cv::rgbd::ICPOdometry> cvICP;
         Eigen::Matrix4f currentPos;
     public:
-        icp(cl_float depthTrunc, Eigen::Matrix3f k);
+        CpuIcp(float depthTrunc, Eigen::Matrix3f k);
         // Estimates the motion from the previous frame (model prediction) to the next frame and
         // accumulates it into the current pose. Depth maps are CV_32FC1 in meters with NaN for
         // invalid pixels. Returns false and keeps the pose unchanged if the alignment fails.
         bool calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth);
         Eigen::Matrix4f getCurrPos();
-        ~icp();
+        ~CpuIcp();
 };
 
-#endif
+} // namespace kinfu::app

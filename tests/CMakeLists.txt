@@ -3,7 +3,7 @@ include(GoogleTest)
 
 # Host only unit tests
 add_executable(kinfu_host_tests test_host.cpp)
-target_link_libraries(kinfu_host_tests PRIVATE kinfu_core GTest::gtest_main)
+target_link_libraries(kinfu_host_tests PRIVATE kinfu_app GTest::gtest_main)
 gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 60 LABELS host)
 
 add_executable(kinfu_trajectory_tests test_trajectory.cpp)
@@ -14,24 +14,24 @@ gtest_discover_tests(kinfu_trajectory_tests DISCOVERY_MODE PRE_TEST PROPERTIES T
 find_package(OpenCLHeaders REQUIRED)
 find_package(OpenCLHeadersCpp REQUIRED)
 add_executable(kinfu_kernel_tests test_kernels.cpp test_kernel_helpers.cpp)
-target_link_libraries(kinfu_kernel_tests PRIVATE kinfu_core OpenCL::HeadersCpp GTest::gtest_main)
+target_link_libraries(kinfu_kernel_tests PRIVATE kinfu OpenCL::HeadersCpp GTest::gtest_main)
 target_compile_definitions(kinfu_kernel_tests PRIVATE
     CL_HPP_TARGET_OPENCL_VERSION=120 CL_HPP_MINIMUM_OPENCL_VERSION=120 CL_HPP_ENABLE_EXCEPTIONS)
 # The device functions of the kernels and the test kernels that evaluate them
 kinfu_embed_kernels(kinfu_kernel_tests NAMESPACE kinfu::test::kernels BASE_DIR ${PROJECT_SOURCE_DIR} SOURCES
-    ${PROJECT_SOURCE_DIR}/src/cl/common.cl
-    ${PROJECT_SOURCE_DIR}/src/cl/normalMap.cl
+    ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/common.cl
+    ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/normal_map.cl
     kernel_helpers.cl
 )
 gtest_discover_tests(kinfu_kernel_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 300 LABELS opencl)
 
 add_executable(kinfu_pipeline_tests test_pipeline.cpp)
-target_link_libraries(kinfu_pipeline_tests PRIVATE kinfu_core GTest::gtest_main)
+target_link_libraries(kinfu_pipeline_tests PRIVATE kinfu_app GTest::gtest_main)
 gtest_discover_tests(kinfu_pipeline_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 300 LABELS opencl)
 
 # End to end tests of the executable on synthetic TUM sequences
 add_executable(make_synthetic_tum make_synthetic_tum.cpp)
-target_link_libraries(make_synthetic_tum PRIVATE kinfu_core)
+target_link_libraries(make_synthetic_tum PRIVATE Eigen3::Eigen opencv_core opencv_imgcodecs)
 add_executable(compare_golden compare_golden.cpp)
 target_link_libraries(compare_golden PRIVATE kinfu_trajectory_evaluation)
 
@@ -122,7 +122,7 @@ set_tests_properties(golden.detects_differences PROPERTIES
 # toolchain under test, which can change the sequence, so it is checked against reference values
 # (see golden/README.md).
 add_executable(check_synthetic_tum check_synthetic_tum.cpp)
-target_link_libraries(check_synthetic_tum PRIVATE kinfu_core)
+target_link_libraries(check_synthetic_tum PRIVATE opencv_core opencv_imgcodecs)
 add_test(NAME golden.dataset
          COMMAND check_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum ${CMAKE_CURRENT_SOURCE_DIR}/golden/synthetic_tum)
 set_tests_properties(golden.dataset PROPERTIES FIXTURES_REQUIRED synthetic_tum TIMEOUT 60 LABELS e2e)

@@ -1,6 +1,11 @@
-#include "tsdf.hpp"
+#include "kinfu/tsdf.hpp"
 
 #include <limits>
+
+#include "kinfu/kernel_executors.hpp"
+#include "kinfu/kernel_matrices.hpp"
+
+namespace kinfu {
 
 tsdf::tsdf(OpenclFrame& clFrame, cl_uint res, cl_float size) : frame(clFrame), values(frame, res*res*res), weights(frame, res*res*res), colors(frame, res*res*res*3), res(res), size(size)
 {
@@ -49,3 +54,5 @@ tsdf::~tsdf()
 {
     
 }
+
+} // namespace kinfu

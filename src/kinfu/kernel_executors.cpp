@@ -1,4 +1,8 @@
-#include "kernelExecutors.hpp"
+#include "kinfu/kernel_executors.hpp"
+
+#include "kinfu/opencl_check.hpp"
+
+namespace kinfu {
 
 #define WARP_SIZE 64
 
@@ -96,3 +100,5 @@ void raycastTSDF(OpenclFrame& clFrame, cl_mem& d_vertexMap, cl_mem& d_normalMap,
                             1}; //Pad global size to multiples of warpsize (AMD: 64, NVidia: 32) (requires boundary checks inside kernel)
     CHECK_OPENCL_CALL(clEnqueueNDRangeKernel(queue, kernel, 2, NULL, globalSize, NULL, 0, NULL, NULL)); 
 }
+
+} // namespace kinfu

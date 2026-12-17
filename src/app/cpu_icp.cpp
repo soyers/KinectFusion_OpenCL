@@ -1,15 +1,20 @@
-#include "icp.hpp"
+#include "cpu_icp.hpp"
 
 #include <iostream>
 
-icp::icp(cl_float depthTrunc, Eigen::Matrix3f k) : currentPos(Eigen::Matrix4f::Identity())
+#include <Eigen/Core>
+#include <opencv2/core/eigen.hpp>
+
+namespace kinfu::app {
+
+CpuIcp::CpuIcp(float depthTrunc, Eigen::Matrix3f k) : currentPos(Eigen::Matrix4f::Identity())
 {
     eigen2cv(k, cameraMatrix);
     cvICP = cv::rgbd::ICPOdometry::create(cameraMatrix, cv::rgbd::Odometry::DEFAULT_MIN_DEPTH(), depthTrunc);
 }
 
 
-bool icp::calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth)
+bool CpuIcp::calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextColor, cv::Mat nextDepth)
 {
     cv::Ptr<cv::rgbd::OdometryFrame> frame_prev = cv::makePtr<cv::rgbd::OdometryFrame>(),
                                      frame_curr = cv::makePtr<cv::rgbd::OdometryFrame>();
@@ -55,11 +60,13 @@ bool icp::calculateTransform(cv::Mat currColor, cv::Mat currDepth, cv::Mat nextC
     return success;
 }
 
-Eigen::Matrix4f icp::getCurrPos()
+Eigen::Matrix4f CpuIcp::getCurrPos()
 {
     return currentPos;
 }
 
-icp::~icp()
+CpuIcp::~CpuIcp()
 {
 }
+
+} // namespace kinfu::app

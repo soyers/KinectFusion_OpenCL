@@ -1,12 +1,12 @@
 // Device functions shared by the programs of the reconstruction. Every program is built with this
-// file in front of its own source (see OpenclFrame.cpp).
+// file in front of its own source (see opencl_frame.cpp).
 //
 // World coordinates are metres in the frame of the volume, a cube of side volumeSize centred at the
 // origin. Voxel coordinates are measured in voxel sizes from its corner, and voxel (x, y, z) holds
 // the TSDF at the integer voxel coordinates (x, y, z).
 
-// Matrices as kernel arguments, row by row. The host passes them as the structs of math.hpp, whose
-// rows have the size and alignment of float3 and float4.
+// Matrices as kernel arguments, row by row. The host passes them as the structs of
+// kinfu/kernel_matrices.hpp, whose rows have the size and alignment of float3 and float4.
 typedef struct
 {
    float3 m0; //Row 1

@@ -1,10 +1,12 @@
 // Host side unit tests. They do not need an OpenCL device.
 #include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -13,10 +15,12 @@
 #include <gtest/gtest.h>
 #include <opencv2/imgcodecs.hpp>
 
-#include "helpers.hpp"
-#include "math.hpp"
-#include "paramProvider.hpp"
-#include "rgbdBenchTUM.hpp"
+#include "model_agreement.hpp"
+#include "param_provider.hpp"
+#include "planar_image.hpp"
+#include "tum_dataset.hpp"
+
+namespace kinfu::app::test {
 
 namespace fs = std::filesystem;
 
@@ -25,9 +29,9 @@ namespace
 const float kNaN = std::numeric_limits<float>::quiet_NaN();
 }
 
-// ------------------------------------------------------------------ math helpers
+// ------------------------------------------------------------------ model agreement
 
-TEST(HostMath, IsValidDepth)
+TEST(ModelAgreement, IsValidDepth)
 {
     EXPECT_TRUE(isValidDepth(1.f, 3.f));
     EXPECT_TRUE(isValidDepth(3.f, 3.f));
@@ -38,31 +42,50 @@ TEST(HostMath, IsValidDepth)
     EXPECT_FALSE(isValidDepth(kNaN, 3.f));
 }
 
-TEST(HostMath, CentroidIgnoresInvalidVerticesAndHandlesEmptyMaps)
+TEST(ModelAgreement, ComparesTheValidMeasurementsWithThePrediction)
 {
-    const cl_uint w = 2, h = 2;
+    // Invalid measurements (0, NaN, beyond the truncation) are ignored, measurements without a
+    // prediction only reduce the coverage
+    const cv::Mat measured = (cv::Mat_<float>(2, 3) << 1.f, 2.f, 0.f, kNaN, 3.5f, 2.5f);
+    const cv::Mat predicted = (cv::Mat_<float>(2, 3) << 1.5f, kNaN, 1.f, 1.f, 1.f, 2.25f);
+    const ModelAgreement agreement = modelAgreement(measured, predicted, 3.f);
+    EXPECT_DOUBLE_EQ(agreement.coverage, 2.0 / 3.0);
+    EXPECT_DOUBLE_EQ(agreement.meanAbsDepthDiff, (0.5 + 0.25) / 2.0);
+
+    const cv::Mat unobserved(2, 3, CV_32FC1, cv::Scalar(kNaN));
+    const ModelAgreement none = modelAgreement(measured, unobserved, 3.f);
+    EXPECT_EQ(none.coverage, 0.0);
+    EXPECT_EQ(none.meanAbsDepthDiff, 0.0);
+
+    EXPECT_THROW(modelAgreement(measured, cv::Mat(3, 2, CV_32FC1), 3.f), std::invalid_argument);
+}
+
+// ------------------------------------------------------------------ planar images
+
+TEST(PlanarImage, CentroidIgnoresInvalidVerticesAndHandlesEmptyMaps)
+{
+    const std::size_t w = 2, h = 2;
     // planes: x x x x | y y y y | z z z z
     std::vector<float> vertices = {
         1.f, 3.f, kNaN, 0.f,
         2.f, 4.f, kNaN, 0.f,
         5.f, 7.f, kNaN, kNaN,
     };
-    const cl_float3 c = calculateCentroid(vertices.data(), w, h);
-    EXPECT_FLOAT_EQ(c.s[0], 2.f);
-    EXPECT_FLOAT_EQ(c.s[1], 3.f);
-    EXPECT_FLOAT_EQ(c.s[2], 6.f);
+    const Eigen::Vector3f c = calculateCentroid(vertices.data(), w, h);
+    EXPECT_FLOAT_EQ(c.x(), 2.f);
+    EXPECT_FLOAT_EQ(c.y(), 3.f);
+    EXPECT_FLOAT_EQ(c.z(), 6.f);
 
     std::vector<float> invalid(w * h * 3, kNaN);
-    const cl_float3 origin = calculateCentroid(invalid.data(), w, h);
-    EXPECT_FALSE(std::isnan(origin.s[0]) || std::isnan(origin.s[1]) || std::isnan(origin.s[2]));
-    EXPECT_EQ(origin.s[0], 0.f);
+    const Eigen::Vector3f origin = calculateCentroid(invalid.data(), w, h);
+    EXPECT_EQ(origin, Eigen::Vector3f::Zero());
 }
 
-TEST(HostImages, LayerAndInterleaveAreInverseAndSwapChannelOrder)
+TEST(PlanarImage, LayerAndInterleaveAreInverseAndSwapChannelOrder)
 {
     cv::Mat img(5, 7, CV_32FC3);
     cv::randu(img, cv::Scalar::all(0.f), cv::Scalar::all(1.f));
-    std::vector<cl_float> planes(img.total() * 3);
+    std::vector<float> planes(img.total() * 3);
     layer(planes.data(), img);
 
     // BGR pixel -> planes in RGB order
@@ -77,10 +100,10 @@ TEST(HostImages, LayerAndInterleaveAreInverseAndSwapChannelOrder)
     EXPECT_EQ(cv::norm(img, back, cv::NORM_INF), 0.0);
 }
 
-TEST(HostImages, LayerRejectsNonFloatImages)
+TEST(PlanarImage, LayerRejectsNonFloatImages)
 {
     cv::Mat img(4, 4, CV_8UC1, cv::Scalar(1));
-    std::vector<cl_float> planes(16);
+    std::vector<float> planes(16);
     EXPECT_THROW(layer(planes.data(), img), std::invalid_argument);
 }
 
@@ -130,7 +153,7 @@ TEST_F(TumReaderTest, ParsesFramesSkippingCommentsBlankLinesAndCRLF)
     writeAssoc(ss.str());
 
     // input folder without trailing slash
-    rgbdBenchTUM reader(dir.string(), "assoc.txt");
+    TumDataset reader(dir.string(), "assoc.txt");
     ASSERT_EQ(reader.size(), 2u);
     ASSERT_TRUE(reader.fetchData(0));
 
@@ -166,7 +189,7 @@ TEST_F(TumReaderTest, RejectsInvalidAccess)
     writeAssoc("1.0 0 0 0 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n"
                "2.0 0 0 0 0 0 0 1 2.1 depth/0.png\n"
                "3.0 0 0 0 0 0 0 1 3.1 depth/missing.png 3.2 rgb/0.png\n");
-    rgbdBenchTUM reader(dir.string() + "/", "assoc.txt");
+    TumDataset reader(dir.string() + "/", "assoc.txt");
     ASSERT_EQ(reader.size(), 3u);
     EXPECT_THROW(reader.currentDepth(), std::logic_error);   // nothing loaded yet
     EXPECT_THROW(reader.currentDepthTimestamp(), std::logic_error);
@@ -181,14 +204,14 @@ TEST_F(TumReaderTest, ReadsAbsoluteAssociationPath)
     fs::create_directories(dir / "frame_sets");
     std::ofstream(dir / "frame_sets/assoc.txt") << "1.0 0 0 0 0 0 0 1 1.1 depth/0.png 1.2 rgb/0.png\n";
 
-    rgbdBenchTUM reader(dir.string(), (dir / "frame_sets/assoc.txt").string());
+    TumDataset reader(dir.string(), (dir / "frame_sets/assoc.txt").string());
     ASSERT_EQ(reader.size(), 1u);
     EXPECT_TRUE(reader.fetchData(0));
 }
 
 TEST(TumReader, MissingAssociationFileThrows)
 {
-    EXPECT_THROW(rgbdBenchTUM("/nonexistent/dir", "assoc.txt"), std::runtime_error);
+    EXPECT_THROW(TumDataset("/nonexistent/dir", "assoc.txt"), std::runtime_error);
 }
 
 // ------------------------------------------------------------------ parameters
@@ -245,3 +268,5 @@ TEST(Parameters, RejectsInvalidValues)
     EXPECT_THROW(parse({"--tsdf-max-weight", "0"}), std::invalid_argument);
     EXPECT_THROW(parse({"--unknown-option"}), boost::program_options::error);
 }
+
+} // namespace kinfu::app::test

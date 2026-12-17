@@ -1,5 +1,4 @@
-#include "OpenclFrame.hpp"
-#include "helpers.hpp"
+#include "kinfu/opencl_frame.hpp"
 
 #include <iostream>
 #include <sstream>
@@ -7,9 +6,11 @@
 #include <string_view>
 
 #include "embedded_kernels.hpp"
+#include "kinfu/opencl_check.hpp"
 
-namespace
-{
+namespace kinfu {
+namespace {
+
 // A program of the reconstruction: the file it was embedded from, its source and its kernel
 struct ProgramSource
 {
@@ -19,10 +20,10 @@ struct ProgramSource
 };
 
 const ProgramSource programSources[] = {
-    {"cl/vertexMap.cl", kinfu::kernels::vertexMap_cl, "vertexMap_kernel"},
-    {"cl/normalMap.cl", kinfu::kernels::normalMap_cl, "normalMap_kernel"},
-    {"cl/tsdfIntegration.cl", kinfu::kernels::tsdfIntegration_cl, "tsdfIntegration_kernel"},
-    {"cl/raycastVolume.cl", kinfu::kernels::raycastVolume_cl, "raycastVolume_kernel"},
+    {"kernels/vertex_map.cl", kernels::vertex_map_cl, "vertexMap_kernel"},
+    {"kernels/normal_map.cl", kernels::normal_map_cl, "normalMap_kernel"},
+    {"kernels/tsdf_integration.cl", kernels::tsdf_integration_cl, "tsdfIntegration_kernel"},
+    {"kernels/raycast_volume.cl", kernels::raycast_volume_cl, "raycastVolume_kernel"},
 };
 
 std::string buildLog(cl_program program, cl_device_id device)
@@ -61,8 +62,8 @@ cl_program createProgram(cl_context context, cl_device_id device, const ProgramS
 {
     cl_int error;
 
-    const char* sourceArray[2] = {kinfu::kernels::common_cl.data(), program.source.data()};
-    size_t lengthArray[2] = {kinfu::kernels::common_cl.size(), program.source.size()};
+    const char* sourceArray[2] = {kernels::common_cl.data(), program.source.data()};
+    size_t lengthArray[2] = {kernels::common_cl.size(), program.source.size()};
 
     cl_program result = clCreateProgramWithSource(context, 2, sourceArray, lengthArray, &error);
     CHECK_OPENCL_CALL(error);
@@ -81,7 +82,8 @@ cl_program createProgram(cl_context context, cl_device_id device, const ProgramS
 
     return result;
 }
-}
+
+} // namespace
 
 OpenclFrame::OpenclFrame(const std::string& extraBuildOptions) : queue(NULL), context(NULL), device(NULL)
 {
@@ -190,3 +192,5 @@ OpenclFrame::~OpenclFrame()
     clReleaseCommandQueue(queue);
     clReleaseContext(context);
 }
+
+} // namespace kinfu

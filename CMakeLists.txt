@@ -61,37 +61,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 set(CMAKE_COMPILE_WARNING_AS_ERROR ${KINFU_WARNINGS_AS_ERRORS})
 
-add_library(kinfu_core STATIC
-    src/OpenclFrame.cpp
-    src/kernelExecutors.cpp
-    src/tsdf.cpp
-    src/raycaster.cpp
-    src/icp.cpp
-    src/rgbdBenchTUM.cpp
-    src/paramProvider.cpp
-)
-target_include_directories(kinfu_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(kinfu_core PUBLIC
-    ${OpenCV_LIBS}
-    OpenCL::OpenCL
-    Boost::program_options
-    Eigen3::Eigen
-)
-# The host code uses the OpenCL 1.2 API
-target_compile_definitions(kinfu_core PUBLIC CL_TARGET_OPENCL_VERSION=120)
-# The sources of the OpenCL programs are compiled into the library, so the executable needs no
-# files of the source tree at run time
-kinfu_embed_kernels(kinfu_core NAMESPACE kinfu::kernels BASE_DIR src SOURCES
-    src/cl/common.cl
-    src/cl/normalMap.cl
-    src/cl/raycastVolume.cl
-    src/cl/tsdfIntegration.cl
-    src/cl/vertexMap.cl
-)
 
-add_executable(${PROJECT_NAME} src/main.cpp)
-target_link_libraries(${PROJECT_NAME} PRIVATE kinfu_core)
-
+#############################################################################
+################################## Targets ##################################
+#############################################################################
+add_subdirectory(src/kinfu)
+add_subdirectory(src/app)
 add_subdirectory(tools)
 
 

@@ -70,6 +70,11 @@ The `gpu` target of [ci/Dockerfile](ci/Dockerfile) additionally contains the Mes
 [tools/compare_benchmark.sh](tools/compare_benchmark.sh) judges a run against the committed baselines by the acceptance rules.
 The methodology, the parameters, the acceptance rules and how to reproduce a run are described in [docs/benchmarks.md](docs/benchmarks.md).
 
+## Source layout
+- [src/kinfu](src/kinfu): the reconstruction library `kinfu` (vertex and normal maps, TSDF integration, raycasting on an OpenCL device). It depends on OpenCL and Eigen only. Its kernels in [src/kinfu/kernels](src/kinfu/kernels) are compiled into it, every program is built with [common.cl](src/kinfu/kernels/common.cl) in front.
+- [src/app](src/app): the executable with everything that needs OpenCV: reading TUM RGB-D sequences, the ICP tracking of OpenCV, the windows and the TSDF slices.
+- [tools](tools): trajectory evaluation and benchmark scripts, [tests](tests): the test suite.
+
 ## Contributing
 `main` is protected: changes are merged through pull requests only, and the `Build and test` check of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged. It passes only if the jobs `gcc-release`, `clang-release` and `asan-ubsan` (one per CI preset) all succeed.
 

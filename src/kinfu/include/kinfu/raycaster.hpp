@@ -1,16 +1,13 @@
-#ifndef RAYCASTER_HPP
-#define RAYCASTER_HPP
+#pragma once
 
-#include "OpenclFrame.hpp"
-#include "clBuffer.hpp"
-#include "kernelExecutors.hpp"
-#include "tsdf.hpp"
-#ifdef __APPLE__
-    #include "OpenCL/opencl.h"
-#else
-    #include "CL/cl.h"
-#endif
-#include <Eigen/Dense>
+#include <CL/cl.h>
+#include <Eigen/Core>
+
+#include "kinfu/cl_buffer.hpp"
+#include "kinfu/opencl_frame.hpp"
+#include "kinfu/tsdf.hpp"
+
+namespace kinfu {
 
 class raycaster
 {    
@@ -31,4 +28,5 @@ class raycaster
         clBuffer<cl_float>& depthMapBuffer();
         ~raycaster();
 };
-#endif
+
+} // namespace kinfu

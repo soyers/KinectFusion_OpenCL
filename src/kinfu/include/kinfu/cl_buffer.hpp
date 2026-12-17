@@ -1,18 +1,16 @@
-#ifndef CLBUFFER_HPP
-#define CLBUFFER_HPP
-
-#ifdef __APPLE__
-    #include "OpenCL/opencl.h"
-#else
-    #include "CL/cl.h"
-#endif
+#pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 
-#include "OpenclFrame.hpp"
-#include "helpers.hpp"
+#include <CL/cl.h>
+
+#include "kinfu/opencl_check.hpp"
+#include "kinfu/opencl_frame.hpp"
+
+namespace kinfu {
 
 template<typename T>
 struct clBuffer
@@ -88,4 +86,5 @@ struct clBuffer
             return d_buffer;
         }
 };
-#endif
+
+} // namespace kinfu
