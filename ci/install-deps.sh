@@ -20,14 +20,13 @@ $SUDO apt-get install -y --no-install-recommends \
     clang-format \
     cmake \
     ninja-build \
-    pkg-config \
     python3 \
     libcli11-dev \
     libeigen3-dev \
     libopencv-dev \
     libgtest-dev \
     ocl-icd-opencl-dev \
-    opencl-headers \
+    opencl-c-headers \
     opencl-clhpp-headers \
     pocl-opencl-icd \
     clinfo
