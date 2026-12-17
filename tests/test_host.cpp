@@ -18,7 +18,9 @@
 #include "model_agreement.hpp"
 #include "param_provider.hpp"
 #include "planar_image.hpp"
+#include "trajectory_evaluation.hpp"
 #include "tum_dataset.hpp"
+#include "tum_trajectory.hpp"
 
 namespace kinfu::app::test {
 
@@ -250,6 +252,39 @@ TEST_F(TumDatasetTest, ReadsAbsoluteAssociationPath)
 TEST(TumDataset, MissingAssociationFileThrows)
 {
     EXPECT_THROW(TumDataset("/nonexistent/dir", "assoc.txt"), std::runtime_error);
+}
+
+// ------------------------------------------------------------------ trajectory
+
+TEST(TumTrajectoryWriter, WritesPosesThatAreReadBackExactly)
+{
+    const fs::path path = fs::temp_directory_path() / ("kinfu_trajectory_" + std::to_string(::getpid()) + ".txt");
+    Eigen::Isometry3d first = Eigen::Isometry3d::Identity();
+    first.translation() << 0.1, -2.0 / 3.0, 1e-17;
+    Eigen::Isometry3d second = Eigen::Isometry3d::Identity();
+    second.linear() = Eigen::AngleAxisd(0.3, Eigen::Vector3d(1., 2., -0.5).normalized()).toRotationMatrix();
+    second.translation() << -1.25, 1.0 / 3.0, 2.5;
+
+    TumTrajectoryWriter writer(path);
+    writer.write("1305031102.175304", first);
+    writer.write("1305031102.211214", second);
+    writer.close();
+
+    const std::vector<trajectory_evaluation::StampedPose> poses = trajectory_evaluation::readTrajectory(path.string());
+    fs::remove(path);
+    ASSERT_EQ(poses.size(), 2u);
+    EXPECT_EQ(poses[0].timestamp, 1305031102.175304);
+    EXPECT_EQ(poses[1].timestamp, 1305031102.211214);
+    EXPECT_EQ(poses[0].pose.translation(), first.translation());
+    EXPECT_EQ(poses[0].pose.linear(), first.linear());
+    EXPECT_EQ(poses[1].pose.translation(), second.translation());
+    // Through a quaternion
+    EXPECT_LT((poses[1].pose.linear() - second.linear()).cwiseAbs().maxCoeff(), 1e-15);
+}
+
+TEST(TumTrajectoryWriter, FailsIfTheFileCannotBeCreated)
+{
+    EXPECT_THROW(TumTrajectoryWriter("/nonexistent/dir/trajectory.txt"), std::runtime_error);
 }
 
 // ------------------------------------------------------------------ parameters

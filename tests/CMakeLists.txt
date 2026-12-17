@@ -3,7 +3,7 @@ include(GoogleTest)
 
 # Host only unit tests
 add_executable(kinfu_host_tests test_host.cpp test_pose.cpp)
-target_link_libraries(kinfu_host_tests PRIVATE kinfu_app GTest::gtest_main)
+target_link_libraries(kinfu_host_tests PRIVATE kinfu_app kinfu_trajectory_evaluation GTest::gtest_main)
 gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 60 LABELS host)
 
 add_executable(kinfu_trajectory_tests test_trajectory.cpp)

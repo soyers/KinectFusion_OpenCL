@@ -1,9 +1,7 @@
 #include <cstddef>
 #include <exception>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <limits>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -30,6 +28,7 @@
 #include "param_provider.hpp"
 #include "planar_image.hpp"
 #include "tum_dataset.hpp"
+#include "tum_trajectory.hpp"
 #include "viewer.hpp"
 #include "volume_slices.hpp"
 
@@ -60,17 +59,6 @@ void printDevice(const gpu::Device& device)
     std::cout << "OpenCL device: " << device.device().getInfo<CL_DEVICE_NAME>() << std::endl;
     std::cout << "OpenCL device version: " << device.device().getInfo<CL_DEVICE_VERSION>() << std::endl;
     std::cout << "OpenCL driver version: " << device.device().getInfo<CL_DRIVER_VERSION>() << std::endl;
-}
-
-// Writes a pose as one line of a TUM RGB-D trajectory: timestamp tx ty tz qx qy qz qw.
-// The pose is written with enough digits to be read back exactly.
-void writeTumPose(std::ostream& out, const std::string& timestamp, const Eigen::Isometry3d& pose)
-{
-    const Eigen::Quaterniond q = Eigen::Quaterniond(pose.linear()).normalized();
-    const Eigen::Vector3d t = pose.translation();
-    out << timestamp << std::setprecision(std::numeric_limits<double>::max_digits10)
-        << " " << t.x() << " " << t.y() << " " << t.z()
-        << " " << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << "\n";
 }
 
 int run(int argc, char * argv[])
@@ -141,15 +129,9 @@ int run(int argc, char * argv[])
         std::size_t trackingFailures = 0;
 
         //Estimated camera pose of every frame, identified by the timestamp of its depth image
-        std::ofstream trajectory;
+        std::optional<TumTrajectoryWriter> trajectory;
         if (!paramProv.trajectoryPath().empty())
-        {
-            trajectory.open(paramProv.trajectoryPath());
-            if (!trajectory.is_open())
-                throw std::runtime_error("Unable to write " + paramProv.trajectoryPath());
-            trajectory << "# estimated camera poses T_volume_camera" << std::endl
-                       << "# timestamp tx ty tz qx qy qz qw" << std::endl;
-        }
+            trajectory.emplace(paramProv.trajectoryPath());
 
         for (std::size_t frameNumber = 0; frameNumber < maxNumFrames; ++frameNumber)
         {
@@ -198,8 +180,8 @@ int run(int argc, char * argv[])
 
             //calculate current pose, the previous one if tracking failed
             const Eigen::Isometry3d T_volume_camera = compose(T_volume_camera0, T_camera0_camera);
-            if (trajectory.is_open())
-                writeTumPose(trajectory, frame.depthTimestamp, T_volume_camera);
+            if (trajectory)
+                trajectory->write(frame.depthTimestamp, T_volume_camera);
 
             double tsdfIntegrationMilliseconds = 0.;
             double raycastMilliseconds = 0.;
@@ -270,12 +252,8 @@ int run(int argc, char * argv[])
         }
         std::cout << "Tracking failures: " << trackingFailures << " of " << maxNumFrames << " frames" << std::endl;
 
-        if (trajectory.is_open())
-        {
-            trajectory.close();
-            if (trajectory.fail())
-                throw std::runtime_error("Unable to write " + paramProv.trajectoryPath());
-        }
+        if (trajectory)
+            trajectory->close();
 
         //Print volume slices
         if (!paramProv.slicesDir().empty())

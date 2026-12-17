@@ -7,6 +7,7 @@ add_library(kinfu_app STATIC
     param_provider.cpp
     planar_image.cpp
     tum_dataset.cpp
+    tum_trajectory.cpp
     viewer.cpp
     volume_slices.cpp
 )
