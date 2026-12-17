@@ -118,10 +118,12 @@ coverage (`agreement.coverage`) and within 0.5 mm of the mean absolute depth dif
 ### fr1/desk
 
 With the 3 m volume of the benchmarks, the camera of fr1/desk turns to parts of the scene that
-are outside of the volume. The CPU ICP accepts wrong poses from frame 134 on and fails from
-frame 151 on, so the ATE, the RPE and the failures of the whole run measure this volume limit
-rather than the tracker. The rules (`--rules desk`) judge the frames before the loss and the
-time to the loss:
+are outside of the volume: in the ground truth run, the coverage falls to 0.41 at frame 151 and
+to 0.11 at frame 244, about the share of the measured points that lies inside the volume (see
+[Baselines](#baselines)). The CPU ICP accepts wrong poses from frame 134 on and fails from frame
+151 on, so the ATE, the RPE and the failures of the whole run measure this volume limit rather
+than the tracker. The rules (`--rules desk`) judge the frames before the loss and the time to the
+loss:
 
 * D1, prefix gate: the fr1/xyz rules for ICP runs on frames 0 to 129 (`D1.*`). The pipeline is
   causal and deterministic, so they are evaluated on the first 130 poses of the whole run. With
@@ -131,7 +133,8 @@ time to the loss:
 * D2, time to loss: the first loss event of the whole run, a tracking failure or a jump, must not
   come earlier than in the baseline, where it is the jump to frame 134 (`D2.loss`).
 * D3: the ATE, the RPE, the tracking failures and the mean model agreement of the whole run are
-  reported (`INFO D3`), not judged. They are read next to the coverage of the ground truth run.
+  reported (`INFO D3`), not judged. They are read next to the coverage of the ground truth run
+  (mean 0.76 over the whole run, 0.11 at frame 244).
 * D4: ground truth runs are compared like on fr1/xyz (`--rules groundtruth`), with the ground
   truth baseline of fr1/desk. Where the scene leaves the volume, they exercise the paths of the
   reconstruction at the volume border, which fr1/xyz does not reach.
@@ -155,19 +158,43 @@ Ryzen 5 7430U), limited to 2 CPUs with 2 PoCL threads.
 [benchmarks/baseline](benchmarks/baseline) holds the trajectory, the per-frame CSV and the
 summary of every run; `revision` in `summary.txt` names the source revision of a run.
 
-The three runs below were recorded at revision 879ee1c, the first version of the commit that
-added `tools/benchmark.sh`, before the pull request was revised; the tag
-`benchmark-baselines-879ee1c` keeps this revision. Their executable differs from the revised one
-only in the printed precision of the model agreement: 5 decimals instead of 8 significant digits,
-which is what their `frames.csv` contains. Poses, failures and the model itself are the same.
+The runs come from two revisions:
+
+* fr1/xyz with ICP and in ground truth mode, fr1/desk with ICP: revision 879ee1c, the first
+  version of the commit that added `tools/benchmark.sh`, before the pull request was revised;
+  the tag `benchmark-baselines-879ee1c` keeps this revision. Their executable differs from the
+  revised one only in the printed precision of the model agreement: 5 decimals instead of 8
+  significant digits, which is what their `frames.csv` contains. Poses, failures and the model
+  itself are the same: fr1/desk with ICP at revision ae3c52f writes the same trajectory bit for
+  bit, fails in the same 141 frames, and its model agreement rounds to the values of the
+  baseline in all 410 fused frames.
+* fr1/desk in ground truth mode: revision ae3c52f, the commit that added
+  `tools/compare_benchmark.sh`, with the model agreement in 8 significant digits.
 
 | Run | Frames | Tracking failures | ATE RMSE | RPE (1 frame) translation RMSE | RPE (1 frame) rotation RMSE | Frame time median / p95 |
 |-----|--------|-------------------|----------|--------------------------------|-----------------------------|-------------------------|
 | [fr1/xyz, ICP](benchmarks/baseline/fr1_xyz_icp/summary.txt) | 757 | 0 | 15.69 mm | 3.153 mm | 0.4759° | 1429 / 2014 ms |
 | [fr1/xyz, ground truth](benchmarks/baseline/fr1_xyz_groundtruth/summary.txt) | 757 | - | 1.1e-4 mm | 1.4e-4 mm | 6.9e-6° | 1436 / 2153 ms |
 | [fr1/desk, ICP](benchmarks/baseline/fr1_desk_icp/summary.txt) | 551 | 141 | 686.6 mm | 32.26 mm | 2.115° | 1299 / 2013 ms |
+| [fr1/desk, ground truth](benchmarks/baseline/fr1_desk_groundtruth/summary.txt) | 551 | - | 1.1e-4 mm | 1.2e-4 mm | 8.2e-6° | 1304 / 1706 ms |
 
 In ground truth mode the ATE and the RPE only show the rounding of the poses to float.
+
+The model agreement shows how consistent the model is with the frame it has just fused, not
+how accurate the poses are (see [Metrics](#metrics)): the mean absolute depth difference of
+frames 0 to 99 of fr1/desk is 22.3 mm with the ground truth poses and 9.0 mm with the CPU ICP,
+over all frames of fr1/xyz 33.6 mm and 10.4 mm.
+
+The ground truth run of fr1/desk shows the limit of the volume. The volume is centered on the
+points of the first frame and reaches 1.5 m from its center along each axis. The camera leaves
+this cube at frame 56 and returns at frame 437, it is outside of it in 381 of the 551 frames, and
+the scene it looks at moves out of the volume as well. The coverage of a frame follows the share
+of its measured points (depth up to 3 m) that lie inside the volume, computed from the depth
+images and the ground truth poses on every 8th pixel of every 8th row: they differ by 0.02 on
+average, with a correlation of 0.995. The coverage is 0.85 on average over frames 0 to 149 and
+drops to 0.41 at frames 151 and 152, when 42% of the points are inside. At frame 244 it reaches
+its minimum of 0.11, with 9% of the points inside; frames 231 to 265 stay below 0.3. Over the
+whole frame set 78% of the measured points are inside the volume, 89% over frames 0 to 129.
 
 The CPU ICP does not track fr1/desk through. From frame 134 on it accepts wrong poses: the
 motion from frame 133 to 134 is off by 74 mm and 4.1 degrees, the first error of more than 5 cm
@@ -249,7 +276,20 @@ PASS D2.loss: first loss event frame 134 (jump of the tracked poses), baseline f
 INFO D3 baseline: 141 tracking failures, ATE RMSE 686.6 mm, RPE (1 frame) RMSE 32.26 mm / 2.115 deg, mean coverage 0.8399 and mean absolute depth difference 281.7 mm of 410 fused frames
 INFO D3 candidate: 141 tracking failures, ATE RMSE 686.6 mm, RPE (1 frame) RMSE 32.26 mm / 2.115 deg, mean coverage 0.8399 and mean absolute depth difference 281.7 mm of 410 fused frames
 RESULT PASS
+
+$ tools/compare_benchmark.sh --rules groundtruth docs/benchmarks/baseline/fr1_desk_groundtruth docs/benchmarks/baseline/fr1_desk_groundtruth
+rules groundtruth
+baseline docs/benchmarks/baseline/fr1_desk_groundtruth (revision ae3c52f, 551 frames)
+candidate docs/benchmarks/baseline/fr1_desk_groundtruth (revision ae3c52f, 551 frames)
+PASS tracking: 551 frames with model agreement in both runs
+PASS agreement.coverage: largest coverage difference 0 (frame 0), limit 0.001
+PASS agreement.depth: largest difference of the mean absolute depth difference 0 mm (frame 0), limit 0.5 mm
+RESULT PASS
 ```
+
+A run of fr1/desk with ICP at revision ae3c52f, whose model agreement has 8 significant digits,
+passes all rules against the baseline of revision 879ee1c with the same output as the baseline
+against itself, apart from the candidate line.
 
 ## Running a benchmark
 
@@ -270,6 +310,7 @@ export KINFU_REVISION=$(git describe --always --dirty)
 tools/benchmark.sh data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp
 tools/benchmark.sh --use-icp 0 data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_groundtruth
 tools/benchmark.sh data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_icp
+tools/benchmark.sh --use-icp 0 data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_groundtruth
 ```
 
 `--max-frames <n>` limits a run to the first n frames for a quick check. `--baseline` marks a
