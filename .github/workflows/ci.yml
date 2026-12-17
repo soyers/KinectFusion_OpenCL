@@ -34,7 +34,7 @@ jobs:
         run: clinfo -l
 
       - name: Build and test
-        run: ci/build-and-test.sh
+        run: ci/build-and-test.sh release
         env:
           JOBS: 4
 
@@ -43,5 +43,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-log
-          path: build/Testing/Temporary/LastTest.log
+          path: build/release/Testing/Temporary/LastTest.log
           if-no-files-found: ignore

@@ -143,7 +143,7 @@ outputs beyond rounding, which has to be understood before the golden outputs ca
 deliberate change of the sequence rewrites the reference values (not the tolerances):
 
 ```sh
-build/tests/check_synthetic_tum --write build/tests/synthetic_tum tests/golden/synthetic_tum
+build/release/tests/check_synthetic_tum --write build/release/tests/synthetic_tum tests/golden/synthetic_tum
 ```
 
 ## Regenerating the golden outputs
@@ -151,9 +151,9 @@ build/tests/check_synthetic_tum --write build/tests/synthetic_tum tests/golden/s
 Run the two tests and copy their outputs from the build directory:
 
 ```sh
-ctest --test-dir build -R 'e2e\.(groundtruth|icp)$'
+ctest --preset release -R 'e2e\.(groundtruth|icp)$'
 for name in groundtruth icp; do
-    cp build/tests/e2e_$name/trajectory.txt build/tests/e2e_$name/model_agreement.txt tests/golden/$name/
+    cp build/release/tests/e2e_$name/trajectory.txt build/release/tests/e2e_$name/model_agreement.txt tests/golden/$name/
 done
 ```
 

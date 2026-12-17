@@ -9,7 +9,8 @@
 #   <output dir>   receives log.txt, trajectory.txt, frames.csv and summary.txt
 #
 # Options:
-#   --build-dir <dir>   build directory of the executable and the evaluation tool (default: build)
+#   --build-dir <dir>   build directory of the executable and the evaluation tool
+#                       (default: build/release, that of the release preset)
 #   --use-icp 0|1       1 tracks the camera with ICP, 0 uses the ground truth poses (default: 1)
 #   --max-frames <n>    process only the first n frames, for smoke runs
 #   --revision <rev>    revision of the source tree, recorded in the summary
@@ -42,7 +43,7 @@ need_value() {
 # setup and cold caches
 WARMUP_FRAMES=10
 
-build_dir=build
+build_dir=build/release
 use_icp=1
 max_frames=0
 revision="${KINFU_REVISION:-unknown}"

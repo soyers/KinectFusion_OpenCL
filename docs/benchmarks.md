@@ -234,11 +234,11 @@ tools/compare_benchmark.sh --rules xyz|desk|groundtruth [--prefix <n>] [--data-d
 It reads only `trajectory.txt`, `frames.csv` and `summary.txt` of the runs, the model agreement
 in any number format (the baselines of revision 879ee1c have 5 decimals), and the
 `groundtruth.txt` of the sequence in the data directory (default `data`). Both trajectories are
-evaluated with the `kinfu_evaluate_trajectory` of the build directory (default `build`); the
-trajectory of the tracked frames and the first frames for D1 are cut out of `trajectory.txt`
-with the tracking status of `frames.csv`, and the first jump is found by bisection over the
-number of poses evaluated. The exit code is 0 if all rules pass, 1 if a rule fails and 2 for
-invalid arguments or runs that can not be compared.
+evaluated with the `kinfu_evaluate_trajectory` of the build directory (default `build/release`,
+that of the `release` preset); the trajectory of the tracked frames and the first frames for D1
+are cut out of `trajectory.txt` with the tracking status of `frames.csv`, and the first jump is
+found by bisection over the number of poses evaluated. The exit code is 0 if all rules pass, 1 if
+a rule fails and 2 for invalid arguments or runs that can not be compared.
 
 `--prefix <n>` changes the 130 frames of D1. D1 requires no failure and no jump, so the prefix
 must end before the first loss event of the baseline, or the baseline would fail against itself:
@@ -293,13 +293,14 @@ against itself, apart from the candidate line.
 
 ## Running a benchmark
 
-Download the sequences and build the project in release mode:
+Download the sequences and build the project with the `release` preset, into `build/release`
+where `tools/benchmark.sh` and `tools/compare_benchmark.sh` look for it by default:
 
 ```sh
 python3 data/downloadFreiburg.py
 python3 data/downloadFreiburg.py fr1/desk
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake --preset release
+cmake --build --preset release
 ```
 
 git may not be available where the benchmark runs (e.g. in a container), so the revision is
@@ -328,6 +329,9 @@ image limited to 2 CPUs, with as many PoCL threads, gives a reproducible environ
 ```sh
 docker build -t kinfu-ci:26.04 --target base -f ci/Dockerfile ci
 docker run --rm --cpus=2 -e POCL_CPU_MAX_CU_NUM=2 -e KINFU_REVISION -v "$PWD":/src -w /src kinfu-ci:26.04 sh -c '
-    cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release && cmake --build build-ci &&
-    tools/benchmark.sh --build-dir build-ci data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build-ci/benchmarks/fr1_xyz_icp'
+    cmake --preset release && cmake --build --preset release &&
+    tools/benchmark.sh data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp'
 ```
+
+The container builds into `build/release` as well. CMake refuses to reuse a build directory that
+was configured outside of the container, where the source tree has another path; remove it first.

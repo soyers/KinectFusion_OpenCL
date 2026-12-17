@@ -8,7 +8,7 @@ This repository is a development repository for creating an OpenCL implementatio
 
 # Installation
 ## Dependencies
-- A C++20 compiler and CMake 3.24 or newer
+- A C++20 compiler (GCC or Clang), CMake 3.25 or newer and Ninja
 - OpenCL 1.2 headers, ICD loader and a driver (any GPU driver, or [PoCL](https://portablecl.org) for CPUs)
 - [OpenCV](https://github.com/opencv/opencv) 3.1 or newer (4.x recommended) with the `rgbd` module from [OpenCV Contrib](https://github.com/opencv/opencv_contrib)
 - Boost.Program_options
@@ -27,9 +27,20 @@ Without an argument it downloads [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/f
     python3 data/downloadFreiburg.py fr1/desk    # into data/rgbd_dataset_freiburg1_desk
 
 ## Build and run
-    cmake -S . -B build
-    cmake --build build
-    ./build/KinectFusion_OpenCL
+The build configurations are CMake presets ([CMakePresets.json](CMakePresets.json)), each builds into `build/<preset>`:
+
+    cmake --preset release
+    cmake --build --preset release
+    ./build/release/KinectFusion_OpenCL
+
+| Preset          | Configuration                                                        |
+|-----------------|----------------------------------------------------------------------|
+| `release`       | Release build with the default compiler (GCC on Ubuntu)              |
+| `debug`         | Debug build                                                          |
+| `asan-ubsan`    | Debug build with AddressSanitizer and UndefinedBehaviorSanitizer     |
+| `clang-release` | Release build with Clang                                             |
+
+All presets except `debug` treat compiler warnings as errors (`-DKINFU_WARNINGS_AS_ERRORS=OFF` turns this off).
 
 The kernels are loaded from `src/cl` of the source tree, so the program can be started from any directory (set `KINFU_KERNEL_DIR` to use a different location).
 Without arguments the reconstruction runs on the downloaded fr1/xyz sequence. `--help` lists all options, for example:
@@ -44,13 +55,13 @@ For every frame the program reports how well the raycasted model explains the me
 A frame whose tracking fails keeps the pose of the previous frame and is not fused into the model (`Model agreement: skipped (tracking failed)`); the number of such frames is reported at the end.
 
 ## Tests
-    ctest --test-dir build --output-on-failure
+    ctest --preset release
 
 The suite contains host unit tests, tests of every OpenCL kernel, a fusion and ICP test on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence, compared with [golden outputs](tests/golden/README.md), and tests of the dataset scripts.
-The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubuntu 26.04 with PoCL) locally:
+The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubuntu 26.04 with PoCL) locally, for example with the `asan-ubsan` preset:
 
     docker build -t kinfu-ci:26.04 --target base -f ci/Dockerfile ci
-    docker run --rm --cpus=2 -v "$PWD":/src -w /src kinfu-ci:26.04 ci/build-and-test.sh
+    docker run --rm --cpus=2 -v "$PWD":/src -w /src kinfu-ci:26.04 ci/build-and-test.sh asan-ubsan
 
 The `gpu` target of [ci/Dockerfile](ci/Dockerfile) additionally contains the Mesa OpenCL driver for runs on a local GPU.
 

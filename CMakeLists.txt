@@ -1,7 +1,8 @@
-# Build:  cmake -S . -B build && cmake --build build
-# Test:   ctest --test-dir build --output-on-failure
+# Build:  cmake --preset release && cmake --build --preset release
+# Test:   ctest --preset release
+# CMakePresets.json defines the other configurations (debug, asan-ubsan, clang-release).
 # A custom OpenCV installation can be selected with -DOpenCV_DIR=<path to OpenCVConfig.cmake>
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.25)
 
 if(POLICY CMP0167)
     # Use the BoostConfig.cmake shipped with Boost instead of the removed FindBoost module
