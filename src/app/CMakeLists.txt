@@ -14,15 +14,19 @@ add_library(kinfu_app STATIC
     volume_slices.cpp
 )
 target_include_directories(kinfu_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(kinfu_app PUBLIC
-    kinfu
-    CLI11::CLI11
-    Eigen3::Eigen
-    opencv_core
-    opencv_highgui
-    opencv_imgcodecs
-    opencv_imgproc
-    opencv_rgbd
+# The headers use the library, Eigen, the core of OpenCV and its rgbd module (cpu_icp.hpp), the other
+# libraries are used by the sources only
+target_link_libraries(kinfu_app
+    PUBLIC
+        kinfu
+        Eigen3::Eigen
+        opencv_core
+        opencv_rgbd
+    PRIVATE
+        CLI11::CLI11
+        opencv_highgui
+        opencv_imgcodecs
+        opencv_imgproc
 )
 
 add_executable(kinect_fusion main.cpp)

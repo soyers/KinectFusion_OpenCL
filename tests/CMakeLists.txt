@@ -3,7 +3,8 @@ include(GoogleTest)
 
 # Host only unit tests
 add_executable(kinfu_host_tests test_camera_tracking.cpp test_host.cpp test_pose.cpp)
-target_link_libraries(kinfu_host_tests PRIVATE kinfu_app kinfu_trajectory_evaluation GTest::gtest_main)
+target_link_libraries(kinfu_host_tests PRIVATE kinfu_app kinfu_trajectory_evaluation opencv_imgcodecs opencv_imgproc
+                                               GTest::gtest_main)
 gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 60 LABELS host)
 
 add_executable(kinfu_trajectory_tests test_trajectory.cpp)
@@ -26,7 +27,7 @@ kinfu_embed_kernels(kinfu_kernel_tests NAMESPACE kinfu::test::kernels BASE_DIR $
 gtest_discover_tests(kinfu_kernel_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 300 LABELS opencl)
 
 add_executable(kinfu_pipeline_tests test_pipeline.cpp)
-target_link_libraries(kinfu_pipeline_tests PRIVATE kinfu_app GTest::gtest_main)
+target_link_libraries(kinfu_pipeline_tests PRIVATE kinfu_app opencv_imgproc GTest::gtest_main)
 gtest_discover_tests(kinfu_pipeline_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 300 LABELS opencl)
 
 # End to end tests of the executable on synthetic TUM sequences
