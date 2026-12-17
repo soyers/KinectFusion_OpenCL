@@ -19,6 +19,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(KINFU_BUILD_TESTS "Build the test suite" ON)
 option(KINFU_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+# For runs on a GPU that is also the display, e.g. 120: a test that hangs the GPU should not do so for
+# the 300 or 600 s of the longer tests
+set(KINFU_TEST_TIMEOUT "" CACHE STRING "Upper limit of the timeout of every test in seconds, empty for none")
+if(NOT KINFU_TEST_TIMEOUT STREQUAL "" AND NOT KINFU_TEST_TIMEOUT MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "KINFU_TEST_TIMEOUT must be a positive number of seconds, not \"${KINFU_TEST_TIMEOUT}\"")
+endif()
 
 
 #############################################################################

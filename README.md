@@ -85,6 +85,7 @@ A frame whose tracking fails keeps the pose of the previous frame and is not fus
 The suite contains host unit tests, tests of the OpenCL layer and of every component of the reconstruction with its kernels, tests of the pipeline on an analytic scene, end-to-end runs of the executable on a generated TUM style sequence, compared with [golden outputs](tests/golden/README.md), and tests of the benchmark and dataset scripts.
 Their labels `host`, `opencl`, `e2e` and `scripts` select parts of the suite, e.g. `ctest --preset release -L opencl`.
 The OpenCL tests run on any OpenCL device and select it by `KINFU_OPENCL_DEVICE` like the program.
+Every test has a timeout of 60, 300 or 600 s, which `ctest --timeout` does not shorten; `-DKINFU_TEST_TIMEOUT=<s>` limits all of them, e.g. to 120 s on a GPU that is also the display. A timeout ends the test process, but a kernel that is running finishes nevertheless: the raycast limits the length of its dispatches instead (`Raycaster::kMaxSteps`).
 To reproduce the CI environment (Ubuntu 26.04 with PoCL) locally, for example with the `asan-ubsan` preset:
 
     docker build -t kinfu-ci:26.04 --target base -f ci/Dockerfile ci
