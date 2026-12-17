@@ -52,6 +52,10 @@ The OpenCL tests run on any OpenCL device. To reproduce the CI environment (Ubun
     docker build -t kinfu-ci -f ci/Dockerfile ci
     docker run --rm --cpus=2 -v "$PWD":/src -w /src kinfu-ci ci/build-and-test.sh
 
+## Benchmarks
+[tools/benchmark.sh](tools/benchmark.sh) runs the program on pinned frame sets of fr1/xyz and fr1/desk and evaluates the estimated trajectory against the ground truth (absolute trajectory error and relative pose error, computed by `kinfu_evaluate_trajectory`) together with the runtime of every stage.
+The methodology, the parameters and how to reproduce a run are described in [docs/benchmarks.md](docs/benchmarks.md).
+
 ## Contributing
 `main` is protected: changes are merged through pull requests only, and the `Build and test` job of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged.
 

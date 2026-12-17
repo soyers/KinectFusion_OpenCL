@@ -105,6 +105,22 @@ add_test(NAME golden.dataset_detects_differences
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_synthetic_tum_detects.cmake)
 set_tests_properties(golden.dataset_detects_differences PROPERTIES FIXTURES_REQUIRED synthetic_tum_untrackable TIMEOUT 60 LABELS e2e)
 
+# The benchmark script on a sequence that is long enough for the timing statistics, which skip
+# the first 10 frames. The odd number of remaining frames lets the test recompute the median.
+add_test(NAME benchmark.generate_dataset COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13 13)
+set_tests_properties(benchmark.generate_dataset PROPERTIES FIXTURES_SETUP synthetic_tum_13 LABELS e2e)
+add_test(NAME benchmark.synthetic
+    COMMAND ${CMAKE_COMMAND}
+        -DBENCHMARK=${PROJECT_SOURCE_DIR}/tools/benchmark.sh
+        -DBUILD_DIR=${PROJECT_BINARY_DIR}
+        "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
+        -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13
+        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/benchmark_synthetic
+        -DFRAMES=13
+        -DMAX_ATE=5e-4
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/run_benchmark.cmake)
+set_tests_properties(benchmark.synthetic PROPERTIES FIXTURES_REQUIRED synthetic_tum_13 TIMEOUT 600 LABELS e2e)
+
 # Dataset download and association scripts
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
