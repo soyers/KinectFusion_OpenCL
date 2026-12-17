@@ -4,11 +4,13 @@
 # - the reported model quality of the last frame,
 # - the absolute trajectory error (ATE RMSE in m) and the relative pose error over one frame (RPE
 #   translation RMSE in m and rotation RMSE in degrees) of the tracked frames against the
-#   groundtruth.txt of the dataset.
+#   groundtruth.txt of the dataset,
+# - if GOLDEN_DIR is given, that the trajectory and the model agreement of every frame match the
+#   golden outputs within their tolerances (see golden/README.md).
 #   cmake -DEXE=... -DEVALUATE=<kinfu_evaluate_trajectory> -DDATASET=... -DUSE_ICP=0|1
 #         -DVOLUME_RES=... -DVOLUME_SIZE=... -DOUTPUT_DIR=... -DMIN_COVERAGE=... -DMAX_DEPTH_DIFF=...
 #         -DMAX_ATE=... -DMAX_RPE_TRANSLATION=... -DMAX_RPE_ROTATION=... [-DTRACKING_FAILURES=<frame>;...]
-#         -P run_e2e.cmake
+#         [-DCOMPARE_GOLDEN=<compare_golden> -DGOLDEN_DIR=...] -P run_e2e.cmake
 foreach(var EXE EVALUATE DATASET USE_ICP VOLUME_RES VOLUME_SIZE OUTPUT_DIR MIN_COVERAGE MAX_DEPTH_DIFF MAX_ATE
             MAX_RPE_TRANSLATION MAX_RPE_ROTATION)
     if(NOT DEFINED ${var})
@@ -44,6 +46,8 @@ list(LENGTH agreement count)
 if(count EQUAL 0)
     message(FATAL_ERROR "No model agreement was reported")
 endif()
+list(JOIN agreement "\n" agreementLines)
+file(WRITE ${OUTPUT_DIR}/model_agreement.txt "${agreementLines}\n")
 
 string(REGEX MATCHALL "Frame: [0-9]+ not integrated \\(tracking failed\\)" failureLines "${output}")
 set(failures "")
@@ -139,4 +143,11 @@ file(GLOB slices ${OUTPUT_DIR}/slices/TSDFValues_*.png)
 list(LENGTH slices sliceCount)
 if(NOT sliceCount EQUAL VOLUME_RES)
     message(FATAL_ERROR "Expected ${VOLUME_RES} TSDF slices, found ${sliceCount}")
+endif()
+
+if(DEFINED GOLDEN_DIR)
+    execute_process(COMMAND ${COMPARE_GOLDEN} ${GOLDEN_DIR} ${OUTPUT_DIR} RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "The outputs in ${OUTPUT_DIR} differ from the golden outputs in ${GOLDEN_DIR}")
+    endif()
 endif()

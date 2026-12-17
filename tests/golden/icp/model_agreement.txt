@@ -1,0 +1,6 @@
+Model agreement: coverage=0.99992187 mean_abs_depth_diff=0.0025674565
+Model agreement: coverage=0.99995117 mean_abs_depth_diff=0.002482988
+Model agreement: coverage=0.99998047 mean_abs_depth_diff=0.0022619426
+Model agreement: coverage=0.99994141 mean_abs_depth_diff=0.0023975801
+Model agreement: coverage=0.99997396 mean_abs_depth_diff=0.0024015725
+Model agreement: coverage=0.99999023 mean_abs_depth_diff=0.0020495143

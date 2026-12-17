@@ -22,6 +22,8 @@ gtest_discover_tests(kinfu_pipeline_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIM
 # End to end tests of the executable on synthetic TUM sequences
 add_executable(make_synthetic_tum make_synthetic_tum.cpp)
 target_link_libraries(make_synthetic_tum PRIVATE kinfu_core)
+add_executable(compare_golden compare_golden.cpp)
+target_link_libraries(compare_golden PRIVATE kinfu_trajectory_evaluation)
 
 add_test(NAME e2e.generate_dataset COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum 6)
 set_tests_properties(e2e.generate_dataset PROPERTIES FIXTURES_SETUP synthetic_tum LABELS e2e)
@@ -39,10 +41,15 @@ set_tests_properties(e2e.missing_dataset_fails PROPERTIES WILL_FAIL TRUE LABELS 
 #   add_e2e_test(<name> DATASET <dataset> USE_ICP 0|1 MAX_ATE <ATE RMSE limit in m>
 #                MAX_RPE_TRANSLATION <RPE (1 frame) translation RMSE limit in m>
 #                MAX_RPE_ROTATION <RPE (1 frame) rotation RMSE limit in degrees>
-#                [TRACKING_FAILURES <frames whose tracking must fail>...])
+#                [TRACKING_FAILURES <frames whose tracking must fail>...] [GOLDEN])
+# GOLDEN compares the outputs with the golden outputs in golden/<name>.
 function(add_e2e_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "DATASET;USE_ICP;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION"
+    cmake_parse_arguments(PARSE_ARGV 1 arg "GOLDEN" "DATASET;USE_ICP;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION"
                           "TRACKING_FAILURES")
+    set(golden "")
+    if(arg_GOLDEN)
+        set(golden -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden> -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden/${name})
+    endif()
     add_test(NAME e2e.${name}
         COMMAND ${CMAKE_COMMAND}
             -DEXE=$<TARGET_FILE:KinectFusion_OpenCL>
@@ -58,6 +65,7 @@ function(add_e2e_test name)
             -DMAX_RPE_TRANSLATION=${arg_MAX_RPE_TRANSLATION}
             -DMAX_RPE_ROTATION=${arg_MAX_RPE_ROTATION}
             "-DTRACKING_FAILURES=${arg_TRACKING_FAILURES}"
+            ${golden}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
     set_tests_properties(e2e.${name} PROPERTIES FIXTURES_REQUIRED ${arg_DATASET} TIMEOUT 600 LABELS e2e)
 endfunction()
@@ -66,11 +74,20 @@ endfunction()
 # rounded to float (ATE 6e-8 m, RPE 1.1e-7 m and 1.8e-6 degrees). The ICP tracks the noise-free
 # sequence with an ATE of 7.4e-5 m and an RPE of 8.8e-5 m and 0.063 degrees (7.4e-5 m, 9.7e-5 m and
 # 0.060 degrees on the sequence with an untrackable frame).
-add_e2e_test(groundtruth DATASET synthetic_tum USE_ICP 0 MAX_ATE 1e-6 MAX_RPE_TRANSLATION 1e-6 MAX_RPE_ROTATION 1e-4)
-add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3)
+add_e2e_test(groundtruth DATASET synthetic_tum USE_ICP 0 MAX_ATE 1e-6 MAX_RPE_TRANSLATION 1e-6 MAX_RPE_ROTATION 1e-4 GOLDEN)
+add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 GOLDEN)
 # A frame whose tracking fails must not be fused, the following frames are tracked as before
 add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1
              MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 TRACKING_FAILURES 3)
+
+# The golden comparison has to detect differences, not only accept equal outputs
+add_test(NAME golden.detects_differences
+    COMMAND ${CMAKE_COMMAND}
+        -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden>
+        -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden
+        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/golden_detects_differences
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_compare_golden.cmake)
+set_tests_properties(golden.detects_differences PROPERTIES TIMEOUT 60 LABELS e2e)
 
 # Dataset download and association scripts
 find_package(Python3 COMPONENTS Interpreter)
