@@ -20,9 +20,11 @@ If your system does not provide OpenCV with the contrib modules, [setup_external
 
 ## Datasets
 The project is able to read the associated rgb and depth files from all sequences in the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset).
-The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads the [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz) sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt`:
+The script [downloadFreiburg.py](data/downloadFreiburg.py) downloads a sequence into the [data](data/) folder and writes the association file `rgbd_assoc_poses.txt` into its dataset folder.
+Without an argument it downloads [fr1/xyz](https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz), other sequences are named as in the benchmark:
 
     python3 data/downloadFreiburg.py
+    python3 data/downloadFreiburg.py fr1/desk    # into data/rgbd_dataset_freiburg1_desk
 
 ## Build and run
     cmake -S . -B build

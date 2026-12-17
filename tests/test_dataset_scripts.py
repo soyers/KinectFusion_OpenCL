@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of the dataset scripts in data/ (association file and archive extraction)."""
+"""Tests of the dataset scripts in data/ (sequence names, association file and archive extraction)."""
 
 import io
 import os
@@ -17,6 +17,23 @@ import downloadFreiburg  # noqa: E402
 def write(path, content):
     with open(path, "w") as f:
         f.write(content)
+
+
+class DatasetTest(unittest.TestCase):
+    def test_names_and_urls_of_sequences(self):
+        self.assertEqual(downloadFreiburg.dataset(downloadFreiburg.DEFAULT_SEQUENCE),
+                         ("rgbd_dataset_freiburg1_xyz",
+                          "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz"))
+        self.assertEqual(downloadFreiburg.dataset("fr1/desk"),
+                         ("rgbd_dataset_freiburg1_desk",
+                          "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk.tgz"))
+        self.assertEqual(downloadFreiburg.dataset("fr3/long_office_household")[0],
+                         "rgbd_dataset_freiburg3_long_office_household")
+
+    def test_rejects_unknown_sequence_names(self):
+        for sequence in ["", "xyz", "fr4/xyz", "freiburg1_xyz", "fr1/../xyz", "fr1/xyz/"]:
+            with self.assertRaises(ValueError, msg=sequence):
+                downloadFreiburg.dataset(sequence)
 
 
 class AssociationTest(unittest.TestCase):
