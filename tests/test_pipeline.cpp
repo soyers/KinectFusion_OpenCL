@@ -114,7 +114,7 @@ Comparison compareWithGroundTruth(const SceneFixture& f, const Eigen::Matrix4f& 
     const std::vector<float> predictedDepth = gpu::download<float>(testQueue(), prediction.depth);
     const std::vector<float> rn = gpu::download<float>(testQueue(), prediction.normals);
     cv::Mat predictedColor(f.camera.height, f.camera.width, CV_32FC3);
-    interleave(predictedColor, gpu::download<float>(testQueue(), prediction.colors).data());
+    interleave(predictedColor, gpu::download<float>(testQueue(), prediction.colors));
 
     // Color edges are blurred by trilinear interpolation, so only compare pixels away from them
     cv::Mat gray, edges;

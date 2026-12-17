@@ -65,7 +65,7 @@ HostModel download(const cl::CommandQueue& queue, const SurfaceMaps& model, cons
     HostModel host{cv::Mat(intrinsics.height, intrinsics.width, CV_32FC1),
                    cv::Mat(intrinsics.height, intrinsics.width, CV_32FC3)};
     gpu::download(queue, model.depth, std::span<float>(host.depth.ptr<float>(), host.depth.total()));
-    interleave(host.colors, gpu::download<float>(queue, model.colors).data());
+    interleave(host.colors, gpu::download<float>(queue, model.colors));
     return host;
 }
 
@@ -181,7 +181,7 @@ try {
     if (!options.slicesDir.empty()) {
         const std::vector<float> values = gpu::download<float>(queue, pipeline.volume().values());
         const auto resolution = static_cast<std::size_t>(settings.volume.resolution);
-        writeVolumeSlices(values.data(), resolution, resolution, resolution, options.slicesDir, "TSDFValues");
+        writeVolumeSlices(values, resolution, resolution, resolution, options.slicesDir, "TSDFValues");
     }
     return 0;
 } catch (const std::exception& error) {

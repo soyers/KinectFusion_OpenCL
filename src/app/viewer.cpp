@@ -32,16 +32,14 @@ void show3DData(const cl::CommandQueue& queue, const cl::Buffer& planes, const I
                 const std::string& winname, int x, int y)
 {
     const std::vector<float> data = gpu::download<float>(queue, planes);
-    float maxValue;
-    float minValue;
-    calcMinMax(data.data(), data.size(), minValue, maxValue);
+    const ValueRange range = validRange(data);
     cv::Mat image(intrinsics.height, intrinsics.width, CV_32FC3);
-    interleave(image, data.data());
+    interleave(image, data);
     // Avoid division by zero for constant or completely invalid images
-    if (std::isnan(minValue) || !(maxValue > minValue))
+    if (std::isnan(range.min) || !(range.max > range.min))
         image = cv::Scalar::all(0);
     else
-        image = (image - minValue) / (maxValue - minValue);
+        image = (image - range.min) / (range.max - range.min);
     displayImage(image, winname, x, y);
 }
 

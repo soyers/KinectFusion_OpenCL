@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -23,6 +24,7 @@
 #include "trajectory_evaluation.hpp"
 #include "tum_dataset.hpp"
 #include "tum_trajectory.hpp"
+#include "volume_slices.hpp"
 
 namespace kinfu::app::test {
 
@@ -100,7 +102,7 @@ TEST(PlanarImage, InterleaveSwapsTheChannelOrder)
     for (size_t i = 0; i < planes.size(); ++i)
         planes[i] = static_cast<float>(i / 35 * 100 + i % 35);
     cv::Mat img(5, 7, CV_32FC3);
-    interleave(img, planes.data());
+    interleave(img, planes);
 
     // Pixel (x 3, y 2) in BGR order
     EXPECT_EQ(img.at<cv::Vec3f>(2, 3), cv::Vec3f(217.f, 117.f, 17.f));
@@ -110,7 +112,34 @@ TEST(PlanarImage, InterleaveRejectsNonFloatImages)
 {
     cv::Mat img(4, 4, CV_8UC1, cv::Scalar(1));
     std::vector<float> planes(16);
-    EXPECT_THROW(interleave(img, planes.data()), std::invalid_argument);
+    EXPECT_THROW(interleave(img, planes), std::invalid_argument);
+}
+
+TEST(PlanarImage, InterleaveRejectsPlanesOfAnotherSize)
+{
+    cv::Mat img(4, 4, CV_32FC3);
+    const std::vector<float> planes(3 * 16 + 1);
+    EXPECT_THROW(interleave(img, std::span(planes).first(3 * 16 - 1)), std::invalid_argument);
+    EXPECT_THROW(interleave(img, planes), std::invalid_argument);
+    EXPECT_NO_THROW(interleave(img, std::span(planes).first(3 * 16)));
+}
+
+TEST(PlanarImage, ValidRangeIgnoresNaN)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const ValueRange range = validRange(std::vector<float>{nan, 2.f, -1.f, nan, 0.5f});
+    EXPECT_EQ(range.min, -1.f);
+    EXPECT_EQ(range.max, 2.f);
+    const ValueRange none = validRange(std::vector<float>{nan, nan});
+    EXPECT_TRUE(std::isnan(none.min) && std::isnan(none.max));
+    EXPECT_TRUE(std::isnan(validRange({}).min));
+}
+
+TEST(VolumeSlices, RejectAVolumeOfAnotherSize)
+{
+    const fs::path dir = fs::temp_directory_path() / ("kinfu_slices_" + std::to_string(::getpid()));
+    EXPECT_THROW(writeVolumeSlices(std::vector<float>(7), 2, 2, 2, dir.string(), "TSDFValues"), std::invalid_argument);
+    EXPECT_FALSE(fs::exists(dir));
 }
 
 // ------------------------------------------------------------------ TUM dataset

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -17,27 +18,30 @@ void requireContinuousFloatImage(const cv::Mat& image, const char* function)
 
 } // namespace
 
-void interleave(cv::Mat& dst, const float* src)
+void interleave(cv::Mat& dst, std::span<const float> src)
 {
     requireContinuousFloatImage(dst, "interleave");
     float* pixels = reinterpret_cast<float*>(dst.data);
     const std::size_t pixelCount = dst.total();
     const std::size_t channels = static_cast<std::size_t>(dst.channels());
+    if (src.size() != channels * pixelCount)
+        throw std::invalid_argument("interleave: expected " + std::to_string(channels * pixelCount) +
+                                    " values for the image, got " + std::to_string(src.size()));
     for (std::size_t c = 0; c < channels; ++c)
         for (std::size_t i = 0; i < pixelCount; ++i)
             pixels[channels * i + channels - 1 - c] = src[i + pixelCount * c];
 }
 
-void calcMinMax(const float* data, std::size_t count, float& minVal, float& maxVal)
+ValueRange validRange(std::span<const float> values)
 {
-    maxVal = std::numeric_limits<float>::quiet_NaN();
-    minVal = std::numeric_limits<float>::quiet_NaN();
-    for (std::size_t i = 0; i < count; ++i) {
-        if (std::isnan(data[i]))
+    ValueRange range{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()};
+    for (const float value : values) {
+        if (std::isnan(value))
             continue;
-        maxVal = std::isnan(maxVal) ? data[i] : std::max(maxVal, data[i]);
-        minVal = std::isnan(minVal) ? data[i] : std::min(minVal, data[i]);
+        range.max = std::isnan(range.max) ? value : std::max(range.max, value);
+        range.min = std::isnan(range.min) ? value : std::min(range.min, value);
     }
+    return range;
 }
 
 } // namespace kinfu::app
