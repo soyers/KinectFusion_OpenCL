@@ -104,13 +104,6 @@ Comparison compareWithGroundTruth(const SceneFixture& f, const Eigen::Matrix4f& 
                                   const SurfaceMaps& prediction)
 {
     const synthetic::Rendering truth = synthetic::render(f.scene, f.camera, T_volume_camera);
-    // The normals of the true depth, as the pipeline computes them
-    InputFrame input = makeInputFrame(f.intrinsics, f.settings.depthRange);
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(f.intrinsics, f.settings.normalDerivativeTruncation);
-    input.upload(sensorFrame(truth).view());
-    measurement.compute(input.depth());
-    const std::vector<float> tn = gpu::download<float>(testQueue(), measurement.normals());
-
     const std::vector<float> predictedDepth = gpu::download<float>(testQueue(), prediction.depth);
     const std::vector<float> rn = gpu::download<float>(testQueue(), prediction.normals);
     cv::Mat predictedColor(f.camera.height, f.camera.width, CV_32FC3);
@@ -138,7 +131,9 @@ Comparison compareWithGroundTruth(const SceneFixture& f, const Eigen::Matrix4f& 
                 continue;
             depthErrors.push_back(std::fabs(r - d));
 
-            const float dot = rn[i] * tn[i] + rn[i + n] * tn[i + n] + rn[i + 2 * n] * tn[i + 2 * n];
+            // With the analytic normal, both point away from the camera
+            const cv::Vec3f tn = truth.normals.at<cv::Vec3f>(v, u);
+            const float dot = rn[i] * tn[0] + rn[i + n] * tn[1] + rn[i + 2 * n] * tn[2];
             if (!std::isnan(dot)) {
                 ++normalsCompared;
                 if (dot > 0.9f)
@@ -220,7 +215,7 @@ TEST(Pipeline, FusesEveryFrameWithAPose)
         EXPECT_EQ(result.status, TrackingStatus::Ok);
         EXPECT_EQ(result.T_volume_camera.matrix(), isometry(pose).matrix());
         EXPECT_FALSE(result.icp.has_value()) << "the pipeline does not track the camera";
-        EXPECT_GT(result.timings.surfaceMeasurement, 0.);
+        EXPECT_GT(result.timings.preprocessing, 0.);
         EXPECT_GT(result.timings.integration, 0.);
         EXPECT_GT(result.timings.raycast, 0.);
 
@@ -324,8 +319,10 @@ TEST(Pipeline, RejectsInvalidSettings)
     const Intrinsics intrinsics{50.f, 40.f, 19.5f, 14.5f, 40, 30};
     EXPECT_THROW(makePipeline(intrinsics, Settings{.volume = {.resolution = 0}}), std::invalid_argument);
     EXPECT_THROW(makePipeline(intrinsics, Settings{.depthRange = {.max = 0.f}}), std::invalid_argument);
-    EXPECT_THROW(makePipeline(intrinsics, Settings{.normalDerivativeTruncation = -1.f}), std::invalid_argument);
     EXPECT_THROW(makePipeline({0.f, 40.f, 19.5f, 14.5f, 40, 30}, Settings{}), std::invalid_argument);
+    // Level 2 of the pyramid would have no pixels
+    EXPECT_THROW(makePipeline({50.f, 40.f, 1.5f, 1.5f, 3, 4}, Settings{.volume = {.resolution = 32}}),
+                 std::invalid_argument);
     // Rejected before any buffer is allocated: the raycast of a frame could take seconds
     EXPECT_THROW(makePipeline({2000.f, 2000.f, 1919.5f, 1079.5f, 3840, 2160}, Settings{.volume = {.resolution = 298}}),
                  std::invalid_argument);

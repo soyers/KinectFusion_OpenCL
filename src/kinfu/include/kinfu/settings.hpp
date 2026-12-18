@@ -16,8 +16,7 @@ struct TsdfSettings {
 // The parameters of the reconstruction. The defaults suit the Kinect of the TUM RGB-D benchmark.
 struct Settings {
     TsdfSettings volume{};
-    DepthRange depthRange{};                 // of the measured depths that are used
-    float normalDerivativeTruncation = 0.3f; // [m], see SurfaceMeasurement
+    DepthRange depthRange{}; // of the measured depths that are used
 };
 
 } // namespace kinfu

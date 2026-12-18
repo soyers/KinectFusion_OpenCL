@@ -13,7 +13,7 @@ namespace kinfu {
 
 // Predicts the surface that a camera sees in a TsdfVolume: the vertex, normal, depth and color maps
 // of the surface, in the camera frame. Vertices and normals are planar like those of
-// SurfaceMeasurement, colors planar RGB in [0, 1]. Pixels without surface have NaN vertices,
+// VertexNormalPyramid, colors planar RGB in [0, 1]. Pixels without surface have NaN vertices,
 // normals and depths and black colors. Normals are NaN where the neighbourhood of the surface is not
 // completely observed. Owns its kernel and maps, which are allocated once for the image size. Not
 // thread-safe.

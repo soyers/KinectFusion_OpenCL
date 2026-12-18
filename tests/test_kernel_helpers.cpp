@@ -22,14 +22,12 @@ namespace {
 const float kNaN = std::numeric_limits<float>::quiet_NaN();
 
 // The functions under test, built like a program of the reconstruction: common.cl in front of the
-// kernel sources, here normal_map.cl and raycast_volume.cl, which define truncateDerivative and
-// intersectBox, followed by the test kernels.
+// kernel source, here raycast_volume.cl, which defines intersectBox, followed by the test kernels.
 const cl::Program& helperProgram()
 {
     static const cl::Program program = gpu::buildProgram(
         testContext(), openclEnvironment().device.device(), "the test kernels",
-        {kernels::common_cl, kernels::normal_map_cl, kernels::raycast_volume_cl, kernels::kernel_helpers_cl},
-        kProgramOptions);
+        {kernels::common_cl, kernels::raycast_volume_cl, kernels::kernel_helpers_cl}, kProgramOptions);
     return program;
 }
 
@@ -64,12 +62,6 @@ TEST(KernelHelpers, IsValidDepth)
         EXPECT_EQ(evaluate("is_valid_depth", {depth}, 1, 1, range.min, range.max)[0], range.contains(depth) ? 1.f : 0.f)
             << depth;
     }
-}
-
-TEST(KernelHelpers, TruncateDerivativeKeepsSign)
-{
-    const std::vector<float> truncated = evaluate("truncate_derivative", {0.5f, -0.5f, -0.1f, 0.3f, -0.3f}, 1, 1, 0.3f);
-    EXPECT_EQ(truncated, (std::vector<float>{0.3f, -0.3f, -0.1f, 0.3f, -0.3f}));
 }
 
 TEST(KernelHelpers, IntersectBoxRejectsRaysThatAreNotFinite)

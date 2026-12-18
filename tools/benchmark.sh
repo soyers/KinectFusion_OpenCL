@@ -115,7 +115,6 @@ volume_res=256
 volume_size=3
 depth_min=0.01
 depth_truncation=3
-normal_deriv_trunc=0.3
 tsdf_max_trunc=0.03
 tsdf_min_trunc=0.03
 tsdf_max_weight=128
@@ -124,9 +123,9 @@ echo "Running $executable on $frame_set" >&2
 if ! "$executable" --headless --input "$dataset" --filename "$frame_set_path" --use-icp "$use_icp" \
         --max-frames "$max_frames" --fx "$fx" --fy "$fy" --cx "$cx" --cy "$cy" --depth-scale "$depth_scale" \
         --volume-res "$volume_res" --volume-size "$volume_size" --depth-min "$depth_min" \
-        --depth-truncation "$depth_truncation" --normal-deriv-trunc "$normal_deriv_trunc" \
-        --tsdf-max-trunc "$tsdf_max_trunc" --tsdf-min-trunc "$tsdf_min_trunc" \
-        --tsdf-max-weight "$tsdf_max_weight" --slices-dir "" --trajectory "$output/trajectory.txt" \
+        --depth-truncation "$depth_truncation" --tsdf-max-trunc "$tsdf_max_trunc" \
+        --tsdf-min-trunc "$tsdf_min_trunc" --tsdf-max-weight "$tsdf_max_weight" --slices-dir "" \
+        --trajectory "$output/trajectory.txt" \
         > "$output/log.txt" 2>&1; then
     tail -n 20 "$output/log.txt" >&2
     echo "The run failed, see $output/log.txt" >&2
@@ -199,7 +198,6 @@ log_value() {
     echo "parameters.volume_size_m $volume_size"
     echo "parameters.depth_min_m $depth_min"
     echo "parameters.depth_truncation_m $depth_truncation"
-    echo "parameters.normal_deriv_trunc_m $normal_deriv_trunc"
     echo "parameters.tsdf_max_trunc_m $tsdf_max_trunc"
     echo "parameters.tsdf_min_trunc_m $tsdf_min_trunc"
     echo "parameters.tsdf_max_weight $tsdf_max_weight"

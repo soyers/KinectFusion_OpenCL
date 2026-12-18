@@ -67,7 +67,6 @@ Without options, started from the repository root, it reconstructs the downloade
 | `--volume-size` | 3 | side of the cubic volume in metres; the first frame places its centre on the centroid of the measured points |
 | `--tsdf-max-trunc`, `--tsdf-min-trunc` | 0.03, 0.03 | truncation of the signed distances behind and in front of the surface in metres |
 | `--tsdf-max-weight` | 128 | largest accumulated weight of a voxel |
-| `--normal-deriv-trunc` | 0.3 | limit in metres of each component of the vertex differences that the normals are computed from |
 | `--headless` | | do not open any windows |
 | `--max-frames <n>` | 0 (all) | stop after n frames |
 | `--slices-dir <dir>` | `slices` | where the TSDF slices are written at the end, relative to the working directory; an empty string disables them |
@@ -102,7 +101,7 @@ The methodology, the parameters, the acceptance rules and how to reproduce a run
 ## Source layout
 - [src/kinfu](src/kinfu): the reconstruction library `kinfu` on an OpenCL device. It depends on OpenCL (through the Khronos C++ bindings) and Eigen only, and builds with its tests without the program (`library` preset); its public headers are in [include/kinfu](src/kinfu/include/kinfu).
   - `kinfu::Pipeline` ([pipeline.hpp](src/kinfu/include/kinfu/pipeline.hpp)) runs the reconstruction: for each frame it measures the surface, fuses the frame into the volume at the pose of its camera and predicts the model from that pose. The pose of a frame is given to `processFrame`; without one, the first frame places the volume. Its input, a `DepthFrameView` of the raw images ([depth_frame.hpp](src/kinfu/include/kinfu/depth_frame.hpp)), and its parameters, the `Settings` ([settings.hpp](src/kinfu/include/kinfu/settings.hpp)), are plain types that do not need the OpenCL headers.
-  - Its components own their kernels and device buffers: `InputFrame` (upload of the raw 16-bit depth and 8-bit color images, converted on the device), `SurfaceMeasurement` (vertex and normal maps), `TsdfVolume` (TSDF integration) and `Raycaster` (model prediction).
+  - Its components own their kernels and device buffers: `InputFrame` (upload of the raw 16-bit depth and 8-bit color images, converted on the device), `Preprocessing` (bilateral filter and vertex and normal pyramids of the frames and of the model), `TsdfVolume` (TSDF integration) and `Raycaster` (model prediction).
   - The poses are kept in double precision on the host ([pose.hpp](src/kinfu/include/kinfu/pose.hpp)) and rounded to float only for the kernels.
   - The OpenCL layer in [src/kinfu/gpu](src/kinfu/gpu) selects the device (`gpu::Device`), builds the programs and reports OpenCL errors as exceptions that say what failed.
   - The kernels in [src/kinfu/kernels](src/kinfu/kernels) are compiled into the library by [cmake/EmbedKernels.cmake](cmake/EmbedKernels.cmake); every program is built as OpenCL C 1.2 with [common.cl](src/kinfu/kernels/common.cl) in front.

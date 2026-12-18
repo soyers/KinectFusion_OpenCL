@@ -47,10 +47,10 @@ const Intrinsics& withBoundedRaycast(const Intrinsics& intrinsics, const Setting
 Pipeline::Programs Pipeline::Programs::build(const cl::Context& context, const cl::Device& device,
                                              std::string_view extraOptions)
 {
-    return {InputFrame::buildProgram(context, device, extraOptions),
-            SurfaceMeasurement::buildProgram(context, device, extraOptions),
-            TsdfVolume::buildProgram(context, device, extraOptions),
-            Raycaster::buildProgram(context, device, extraOptions)};
+    return {.inputFrame = InputFrame::buildProgram(context, device, extraOptions),
+            .preprocessing = Preprocessing::buildProgram(context, device, extraOptions),
+            .tsdfVolume = TsdfVolume::buildProgram(context, device, extraOptions),
+            .raycaster = Raycaster::buildProgram(context, device, extraOptions)};
 }
 
 Pipeline::Pipeline(const gpu::Device& device, const Intrinsics& intrinsics, const Settings& settings)
@@ -63,7 +63,8 @@ Pipeline::Pipeline(const gpu::Device& device, const Programs& programs, const In
     : queue_(device.queue()),
       intrinsics_(withBoundedRaycast(intrinsics, settings)),
       input_(device.context(), queue_, programs.inputFrame, intrinsics, settings.depthRange),
-      surface_(device.context(), queue_, programs.surfaceMeasurement, intrinsics, settings.normalDerivativeTruncation),
+      preprocessing_(device.context(), queue_, programs.preprocessing, intrinsics),
+      current_(device.context(), intrinsics),
       volume_(device.context(), queue_, programs.tsdfVolume, settings.volume),
       raycaster_(device.context(), queue_, programs.raycaster, intrinsics),
       stopwatch_(queue_)
@@ -83,8 +84,8 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
     StageTimings timings;
     stopwatch_.start();
     input_.upload(frame);
-    surface_.compute(input_.depth());
-    timings.surfaceMeasurement = stopwatch_.elapsedMilliseconds();
+    preprocessing_.computeCurrent(input_.depth(), current_);
+    timings.preprocessing = stopwatch_.elapsedMilliseconds();
 
     const Eigen::Isometry3d T_volume_camera =
         T_volume_camera_override ? *T_volume_camera_override : poseCentringTheVolume();
@@ -102,7 +103,7 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
 
 SurfaceMaps Pipeline::measurement() const
 {
-    return {input_.depth(), surface_.vertices(), surface_.normals(), input_.colors()};
+    return {input_.depth(), current_.level(0).vertices, current_.level(0).normals, input_.colors()};
 }
 
 SurfaceMaps Pipeline::model() const

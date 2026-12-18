@@ -59,7 +59,6 @@ void validate(const Options& options)
         throw std::invalid_argument("--volume-res must be in the range 1.." +
                                     std::to_string(TsdfVolume::kMaxResolution));
     requirePositive("--volume-size", volume.size);
-    requirePositive("--normal-deriv-trunc", options.settings.normalDerivativeTruncation);
     requirePositive("--tsdf-max-trunc", volume.maxTruncation);
     requirePositive("--tsdf-min-trunc", volume.minTruncation);
     requirePositive("--tsdf-max-weight", volume.maxWeight);
@@ -110,9 +109,6 @@ std::variant<Options, HelpRequest> parseCommandLine(int argc, const char* const 
     app.add_option("--depth-truncation", settings.depthRange.max,
                    "Measured depths beyond this one in metres are invalid")
         ->capture_default_str();
-    app.add_option("--normal-deriv-trunc", settings.normalDerivativeTruncation,
-                   "Limit in metres of each component of the vertex differences that the normals are computed from")
-        ->capture_default_str();
     app.add_option("--tsdf-max-trunc", settings.volume.maxTruncation,
                    "Truncation of the TSDF behind the surface in metres")
         ->capture_default_str();
@@ -161,7 +157,6 @@ std::string describe(const Options& options)
          << "volume-size: " << settings.volume.size << '\n'
          << "depth-min: " << settings.depthRange.min << '\n'
          << "depth-truncation: " << settings.depthRange.max << '\n'
-         << "normal-deriv-trunc: " << settings.normalDerivativeTruncation << '\n'
          << "tsdf-max-trunc: " << settings.volume.maxTruncation << '\n'
          << "tsdf-min-trunc: " << settings.volume.minTruncation << '\n'
          << "tsdf-max-weight: " << settings.volume.maxWeight << '\n'

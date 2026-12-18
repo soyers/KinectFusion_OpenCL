@@ -1,6 +1,6 @@
-# The reconstruction library: input conversion, depth maps, TSDF integration and raycasting on an
-# OpenCL device. It depends on OpenCL and Eigen only, reading and showing images is left to the
-# application.
+# The reconstruction library: input conversion, the preprocessing and the ICP of the tracking, TSDF
+# integration and raycasting on an OpenCL device. It depends on OpenCL and Eigen only, reading and
+# showing images is left to the application.
 add_library(kinfu STATIC
     camera.cpp
     gpu/buffer.cpp
@@ -18,7 +18,6 @@ add_library(kinfu STATIC
     preprocessing.cpp
     raycaster.cpp
     se3.cpp
-    surface_measurement.cpp
     tsdf_volume.cpp
     vertex_normal_pyramid.cpp
 )
@@ -31,11 +30,9 @@ kinfu_embed_kernels(kinfu NAMESPACE kinfu::kernels SOURCES
     kernels/icp.cl
     kernels/icp_layout.h
     kernels/input_frame.cl
-    kernels/normal_map.cl
     kernels/preprocessing.cl
     kernels/raycast_volume.cl
     kernels/tsdf_integration.cl
-    kernels/vertex_map.cl
 )
 target_link_libraries(kinfu PUBLIC OpenCL::OpenCL OpenCL::HeadersCpp Eigen3::Eigen)
 # Stricter warnings than for the rest of the project, as in the tracking core: implicit narrowing

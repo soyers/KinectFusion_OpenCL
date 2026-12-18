@@ -36,14 +36,19 @@ change of the defaults of the executable does not change the benchmark:
 | `--volume-size` | 3 m |
 | `--depth-min` | 0.01 m |
 | `--depth-truncation` | 3 m |
-| `--normal-deriv-trunc` | 0.3 m |
 | `--tsdf-max-trunc`, `--tsdf-min-trunc` | 0.03 m |
 | `--tsdf-max-weight` | 128 |
 
 `summary.txt` records them as `parameters.*`. The baselines of revision 879ee1c were recorded with
 an executable that had the fr1 camera, the depth scale and the minimum depth built in; their
 summaries list these values as parameters too, so that every run is compared with them on all
-parameters.
+parameters. The baselines were also run with `--normal-deriv-trunc 0.3`, the limit of the vertex
+differences that the normals of a frame were computed from (`parameters.normal_deriv_trunc_m`).
+The normals now come from the preprocessing of the OpenCL tracking, which has no such parameter, so
+later runs do not record it, and they are compared with the baselines with
+`--ignore-parameter normal_deriv_trunc_m` (see [Comparing runs](#comparing-runs)). The parameter
+did not affect the tracking of the baselines: the CPU ICP computes its own normals from the depth
+images, and the measured normals were only shown.
 
 The camera is tracked with ICP (`--use-icp 1`, the default) or follows the ground truth poses
 (`--use-icp 0`). The ground truth mode measures the reconstruction and its runtime without
