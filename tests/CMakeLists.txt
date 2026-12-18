@@ -196,10 +196,12 @@ add_e2e_test(icp_depth_scale DATASET synthetic_tum_millimetres TRACKER cpu
 # and an RPE of 5.7e-5 m and 0.013 degrees, the sequence with an untrackable frame, for which it
 # finds no correspondences, with 3.8e-5 m, 6.4e-5 m and 0.015 degrees, and the sequence with depths
 # in millimetres with 2.7e-5 m, 2.9e-5 m and 0.008 degrees (PoCL). The limits are about three times
-# the largest of these errors.
+# the largest of these errors. The golden outputs of the first two pin the tracking much closer
+# (see golden/README.md).
 set(openclLimits MAX_ATE 1.2e-4 MAX_RPE_TRANSLATION 2e-4 MAX_RPE_ROTATION 0.045)
-add_e2e_test(opencl DATASET synthetic_tum TRACKER opencl ${openclLimits})
-add_e2e_test(opencl_tracking_failure DATASET synthetic_tum_untrackable TRACKER opencl ${openclLimits} TRACKING_FAILURES 3)
+add_e2e_test(opencl DATASET synthetic_tum TRACKER opencl ${openclLimits} GOLDEN)
+add_e2e_test(opencl_tracking_failure DATASET synthetic_tum_untrackable TRACKER opencl ${openclLimits} TRACKING_FAILURES 3
+             GOLDEN)
 add_e2e_test(opencl_depth_scale DATASET synthetic_tum_millimetres TRACKER opencl ${openclLimits}
              OPTIONS --depth-scale 1000)
 

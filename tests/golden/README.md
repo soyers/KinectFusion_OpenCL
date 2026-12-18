@@ -1,9 +1,10 @@
 # Golden outputs of the end-to-end tests
 
-The end-to-end tests `e2e.groundtruth` and `e2e.icp` (see `tests/CMakeLists.txt`) run the
-executable on the generated synthetic sequence (`make_synthetic_tum`, 6 frames) with a 3 m
-volume of 192 voxels per side. Besides their absolute checks, they compare their outputs with
-the golden outputs of a reference run in `groundtruth/` and `icp/`:
+The end-to-end tests `e2e.groundtruth`, `e2e.icp`, `e2e.opencl` and `e2e.opencl_tracking_failure`
+(see `tests/CMakeLists.txt`) run the executable on the generated synthetic sequence
+(`make_synthetic_tum`, 6 frames; the last test on the sequence whose frame 3 cannot be tracked)
+with a 3 m volume of 192 voxels per side. Besides their absolute checks, they compare their
+outputs with the golden outputs of a reference run in the directory of their name:
 
 | File | Content |
 |------|---------|
@@ -162,6 +163,40 @@ mean absolute depth difference (frame 3) in the ground truth run, up to `3.9e-6`
 `0.0070`° to `0.0097`° (frame 4), 97% of its tolerance. The tolerances belong to the stack above,
 which CI runs; on this GPU the ICP run still passes, with little margin.
 
+### The OpenCL ICP
+
+The tracking of the pipeline (`--tracker opencl`) got golden outputs when it became the default
+tracker, so that the pull request that removes the CPU ICP and its golden outputs is guarded by
+golden outputs that it does not change. `opencl/` and `opencl_tracking_failure/` were recorded with
+PoCL 6.0 on the CPU of the measurements above (2 threads), GCC 15, release preset. Their poses and
+model agreement are compared like those of the other runs; the frame whose tracking fails in
+`opencl_tracking_failure` must fail exactly. Largest differences per frame from the golden
+outputs:
+
+| Run | Position | Rotation | Coverage | Mean absolute depth difference |
+|-----|----------|----------|----------|--------------------------------|
+| repeated, `POCL_WORK_GROUP_METHOD=loopvec`, `POCL_CPU_MAX_CU_NUM=1`, Clang 21 (Release), GCC 15 with AddressSanitizer and UndefinedBehaviorSanitizer (Debug) | 0 | 0 | 0 | 0 |
+| integrated GPU (AMD Radeon Graphics, Mesa rusticl), `opencl` | `2.2e-7` m | `4.9e-5`° | 0 | `5.4e-8` m |
+| integrated GPU, `opencl_tracking_failure` | `2.5e-7` m | `1.1e-5`° | 0 | `1.8e-6` m |
+| raycast step halved, `opencl` | `6.6e-6` m | `0.013`° | `3.9e-5` | `1.2e-4` m |
+| raycast step halved, `opencl_tracking_failure` | `1.2e-5` m | `0.019`° | `2.9e-5` | `9.0e-5` m |
+| `IcpSettings::minUpdate` ten times larger, `opencl` | `7.5e-6` m | `0.011`° | `3.3e-6` | `2.0e-5` m |
+| `IcpSettings::minUpdate` ten times larger, `opencl_tracking_failure` | `4.7e-6` m | `0.0043`° | 0 | `8.0e-6` m |
+
+The tolerances, the same for both runs, are `position_m` `1e-6`, `rotation_deg` `0.001`, `coverage`
+`1e-5` and `depth_difference_m` `2e-5`. The coverage and the depth tolerance are those of the
+ground truth run, whose model the same kernels compute; halving the raycast step exceeds them by 2.9
+to 6 times. The poses of the OpenCL ICP are less sensitive than those of the CPU ICP: the rounding
+of another device moves them by at most `2.5e-7` m and `4.9e-5`°, 4 and 20 times below their
+tolerances, while both deliberate changes exceed the position tolerance by 4.7 to 12 times and the
+rotation tolerance by 4.3 to 19 times. Changes of the ICP smaller than that pass, for example the
+change of the early exit of a level from updates below `1e-6` rad and `1e-6` m to displacements below
+`1e-5` m, which moved these poses by at most `1.1e-7` m and `4.5e-5`°, as much as another device.
+
+With `POCL_WORK_GROUP_METHOD=cbs`, PoCL 6.0 crashes when it runs the ICP kernel, at the first
+tracked frame and also in the reduction tests of the kernel, with every work-group size, so that
+method could not be measured. Without the variable, PoCL gives the outputs of `loopvec` bit for bit.
+
 ## The input
 
 The sequence is written by `make_synthetic_tum`, which is built with the toolchain under test, so
@@ -201,11 +236,11 @@ build/release/tests/check_synthetic_tum --write build/release/tests/synthetic_tu
 
 ## Regenerating the golden outputs
 
-Run the two tests and copy their outputs from the build directory:
+Run the tests and copy their outputs from the build directory:
 
 ```sh
-ctest --preset release -R 'e2e\.(groundtruth|icp)$'
-for name in groundtruth icp; do
+ctest --preset release -R 'e2e\.(groundtruth|icp|opencl|opencl_tracking_failure)$'
+for name in groundtruth icp opencl opencl_tracking_failure; do
     cp build/release/tests/e2e_$name/trajectory.txt build/release/tests/e2e_$name/model_agreement.txt tests/golden/$name/
 done
 ```
