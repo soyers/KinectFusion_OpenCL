@@ -15,6 +15,7 @@ add_library(kinfu STATIC
     input_frame.cpp
     pipeline.cpp
     pose.cpp
+    preprocessing.cpp
     raycaster.cpp
     se3.cpp
     surface_measurement.cpp
@@ -31,6 +32,7 @@ kinfu_embed_kernels(kinfu NAMESPACE kinfu::kernels SOURCES
     kernels/icp_layout.h
     kernels/input_frame.cl
     kernels/normal_map.cl
+    kernels/preprocessing.cl
     kernels/raycast_volume.cl
     kernels/tsdf_integration.cl
     kernels/vertex_map.cl
