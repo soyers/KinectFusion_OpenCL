@@ -6,7 +6,7 @@
 #
 #   <baseline dir>   output directory of tools/benchmark.sh, e.g. docs/benchmarks/baseline/fr1_xyz_icp
 #   <candidate dir>  output directory of tools/benchmark.sh of the run to judge, on the same frame
-#                    set with the same parameters
+#                    set with the same parameters (see --ignore-parameter)
 #
 # Rule sets:
 #   xyz          ICP runs on a frame set that the baseline tracks completely (fr1/xyz): ATE and
@@ -25,6 +25,9 @@
 #                                 from <dir>/<dataset of summary.txt>/groundtruth.txt (default: data)
 #   --build-dir <dir>             build directory of kinfu_evaluate_trajectory (default:
 #                                 build/release, that of the release preset)
+#   --ignore-parameter <name>     do not require parameters.<name> of summary.txt to be the same in
+#                                 both runs, e.g. a parameter that a later revision no longer has;
+#                                 its values are printed. Repeatable.
 #
 # Only trajectory.txt, frames.csv and summary.txt of the runs are read, the model agreement in
 # any number format. The exit code is 0 if every rule passes, 1 if a rule fails and 2 for
@@ -67,12 +70,20 @@ rules=
 prefix=130
 data_dir=data
 build_dir=build/release
+ignored=
 while [ $# -gt 0 ]; do
     case "$1" in
         --rules) need_value "$@"; rules=$2; shift 2 ;;
         --prefix) need_value "$@"; prefix=$2; shift 2 ;;
         --data-dir) need_value "$@"; data_dir=$2; shift 2 ;;
         --build-dir) need_value "$@"; build_dir=$2; shift 2 ;;
+        --ignore-parameter)
+            need_value "$@"
+            case "$2" in
+                ''|*[!A-Za-z0-9_]*) invalid "--ignore-parameter takes the name of a parameter without 'parameters.', e.g. volume_res" ;;
+            esac
+            ignored="$ignored $2"
+            shift 2 ;;
         -h|--help) usage; exit 0 ;;
         -*) invalid "Unknown option $1" ;;
         *) break ;;
@@ -95,6 +106,12 @@ esac
 # The value of a key of summary.txt
 summary_value() {
     awk -v key="$2" '$1 == key { sub(/^[^ ]+ ?/, ""); print; exit }' "$1/summary.txt"
+}
+
+# The value of a key of summary.txt, "(not recorded)" if the run does not record the key
+recorded_value() {
+    awk -v key="$2" '$1 == key { sub(/^[^ ]+ ?/, ""); print; found = 1; exit }
+                     END { if (!found) print "(not recorded)" }' "$1/summary.txt"
 }
 
 # The number of poses in trajectory.txt; blank lines and comments are skipped like in
@@ -122,9 +139,25 @@ check_run "$candidate"
 
 # Runs are only comparable on the same frames with the same parameters. A parameter that only one
 # run records is a difference too, so that a parameter that a run does not record is never assumed.
+# Only the parameters named by --ignore-parameter are exempt; their values are reported instead.
 parameters=$(awk '$1 ~ /^parameters\./ && !seen[$1]++ { print $1 }' "$baseline/summary.txt" "$candidate/summary.txt")
+for name in $ignored; do
+    echo "$parameters" | grep -q -x -F "parameters.$name" ||
+        input_error "--ignore-parameter $name: neither run records parameters.$name"
+done
+# Whether --ignore-parameter names the key $1 of summary.txt
+is_ignored() {
+    for name in $ignored; do
+        [ "$1" != "parameters.$name" ] || return 0
+    done
+    return 1
+}
+ignored_info=
 for key in dataset frame_set.cksum $parameters; do
-    if [ "$(summary_value "$baseline" "$key")" != "$(summary_value "$candidate" "$key")" ]; then
+    if is_ignored "$key"; then
+        ignored_info="${ignored_info}INFO parameter ${key#parameters.} ignored: baseline $(recorded_value "$baseline" "$key"), candidate $(recorded_value "$candidate" "$key")
+"
+    elif [ "$(summary_value "$baseline" "$key")" != "$(summary_value "$candidate" "$key")" ]; then
         input_error "the runs differ in $key: '$(summary_value "$baseline" "$key")' and '$(summary_value "$candidate" "$key")'"
     fi
 done
@@ -140,6 +173,7 @@ for run in baseline candidate; do
     eval "dir=\$$run"
     echo "$run $dir (revision $(summary_value "$dir" revision), $frames frames)"
 done
+printf '%s' "$ignored_info"
 
 # Metrics of both runs as "<run>.<name> <value>" lines, judged by the rules at the end
 metrics=$work/metrics
