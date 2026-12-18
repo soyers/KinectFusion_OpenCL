@@ -1,5 +1,6 @@
 # Tests of the OpenCL tracking core and of the sensor noise model of the synthetic scene, with the
 # stricter warnings of the library: implicit narrowing and shadowed names are errors here as well.
+# The older tests of the library in tests/ were not written for these warnings and build without them.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wshadow -Wconversion)
 endif()
@@ -43,3 +44,15 @@ target_include_directories(kinfu_sensor_noise_tests PRIVATE ${PROJECT_SOURCE_DIR
 target_link_libraries(kinfu_sensor_noise_tests PRIVATE Eigen3::Eigen opencv_core GTest::gtest_main)
 gtest_discover_tests(kinfu_sensor_noise_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
+
+# Inputs rendered from the synthetic scene
+add_library(kinfu_tracking_scene_support STATIC rendered_scenes.cpp)
+target_link_libraries(kinfu_tracking_scene_support PUBLIC kinfu_tracking_test_support opencv_core)
+
+# Preprocessing and the whole ICP on rendered frames, on the OpenCL device of the other kernel tests.
+# The rendering on the host makes them 20 to 35 times slower with the sanitizers (-O0), like the other
+# tests that render the synthetic scene.
+add_executable(kinfu_tracking_scene_tests test_icp.cpp test_preprocessing.cpp)
+target_link_libraries(kinfu_tracking_scene_tests PRIVATE kinfu_tracking_scene_support GTest::gtest_main)
+gtest_discover_tests(kinfu_tracking_scene_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
+                     PROPERTIES TIMEOUT ${longTimeout} LABELS opencl)

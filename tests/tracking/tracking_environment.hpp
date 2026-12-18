@@ -15,8 +15,9 @@ struct TrackingEnvironment {
     // Handles of openclEnvironment().device
     cl::Device device;
     cl::Context context;
-    cl::CommandQueue queue; // in order, without profiling
-    cl::Program icp;        // Icp::buildProgram, with the largest work-group size the device supports
+    cl::CommandQueue queue;    // in order, without profiling
+    cl::Program preprocessing; // Preprocessing::buildProgram
+    cl::Program icp;           // Icp::buildProgram, with the largest work-group size the device supports
 };
 
 // Prints the work-group size of the ICP reduction once.

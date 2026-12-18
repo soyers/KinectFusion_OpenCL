@@ -19,6 +19,7 @@
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/error.hpp"
 #include "kinfu/icp.hpp"
+#include "kinfu/preprocessing.hpp"
 #include "kinfu/vertex_normal_pyramid.hpp"
 #include "test_common.hpp"
 
@@ -89,6 +90,7 @@ TEST(Components, CanBeMovedButNotCopied)
     static_assert(movableButNotCopyable<TsdfVolume>);
     static_assert(movableButNotCopyable<Raycaster>);
     static_assert(movableButNotCopyable<VertexNormalPyramid>);
+    static_assert(movableButNotCopyable<Preprocessing>);
     static_assert(movableButNotCopyable<Icp>);
     static_assert(movableButNotCopyable<Pipeline>);
 }
@@ -218,6 +220,35 @@ TEST(InputFrame, ConvertsRawDepthToMetresAndInvalidatesLikeIsValidDepth)
         else
             EXPECT_TRUE(std::isnan(depth[i])) << i;
     }
+}
+
+// At the scale of the TUM sequences, whose reciprocal is not exact in float, every raw value in a
+// frame of their size, which takes many work-groups: the same arithmetic as on the host, also at
+// the bounds of the depth range.
+TEST(InputFrame, ConvertsEveryRawValueAtTheScaleOfTheTumSequences)
+{
+    const int w = 640, h = 480;
+    const float depthScale = 5000.f;
+    const DepthRange depthRange{0.01f, 10.f};
+    std::vector<std::uint16_t> raw(w * h);
+    for (size_t i = 0; i < raw.size(); ++i)
+        raw[i] = static_cast<std::uint16_t>(i % 65536); // up to 13.1 m
+
+    InputFrame input = makeInputFrame(camera(525.f, 319.5f, 239.5f, w, h), depthRange);
+    input.upload({raw, depthScale, {}, w, h});
+    const std::vector<float> depth = downloaded(input.depth());
+
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const float metres = static_cast<float>(raw[i]) * (1.f / depthScale);
+        if (depthRange.contains(metres))
+            EXPECT_EQ(depth[i], metres) << i;
+        else
+            EXPECT_TRUE(std::isnan(depth[i])) << i;
+    }
+    EXPECT_TRUE(std::isnan(depth[0])) << "no measurement";
+    EXPECT_FLOAT_EQ(depth[51], 0.0102f);
+    EXPECT_FLOAT_EQ(depth[50000], 10.f) << "the maximum is valid";
+    EXPECT_TRUE(std::isnan(depth[50001]));
 }
 
 TEST(InputFrame, ConvertsBgrToPlanarRgb)
