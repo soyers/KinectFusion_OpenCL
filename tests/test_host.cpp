@@ -438,11 +438,19 @@ TEST(Options, ParsesOptions)
     EXPECT_EQ(parseOptions({"-i", "/data/seq", "-f", "other.txt"}).associationFile, "other.txt");
 }
 
+TEST(Options, TrackerSelectsTheSourceOfThePoses)
+{
+    EXPECT_EQ(parseOptions({"--tracker", "gt"}).tracker, Tracker::GroundTruth);
+    EXPECT_EQ(parseOptions({"--tracker", "cpu"}).tracker, Tracker::CpuIcp);
+    EXPECT_EQ(parseOptions({"--tracker", "opencl"}).tracker, Tracker::OpenclIcp);
+    const std::string description = describe(parseOptions({"--tracker", "opencl"}));
+    EXPECT_NE(description.find("tracker: opencl\n"), std::string::npos) << description;
+}
+
 TEST(Options, UseIcpSelectsTheTracker)
 {
     EXPECT_EQ(parseOptions({"--use-icp", "0"}).tracker, Tracker::GroundTruth);
     EXPECT_EQ(parseOptions({"--use-icp", "1"}).tracker, Tracker::CpuIcp);
-    EXPECT_EQ(parseOptions({"--tracker", "cpu"}).tracker, Tracker::CpuIcp);
     EXPECT_NE(parseError({"--use-icp", "0", "--tracker", "gt"}).find("excludes"), std::string::npos);
 }
 
