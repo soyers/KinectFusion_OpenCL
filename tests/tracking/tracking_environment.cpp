@@ -6,18 +6,15 @@
 
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/icp.hpp"
-#include "kinfu/preprocessing.hpp"
 
 namespace kinfu::test {
 namespace {
 
 TrackingEnvironment createEnvironment()
 {
-    const gpu::Device& device = openclEnvironment().device;
-    TrackingEnvironment environment{device.device(), device.context(), device.queue(), {}, {}};
-    environment.preprocessing =
-        Preprocessing::buildProgram(environment.context, environment.device, kProgramOptions);
-    environment.icp = Icp::buildProgram(environment.context, environment.device, kProgramOptions);
+    const OpenclEnvironment& opencl = openclEnvironment();
+    const TrackingEnvironment environment{opencl.device.device(), opencl.device.context(), opencl.device.queue(),
+                                          opencl.programs.preprocessing, opencl.programs.icp};
     std::cout << "ICP work-group size " << Icp::workGroupSize(environment.icp, environment.device) << std::endl;
     return environment;
 }

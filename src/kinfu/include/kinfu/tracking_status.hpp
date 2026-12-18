@@ -1,14 +1,36 @@
 #pragma once
 
+#include <string_view>
+
 namespace kinfu {
 
 // The outcome of tracking the camera of a frame. Unless it is Ok, the frame is not fused, and the pose
 // and the model prediction of the previous frame stay.
 enum class TrackingStatus {
+    // The motion passed the checks of the solver and the plausibility gate. It is not verified: a
+    // motion beyond the reach of the initial guess can be Ok with a wrong pose.
     Ok,
-    NotEnoughCorrespondences, // too few pixels could be associated with the model
+    // Too few pixels could be associated with the model, or the first frame has too few valid depths
+    // to place the volume (see Pipeline::processFrame)
+    NotEnoughCorrespondences,
     Implausible,              // the motion or the share of associated pixels is implausible
     Diverged                  // the solution is not finite
 };
+
+// The name of status as it is written in the code, e.g. "NotEnoughCorrespondences", for logs
+[[nodiscard]] constexpr std::string_view nameOf(TrackingStatus status)
+{
+    switch (status) {
+    case TrackingStatus::Ok:
+        return "Ok";
+    case TrackingStatus::NotEnoughCorrespondences:
+        return "NotEnoughCorrespondences";
+    case TrackingStatus::Implausible:
+        return "Implausible";
+    case TrackingStatus::Diverged:
+        return "Diverged";
+    }
+    return "unknown";
+}
 
 } // namespace kinfu
