@@ -4,6 +4,21 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wshadow -Wconversion)
 endif()
 
+# Scenes with exact correspondences and the CPU reference of the kernels
+add_library(kinfu_tracking_test_support STATIC point_scenes.cpp reference.cpp)
+target_include_directories(kinfu_tracking_test_support PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/tests         # normal_sampler.hpp
+    $<TARGET_PROPERTY:kinfu,SOURCE_DIR> # the private headers of the library: kernels/icp_layout.h
+)
+target_link_libraries(kinfu_tracking_test_support PUBLIC kinfu)
+
+# Pure host code: solver, pose update
+add_executable(kinfu_tracking_host_tests test_icp_solver.cpp test_se3.cpp)
+target_link_libraries(kinfu_tracking_host_tests PRIVATE kinfu_tracking_test_support GTest::gtest_main)
+gtest_discover_tests(kinfu_tracking_host_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
+                     PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
+
 # The tests below need the synthetic scene, which is rendered into OpenCV images. OpenCV is searched
 # only for the program.
 if(NOT KINFU_BUILD_APP)
