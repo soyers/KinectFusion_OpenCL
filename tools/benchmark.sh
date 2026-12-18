@@ -11,7 +11,11 @@
 # Options:
 #   --build-dir <dir>   build directory of the executable and the evaluation tool
 #                       (default: build/release, that of the release preset)
-#   --use-icp 0|1       1 tracks the camera with ICP, 0 uses the ground truth poses (default: 1)
+#   --tracker gt|cpu|opencl
+#                       source of the camera poses, as for kinect_fusion: cpu tracks the camera
+#                       with the ICP of OpenCV, opencl with the ICP of the pipeline, gt uses the
+#                       ground truth poses (default: cpu)
+#   --use-icp 0|1       the older name of --tracker gt|cpu
 #   --max-frames <n>    process only the first n frames, for smoke runs
 #   --revision <rev>    revision of the source tree, recorded in the summary
 #                       (default: $KINFU_REVISION, e.g. KINFU_REVISION=$(git describe --always --dirty))
@@ -34,9 +38,10 @@ invalid() {
     exit 2
 }
 
-# Called with the remaining arguments, starting with an option that takes a value
+# Called with the remaining arguments, starting with an option that takes a value, which must not
+# be empty: an empty --tracker would select the default tracker
 need_value() {
-    [ $# -ge 2 ] || invalid "$1 needs a value"
+    [ $# -ge 2 ] && [ -n "$2" ] || invalid "$1 needs a value"
 }
 
 # Frames excluded from the timing statistics: the first frames include the OpenCL program
@@ -44,13 +49,15 @@ need_value() {
 WARMUP_FRAMES=10
 
 build_dir=build/release
-use_icp=1
+tracker=
+use_icp=
 max_frames=0
 revision="${KINFU_REVISION:-unknown}"
 baseline=no
 while [ $# -gt 0 ]; do
     case "$1" in
         --build-dir) need_value "$@"; build_dir=$2; shift 2 ;;
+        --tracker) need_value "$@"; tracker=$2; shift 2 ;;
         --use-icp) need_value "$@"; use_icp=$2; shift 2 ;;
         --max-frames) need_value "$@"; max_frames=$2; shift 2 ;;
         --revision) need_value "$@"; revision=$2; shift 2 ;;
@@ -65,9 +72,18 @@ dataset=$1
 frame_set=$2
 output=$3
 
-case "$use_icp" in
-    0|1) ;;
-    *) invalid "--use-icp must be 0 or 1" ;;
+if [ -n "$use_icp" ]; then
+    [ -z "$tracker" ] || invalid "--use-icp is the older name of --tracker, give only one of them"
+    case "$use_icp" in
+        0) tracker=gt ;;
+        1) tracker=cpu ;;
+        *) invalid "--use-icp must be 0 or 1" ;;
+    esac
+fi
+case "${tracker:=cpu}" in
+    gt) use_icp=0 ;;
+    cpu|opencl) use_icp=1 ;;
+    *) invalid "--tracker must be gt, cpu or opencl" ;;
 esac
 case "$max_frames" in
     ''|*[!0-9]*) invalid "--max-frames must be a number" ;;
@@ -119,8 +135,10 @@ tsdf_max_trunc=0.03
 tsdf_min_trunc=0.03
 tsdf_max_weight=128
 
+# The load of the host before and after the run, which the timings depend on
+loadavg_start=$(cut -d ' ' -f 1-3 /proc/loadavg 2> /dev/null || :)
 echo "Running $executable on $frame_set" >&2
-if ! "$executable" --headless --input "$dataset" --filename "$frame_set_path" --use-icp "$use_icp" \
+if ! "$executable" --headless --input "$dataset" --filename "$frame_set_path" --tracker "$tracker" \
         --max-frames "$max_frames" --fx "$fx" --fy "$fy" --cx "$cx" --cy "$cy" --depth-scale "$depth_scale" \
         --volume-res "$volume_res" --volume-size "$volume_size" --depth-min "$depth_min" \
         --depth-truncation "$depth_truncation" --tsdf-max-trunc "$tsdf_max_trunc" \
@@ -131,24 +149,54 @@ if ! "$executable" --headless --input "$dataset" --filename "$frame_set_path" --
     echo "The run failed, see $output/log.txt" >&2
     exit 1
 fi
+loadavg_end=$(cut -d ' ' -f 1-3 /proc/loadavg 2> /dev/null || :)
 
-# One line per frame. The model agreement is printed before the "Frame:" line, the timings after it.
-awk '
-    BEGIN { print "frame,tracked,coverage,mean_abs_depth_diff_m,frame_ms,icp_ms,tsdf_integration_ms,raycast_ms" }
+# One line per frame. The model agreement is printed before the "Frame:" line, the tracking by the
+# pipeline and the timings after it. The columns of the tracking are empty for the frames that the
+# pipeline did not track: with the trackers gt and cpu and for the first frame. A frame that was not
+# fused has no times of the fusion stages (tsdf_integration_ms, raycast_ms, model_pyramid_ms).
+# tracking_ms is the time of the tracking of a frame: icp_ms of the CPU ICP, which includes the
+# conversion of its inputs, and for the OpenCL ICP the sum of preprocessing_ms, icp_ms and
+# model_pyramid_ms, the stages that only the tracking needs; empty for the frames without icp_ms.
+# The columns up to raycast_ms are those of the earlier runs, in the same order.
+awk -v tracker="$tracker" '
+    BEGIN {
+        printf "frame,tracked,coverage,mean_abs_depth_diff_m,frame_ms,icp_ms,tsdf_integration_ms,raycast_ms"
+        printf ",preprocessing_ms,model_pyramid_ms,tracking_ms,status,iterations_l0,iterations_l1,iterations_l2"
+        print ",inliers,valid_points,rmse_m,min_eigenvalue_ratio,constrained_directions,converged"
+        icpCount = split("status iterations_l0 iterations_l1 iterations_l2 inliers valid_points rmse " \
+                         "min_eigenvalue_ratio constrained_directions converged", icpKeys, " ")
+    }
     function value(text) { sub(/^[^=]*=/, "", text); return text }
     function time(line) { sub(/^[^:]*: /, "", line); sub(/ms$/, "", line); return line }
-    function flush() {
-        if (frame != "")
-            print frame "," tracked "," coverage "," depth "," frameTime "," icpTime "," tsdfTime "," raycastTime
-        frame = tracked = frameTime = icpTime = tsdfTime = raycastTime = ""
+    function trackingTime() {
+        if (icpTime == "")
+            return ""
+        if (tracker != "opencl")
+            return icpTime
+        return preprocessingTime + icpTime + modelPyramidTime
+    }
+    function flush(    i, row) {
+        if (frame != "") {
+            row = frame "," tracked "," coverage "," depth "," frameTime "," icpTime "," tsdfTime "," raycastTime
+            row = row "," preprocessingTime "," modelPyramidTime "," trackingTime()
+            for (i = 1; i <= icpCount; i++)
+                row = row "," icp[icpKeys[i]]
+            print row
+        }
+        frame = tracked = frameTime = icpTime = tsdfTime = raycastTime = preprocessingTime = modelPyramidTime = ""
+        split("", icp)
     }
     /^Model agreement: skipped/ { flush(); coverage = depth = ""; next }
     /^Model agreement: / { flush(); coverage = value($3); depth = value($4); next }
     /^Frame: [0-9]+ / { frame = $2; tracked = ($3 == "integrated") ? 1 : 0; next }
+    /^ICP: / { for (i = 2; i <= NF; i++) { key = $i; sub(/=.*/, "", key); icp[key] = value($i) } next }
     /^Frame time: / { frameTime = time($0); next }
     /^ICP time: / { icpTime = time($0); next }
+    /^Preprocessing time: / { preprocessingTime = time($0); next }
     /^TSDF integration time: / { tsdfTime = time($0); next }
     /^Raycast time: / { raycastTime = time($0); next }
+    /^Model pyramid time: / { modelPyramidTime = time($0); next }
     END { flush() }
 ' "$output/log.txt" > "$output/frames.csv"
 
@@ -178,6 +226,8 @@ log_value() {
     echo "build.type $build_type"
     echo "host.cpus $(nproc)"
     echo "host.cpu_max $(cat /sys/fs/cgroup/cpu.max 2> /dev/null)"
+    echo "host.loadavg_start $loadavg_start"
+    echo "host.loadavg_end $loadavg_end"
     echo "env.POCL_CPU_MAX_CU_NUM ${POCL_CPU_MAX_CU_NUM:-}"
     echo "dataset $(basename "$dataset")"
     echo "frame_set $frame_set"
@@ -187,6 +237,7 @@ log_value() {
     echo "opencl.device $(log_value 'OpenCL device')"
     echo "opencl.device_version $(log_value 'OpenCL device version')"
     echo "opencl.driver_version $(log_value 'OpenCL driver version')"
+    echo "tracker $tracker"
     echo "parameters.use_icp $use_icp"
     echo "parameters.max_frames $max_frames"
     echo "parameters.fx $fx"
@@ -205,7 +256,7 @@ log_value() {
     echo "frames.tracking_failures $(awk -F, 'NR > 1 && $2 == 0 { n++ } END { print n + 0 }' "$output/frames.csv")"
     "$evaluate" "$dataset/groundtruth.txt" "$output/trajectory.txt"
     echo "timing.frames $(awk -F, -v warmup="$WARMUP_FRAMES" 'NR > 1 && $1 >= warmup { n++ } END { print n + 0 }' "$output/frames.csv")"
-    for stage in frame:5 icp:6 tsdf_integration:7 raycast:8; do
+    for stage in frame:5 icp:6 tsdf_integration:7 raycast:8 preprocessing:9 model_pyramid:10 tracking:11; do
         timing "${stage#*:}" | {
             read -r median p95
             echo "timing.${stage%:*}.median_ms $median"

@@ -1,9 +1,9 @@
-# Runs tools/benchmark.sh on a generated sequence and checks its outputs, and that it refuses to
-# record a baseline with an unknown revision or one marked dirty, a partial frame set or a build
-# type other than Release.
+# Runs tools/benchmark.sh with an ICP on a generated sequence and checks its outputs, and that it
+# refuses to record a baseline with an unknown revision or one marked dirty, a partial frame set or
+# a build type other than Release, and options without a value.
 #   cmake -DBENCHMARK=<benchmark.sh> -DBUILD_DIR=... -DBUILD_TYPE=<build type of BUILD_DIR> -DDATASET=...
-#         -DOUTPUT_DIR=... -DFRAMES=... -DMAX_ATE=... -P run_benchmark.cmake
-foreach(var BENCHMARK BUILD_DIR BUILD_TYPE DATASET OUTPUT_DIR FRAMES MAX_ATE)
+#         -DTRACKER=cpu|opencl -DOUTPUT_DIR=... -DFRAMES=... -DMAX_ATE=... -P run_benchmark.cmake
+foreach(var BENCHMARK BUILD_DIR BUILD_TYPE DATASET TRACKER OUTPUT_DIR FRAMES MAX_ATE)
     if(NOT DEFINED ${var})
         message(FATAL_ERROR "${var} is not set")
     endif()
@@ -13,7 +13,7 @@ file(REMOVE_RECURSE ${OUTPUT_DIR})
 
 # The frame set is given relative to the working directory
 execute_process(
-    COMMAND sh ${BENCHMARK} --build-dir ${BUILD_DIR} --revision test-revision
+    COMMAND sh ${BENCHMARK} --build-dir ${BUILD_DIR} --revision test-revision --tracker ${TRACKER}
             ${DATASET} rgbd_assoc_poses.txt ${OUTPUT_DIR}
     WORKING_DIRECTORY ${DATASET}
     RESULT_VARIABLE result
@@ -44,6 +44,7 @@ endfunction()
 expect(revision test-revision)
 expect(baseline no)
 expect(build.type "${BUILD_TYPE}")
+expect(tracker ${TRACKER})
 expect(parameters.use_icp 1)
 expect(frames.processed ${FRAMES})
 expect(frames.tracking_failures 0)
@@ -64,6 +65,13 @@ if(EXISTS /sys/fs/cgroup/cpu.max)
 endif()
 expect(host.cpu_max "${cpuMax}")
 expect(env.POCL_CPU_MAX_CU_NUM "$ENV{POCL_CPU_MAX_CU_NUM}")
+# The load averages of /proc/loadavg over 1, 5 and 15 minutes
+foreach(key host.loadavg_start host.loadavg_end)
+    summary_value(${key} load)
+    if(EXISTS /proc/loadavg AND NOT load MATCHES "^[0-9.]+ [0-9.]+ [0-9.]+$")
+        message(FATAL_ERROR "${key} is '${load}'")
+    endif()
+endforeach()
 
 summary_value(opencl.device device)
 if(device STREQUAL "")
@@ -81,9 +89,54 @@ math(EXPR expectedLines "${FRAMES} + 1")
 if(NOT lineCount EQUAL expectedLines)
     message(FATAL_ERROR "frames.csv has ${lineCount} lines, expected ${expectedLines}")
 endif()
+# The pipeline tracks every frame but the first, which places the volume. The ICP of OpenCV is timed
+# for every frame, but reports nothing else. The columns: frame, tracked, coverage,
+# mean_abs_depth_diff_m, the times of the frame, the ICP, the integration, the raycast, the
+# preprocessing, the model pyramid and the tracking, then the outcome of the ICP of the pipeline.
+set(number "[0-9.e+-]+")
+set(time "[0-9.]+")
+set(fused "1,${number},${number}")
+set(noTracking ",,,,,,,,,")
+if(TRACKER STREQUAL "opencl")
+    set(firstFramePattern "^0,${fused},${time},,${time},${time},${time},${time},,${noTracking}$")
+    set(framePattern "^[0-9]+,${fused},${time},${time},${time},${time},${time},${time},${time},")
+    string(APPEND framePattern "Ok,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,${number},${number},[0-6],[01]$")
+else()
+    set(firstFramePattern "^0,${fused},${time},${time},${time},${time},${time},${time},${time},${noTracking}$")
+    set(framePattern "^[0-9]+,${fused},${time},${time},${time},${time},${time},${time},${time},${noTracking}$")
+endif()
 list(GET frames 1 firstFrame)
-if(NOT firstFrame MATCHES "^0,1,[0-9.e+-]+,[0-9.e+-]+,[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+$")
+if(NOT firstFrame MATCHES "${firstFramePattern}")
     message(FATAL_ERROR "Unexpected first line of frames.csv: ${firstFrame}")
+endif()
+list(SUBLIST frames 2 -1 laterFrames)
+foreach(row IN LISTS laterFrames)
+    if(NOT row MATCHES "${framePattern}")
+        message(FATAL_ERROR "Unexpected line of frames.csv: ${row}")
+    endif()
+endforeach()
+# The tracking time of the CPU ICP is its ICP time. That of the OpenCL ICP is the sum of the
+# preprocessing, the ICP and the model pyramid, printed with 6 significant digits like each part, so
+# it differs from the sum of the printed parts by at most half a unit of its last digit, less than
+# 1e-5 of it. The ICP of the pipeline counts its inliers among the valid points of the frame. CMake
+# has no floating-point arithmetic: awk checks the lines, in the C locale like benchmark.sh.
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env LC_ALL=C awk -F, -v tracker=${TRACKER} [=[
+        NR > 2 && tracker == "opencl" {
+            sum = $9 + $6 + $10
+            if ($11 - sum > 1e-5 * $11 || sum - $11 > 1e-5 * $11)
+                print "Unexpected tracking time in the line of frames.csv: " $0
+            if (!($16 > 0 && $17 >= $16))
+                print "Unexpected inliers or valid points in the line of frames.csv: " $0
+        }
+        NR > 2 && tracker != "opencl" && $11 != $6 { print "Unexpected tracking time in the line of frames.csv: " $0 }
+    ]=] ${OUTPUT_DIR}/frames.csv
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE problems)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "awk failed: ${result}")
+elseif(NOT problems STREQUAL "")
+    message(FATAL_ERROR "${problems}")
 endif()
 
 # The timing statistics, recomputed from frames.csv. For an odd number of timed frames the median
@@ -113,7 +166,7 @@ function(expect_rank key times rank)
     endif()
 endfunction()
 list(SUBLIST frames 1 -1 rows)
-foreach(stage frame:4 icp:5 tsdf_integration:6 raycast:7)
+foreach(stage frame:4 icp:5 tsdf_integration:6 raycast:7 preprocessing:8 model_pyramid:9 tracking:10)
     string(REGEX MATCH "^[^:]+" name ${stage})
     string(REGEX MATCH "[0-9]+$" column ${stage})
     set(times "")
@@ -148,3 +201,25 @@ expect_refused(${BUILD_DIR} "the revision 'abc1234-dirty'" --revision abc1234-di
 expect_refused(${BUILD_DIR} "--max-frames" --revision abc1234 --max-frames 3)
 file(WRITE ${OUTPUT_DIR}/debug_build/CMakeCache.txt "CMAKE_BUILD_TYPE:STRING=Debug\n")
 expect_refused(${OUTPUT_DIR}/debug_build "the build type 'Debug'" --revision abc1234)
+
+# --use-icp is the older name of --tracker gt|cpu, not an additional option
+execute_process(
+    COMMAND sh ${BENCHMARK} --build-dir ${BUILD_DIR} --use-icp 1 --tracker cpu
+            ${DATASET} ${DATASET}/rgbd_assoc_poses.txt ${OUTPUT_DIR}/both
+    RESULT_VARIABLE result
+    OUTPUT_QUIET
+    ERROR_VARIABLE errors)
+if(NOT result EQUAL 2 OR NOT errors MATCHES "--use-icp is the older name of --tracker" OR EXISTS ${OUTPUT_DIR}/both)
+    message(FATAL_ERROR "--use-icp together with --tracker was not refused (${result}): ${errors}")
+endif()
+
+# An empty value is refused like a missing one, rather than taken for the default tracker
+execute_process(
+    COMMAND sh ${BENCHMARK} --build-dir ${BUILD_DIR} --tracker ""
+            ${DATASET} ${DATASET}/rgbd_assoc_poses.txt ${OUTPUT_DIR}/empty
+    RESULT_VARIABLE result
+    OUTPUT_QUIET
+    ERROR_VARIABLE errors)
+if(NOT result EQUAL 2 OR NOT errors MATCHES "--tracker needs a value" OR EXISTS ${OUTPUT_DIR}/empty)
+    message(FATAL_ERROR "An empty --tracker was not refused (${result}): ${errors}")
+endif()

@@ -246,19 +246,28 @@ add_test(NAME golden.dataset_detects_differences
 set_tests_properties(golden.dataset_detects_differences PROPERTIES
     FIXTURES_REQUIRED synthetic_tum_untrackable TIMEOUT ${shortTimeout} LABELS e2e)
 
-# The benchmark script on a sequence that is long enough for the timing statistics, which skip
-# the first 10 frames. The odd number of remaining frames lets the test recompute the median.
+# The benchmark script with both ICPs on a sequence that is long enough for the timing statistics,
+# which skip the first 10 frames. The odd number of remaining frames lets the test recompute the
+# median. The limits of the ATE are those of the end-to-end tests of the ICPs.
 add_test(NAME benchmark.generate_dataset COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13 13)
 set_tests_properties(benchmark.generate_dataset PROPERTIES
     FIXTURES_SETUP synthetic_tum_13 TIMEOUT ${longTimeout} LABELS e2e)
-add_test(NAME benchmark.synthetic
-    COMMAND ${CMAKE_COMMAND}
-        -DBENCHMARK=${PROJECT_SOURCE_DIR}/tools/benchmark.sh
-        -DBUILD_DIR=${PROJECT_BINARY_DIR}
-        "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
-        -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13
-        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/benchmark_synthetic
-        -DFRAMES=13
-        -DMAX_ATE=5e-4
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/run_benchmark.cmake)
-set_tests_properties(benchmark.synthetic PROPERTIES FIXTURES_REQUIRED synthetic_tum_13 TIMEOUT ${longTimeout} LABELS e2e)
+foreach(run synthetic:cpu:5e-4 synthetic_opencl:opencl:1.2e-4)
+    string(REPLACE ":" ";" run ${run})
+    list(GET run 0 name)
+    list(GET run 1 tracker)
+    list(GET run 2 maxAte)
+    add_test(NAME benchmark.${name}
+        COMMAND ${CMAKE_COMMAND}
+            -DBENCHMARK=${PROJECT_SOURCE_DIR}/tools/benchmark.sh
+            -DBUILD_DIR=${PROJECT_BINARY_DIR}
+            "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
+            -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13
+            -DTRACKER=${tracker}
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/benchmark_${name}
+            -DFRAMES=13
+            -DMAX_ATE=${maxAte}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_benchmark.cmake)
+    set_tests_properties(benchmark.${name} PROPERTIES
+        FIXTURES_REQUIRED synthetic_tum_13 TIMEOUT ${longTimeout} LABELS e2e)
+endforeach()
