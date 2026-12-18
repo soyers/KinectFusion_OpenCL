@@ -60,7 +60,7 @@ Without options, started from the repository root, it reconstructs the downloade
 | `-f`, `--filename <file>` | `rgbd_assoc_poses.txt` | association file, relative to the folder of the sequence or absolute |
 | `--fx`, `--fy`, `--cx`, `--cy` | 517.3, 516.5, 318.6, 255.3 (the fr1 camera) | intrinsics of the depth camera in pixels, with the centre of the first pixel at 0 |
 | `--depth-scale` | 5000 | units of the depth images per metre |
-| `--tracker gt\|cpu` | `cpu` | where the camera poses come from: `cpu` tracks the camera with the ICP of OpenCV, `gt` uses the ground truth poses of the sequence |
+| `--tracker gt\|cpu\|opencl` | `cpu` | where the camera poses come from: `cpu` tracks the camera with the ICP of OpenCV, `opencl` with the ICP of the pipeline on the OpenCL device, `gt` uses the ground truth poses of the sequence |
 | `--use-icp 0\|1` | | the older name of `--tracker gt\|cpu` |
 | `--depth-min`, `--depth-truncation` | 0.01, 3 | measured depths outside of (depth-min, depth-truncation] in metres are invalid; independently of them, voxels less than 1 cm in front of the camera are not fused |
 | `--volume-res` | 256 | voxels along each side of the volume, at most 1024 and as many as the device can allocate: the colors take 12 res^3 bytes in one buffer, which allows 563 with the 2 GiB of the integrated GPU of a Ryzen 5 7430U and 894 with PoCL on a machine with 32 GB (the program reports a larger resolution as an error) |
@@ -77,6 +77,7 @@ Without `--opencl-device`, the device is chosen by the environment variable `KIN
 A given name that no device name contains is an error, the program does not fall back to another device.
 
 For every frame the program reports how well the raycasted model explains the measured depth (`Model agreement: coverage=... mean_abs_depth_diff=...`) and the time of the frame and of its stages.
+With `--tracker opencl` it also reports the outcome of the tracking (`ICP: status=... iterations_l0=... inliers=... rmse=...`: the status, the iterations on each pyramid level and the statistics of the last iteration, see `IcpStatistics` in [icp.hpp](src/kinfu/include/kinfu/icp.hpp)).
 A frame whose tracking fails keeps the pose of the previous frame and is not fused into the model (`Model agreement: skipped (tracking failed)`); the number of such frames is reported at the end.
 
 ## Tests
@@ -105,7 +106,7 @@ The methodology, the parameters, the acceptance rules and how to reproduce a run
   - The poses are kept in double precision on the host ([pose.hpp](src/kinfu/include/kinfu/pose.hpp)) and rounded to float only for the kernels.
   - The OpenCL layer in [src/kinfu/gpu](src/kinfu/gpu) selects the device (`gpu::Device`), builds the programs and reports OpenCL errors as exceptions that say what failed.
   - The kernels in [src/kinfu/kernels](src/kinfu/kernels) are compiled into the library by [cmake/EmbedKernels.cmake](cmake/EmbedKernels.cmake); every program is built as OpenCL C 1.2 with [common.cl](src/kinfu/kernels/common.cl) in front.
-- [src/app](src/app): the program `kinect_fusion` with everything that needs OpenCV or CLI11: the options, reading TUM RGB-D sequences, the source of the camera poses (the ground truth or the ICP of OpenCV), the windows, the trajectory and the TSDF slices.
+- [src/app](src/app): the program `kinect_fusion` with everything that needs OpenCV or CLI11: the options, reading TUM RGB-D sequences, the sources of the camera poses outside the pipeline (the ground truth and the ICP of OpenCV), the windows, the trajectory and the TSDF slices.
 - [tools](tools): trajectory evaluation and benchmark scripts.
 - [tests](tests): the test suite, see [Tests](#tests).
 - [ci](ci): the dependencies, the CI image and the scripts of the [CI workflow](.github/workflows/ci.yml).

@@ -1,6 +1,6 @@
 # The application: reconstructs TUM RGB-D sequences with the kinfu library, tracking the camera with
-# the ICP of OpenCV or following the ground truth poses, and shows or writes the results. Its
-# components are a library of their own, so that the tests can use them.
+# the ICP of the pipeline or of OpenCV or following the ground truth poses, and shows or writes the
+# results. Its components are a library of their own, so that the tests can use them.
 add_library(kinfu_app STATIC
     camera_tracker.cpp
     cpu_icp.cpp

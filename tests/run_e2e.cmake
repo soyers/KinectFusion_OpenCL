@@ -1,18 +1,18 @@
 # Runs kinect_fusion on a dataset and checks
 # - that tracking fails exactly for the frames in TRACKING_FAILURES (default: none), and that
-#   these frames keep the pose of the previous frame and are not fused,
+#   these frames keep the pose of the previous frame and are not fused, with no times of the fusion,
 # - the reported model quality of the last frame,
 # - the absolute trajectory error (ATE RMSE in m) and the relative pose error over one frame (RPE
 #   translation RMSE in m and rotation RMSE in degrees) of the tracked frames against the
 #   groundtruth.txt of the dataset,
 # - if GOLDEN_DIR is given, that the trajectory and the model agreement of every frame match the
 #   golden outputs within their tolerances (see golden/README.md).
-#   cmake -DEXE=... -DEVALUATE=<kinfu_evaluate_trajectory> -DDATASET=... -DUSE_ICP=0|1
+#   cmake -DEXE=... -DEVALUATE=<kinfu_evaluate_trajectory> -DDATASET=... -DTRACKER=gt|cpu|opencl
 #         -DVOLUME_RES=... -DVOLUME_SIZE=... -DOUTPUT_DIR=... -DMIN_COVERAGE=... -DMAX_DEPTH_DIFF=...
 #         -DMAX_ATE=... -DMAX_RPE_TRANSLATION=... -DMAX_RPE_ROTATION=... [-DTRACKING_FAILURES=<frame>;...]
 #         [-DOPTIONS=<further options of kinect_fusion>;...] [-DCOMPARE_GOLDEN=<compare_golden> -DGOLDEN_DIR=...]
 #         -P run_e2e.cmake
-foreach(var EXE EVALUATE DATASET USE_ICP VOLUME_RES VOLUME_SIZE OUTPUT_DIR MIN_COVERAGE MAX_DEPTH_DIFF MAX_ATE
+foreach(var EXE EVALUATE DATASET TRACKER VOLUME_RES VOLUME_SIZE OUTPUT_DIR MIN_COVERAGE MAX_DEPTH_DIFF MAX_ATE
             MAX_RPE_TRANSLATION MAX_RPE_ROTATION)
     if(NOT DEFINED ${var})
         message(FATAL_ERROR "${var} is not set")
@@ -25,7 +25,7 @@ set(trajectory ${OUTPUT_DIR}/trajectory.txt)
 
 # Run from an unrelated working directory to make sure the kernels are found anyway
 execute_process(
-    COMMAND ${EXE} --headless --input ${DATASET} --use-icp ${USE_ICP}
+    COMMAND ${EXE} --headless --input ${DATASET} --tracker ${TRACKER}
             --volume-res ${VOLUME_RES} --volume-size ${VOLUME_SIZE} --tsdf-max-trunc 0.05 --tsdf-min-trunc 0.05
             --slices-dir ${OUTPUT_DIR}/slices --trajectory ${trajectory} ${OPTIONS}
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -83,6 +83,11 @@ foreach(frame IN LISTS failures)
     string(REGEX REPLACE "^[^ ]+ " "" heldPose "${heldPose}")
     if(NOT heldPose STREQUAL previousPose)
         message(FATAL_ERROR "Frame ${frame} was not tracked, but its pose differs from the one of the previous frame")
+    endif()
+    # The lines of the frame follow its "Frame:" line up to the model agreement of the next frame
+    set(otherLines "(ICP[^\n]*\n|Frame time[^\n]*\n|Preprocessing time[^\n]*\n)*")
+    if(output MATCHES "Frame: ${frame} not integrated[^\n]*\n${otherLines}(TSDF integration|Raycast|Model pyramid) time")
+        message(FATAL_ERROR "Frame ${frame} was not fused, but times of its fusion are reported")
     endif()
 endforeach()
 

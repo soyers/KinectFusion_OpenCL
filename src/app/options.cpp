@@ -1,5 +1,6 @@
 #include "options.hpp"
 
+#include <array>
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
@@ -13,16 +14,30 @@
 namespace kinfu::app {
 namespace {
 
+constexpr std::array kTrackers{Tracker::GroundTruth, Tracker::CpuIcp, Tracker::OpenclIcp};
+
 // The name of a tracker on the command line
 std::string nameOf(Tracker tracker)
 {
-    return tracker == Tracker::GroundTruth ? "gt" : "cpu";
+    switch (tracker) {
+    case Tracker::GroundTruth:
+        return "gt";
+    case Tracker::CpuIcp:
+        return "cpu";
+    case Tracker::OpenclIcp:
+        return "opencl";
+    }
+    throw std::invalid_argument("unknown tracker");
 }
 
 // The tracker of a name that nameOf returns
 Tracker trackerNamed(std::string_view name)
 {
-    return name == nameOf(Tracker::GroundTruth) ? Tracker::GroundTruth : Tracker::CpuIcp;
+    for (const Tracker tracker : kTrackers) {
+        if (name == nameOf(tracker))
+            return tracker;
+    }
+    throw std::invalid_argument("unknown tracker " + std::string(name));
 }
 
 void requireFinite(std::string_view option, float value)
@@ -89,9 +104,9 @@ std::variant<Options, HelpRequest> parseCommandLine(int argc, const char* const 
     std::string tracker = nameOf(options.tracker);
     CLI::Option* trackerOption =
         app.add_option("--tracker", tracker,
-                       "Source of the camera poses: cpu tracks the camera with the ICP of OpenCV, gt uses the "
-                       "ground truth poses of the sequence")
-            ->check(CLI::IsMember({nameOf(Tracker::GroundTruth), nameOf(Tracker::CpuIcp)}))
+                       "Source of the camera poses: cpu tracks the camera with the ICP of OpenCV, opencl with the "
+                       "ICP of the pipeline on the OpenCL device, gt uses the ground truth poses of the sequence")
+            ->check(CLI::IsMember({nameOf(Tracker::GroundTruth), nameOf(Tracker::CpuIcp), nameOf(Tracker::OpenclIcp)}))
             ->capture_default_str();
     // The name of the option before --tracker, which the scripts use
     const auto useIcp = [&tracker](const bool& enabled) {

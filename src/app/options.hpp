@@ -7,10 +7,16 @@
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/settings.hpp"
 
-#include "camera_tracker.hpp"
 #include "tum_dataset.hpp"
 
 namespace kinfu::app {
+
+// Where the poses of the cameras come from
+enum class Tracker {
+    GroundTruth, // the poses of the sequence
+    CpuIcp,      // the ICP of OpenCV, see CpuIcp
+    OpenclIcp    // the ICP of the pipeline on the OpenCL device, see Pipeline::processFrame
+};
 
 // The camera of the sequence, by default the camera of the fr1 sequences of the TUM RGB-D benchmark.
 // The size of the images comes from the sequence.
