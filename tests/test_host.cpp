@@ -383,7 +383,6 @@ TEST(Options, Defaults)
     EXPECT_EQ(o.settings.volume.maxWeight, 128.f);
     EXPECT_EQ(o.settings.depthRange.min, 0.01f);
     EXPECT_EQ(o.settings.depthRange.max, 3.f);
-    EXPECT_EQ(o.settings.normalDerivativeTruncation, 0.3f);
     EXPECT_FALSE(o.headless);
     EXPECT_EQ(o.maxFrames, 0u);
     EXPECT_EQ(o.slicesDir, "slices");
@@ -418,15 +417,14 @@ TEST(Options, ParsesOptions)
 {
     const Options o = parseOptions(
         {"--input", "/data/seq", "--filename", "other.txt", "--volume-res", "64", "--volume-size", "2.5",
-         "--depth-truncation", "4", "--normal-deriv-trunc", "0.2", "--tsdf-max-trunc", "0.05", "--tsdf-min-trunc",
-         "0.04", "--tsdf-max-weight", "64", "--tracker", "gt", "--headless", "--max-frames", "5", "--slices-dir", "",
-         "--trajectory", "/out/trajectory.txt", "--opencl-device", "Ryzen"});
+         "--depth-truncation", "4", "--tsdf-max-trunc", "0.05", "--tsdf-min-trunc", "0.04", "--tsdf-max-weight", "64",
+         "--tracker", "gt", "--headless", "--max-frames", "5", "--slices-dir", "", "--trajectory",
+         "/out/trajectory.txt", "--opencl-device", "Ryzen"});
     EXPECT_EQ(o.input, "/data/seq");
     EXPECT_EQ(o.associationFile, "other.txt");
     EXPECT_EQ(o.settings.volume.resolution, 64);
     EXPECT_EQ(o.settings.volume.size, 2.5f);
     EXPECT_EQ(o.settings.depthRange.max, 4.f);
-    EXPECT_EQ(o.settings.normalDerivativeTruncation, 0.2f);
     EXPECT_EQ(o.settings.volume.maxTruncation, 0.05f);
     EXPECT_EQ(o.settings.volume.minTruncation, 0.04f);
     EXPECT_EQ(o.settings.volume.maxWeight, 64.f);
@@ -455,9 +453,8 @@ TEST(Options, HelpListsTheOptions)
     const std::string& help = std::get<HelpRequest>(result).text;
     for (const char* option :
          {"--input", "--filename", "--fx", "--fy", "--cx", "--cy", "--depth-scale", "--tracker", "--use-icp",
-          "--volume-res", "--volume-size", "--depth-min", "--depth-truncation", "--normal-deriv-trunc",
-          "--tsdf-max-trunc", "--tsdf-min-trunc", "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir",
-          "--trajectory", "--opencl-device"})
+          "--volume-res", "--volume-size", "--depth-min", "--depth-truncation", "--tsdf-max-trunc", "--tsdf-min-trunc",
+          "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir", "--trajectory", "--opencl-device"})
         EXPECT_NE(help.find(option), std::string::npos) << option;
 }
 
@@ -476,13 +473,12 @@ TEST(Options, RejectsInvalidValuesNamingTheOption)
     EXPECT_EQ(parseError({"--depth-truncation", "nan"}), "--depth-truncation must be a finite number");
     EXPECT_EQ(parseError({"--depth-truncation", "inf"}), "--depth-truncation must be a finite number");
     EXPECT_EQ(parseError({"--depth-min", "3"}), "--depth-truncation must be larger than --depth-min");
-    EXPECT_EQ(parseError({"--normal-deriv-trunc", "0"}), "--normal-deriv-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-max-trunc", "0"}), "--tsdf-max-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-min-trunc", "0"}), "--tsdf-min-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-max-weight", "0"}), "--tsdf-max-weight must be positive");
     // Positive, but not a value that the reconstruction can use
-    for (const char* option : {"--fx", "--fy", "--depth-scale", "--volume-size", "--normal-deriv-trunc",
-                               "--tsdf-max-trunc", "--tsdf-min-trunc", "--tsdf-max-weight"})
+    for (const char* option : {"--fx", "--fy", "--depth-scale", "--volume-size", "--tsdf-max-trunc",
+                               "--tsdf-min-trunc", "--tsdf-max-weight"})
         EXPECT_EQ(parseError({option, "inf"}), std::string(option) + " must be a finite number");
     for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
              {"--unknown-option"}, {"--tracker", "orb"}, {"--max-frames", "-1"}, {"--volume-res", "many"}})
@@ -496,8 +492,8 @@ TEST(Options, DescribesEveryOption)
     EXPECT_NE(description.find("trajectory: t.txt\n"), std::string::npos) << description;
     for (const char* option :
          {"input", "filename", "fx", "fy", "cx", "cy", "depth-scale", "volume-res", "volume-size", "depth-min",
-          "depth-truncation", "normal-deriv-trunc", "tsdf-max-trunc", "tsdf-min-trunc", "tsdf-max-weight", "headless",
-          "max-frames", "slices-dir", "opencl-device"})
+          "depth-truncation", "tsdf-max-trunc", "tsdf-min-trunc", "tsdf-max-weight", "headless", "max-frames",
+          "slices-dir", "opencl-device"})
         EXPECT_NE(description.find(std::string(option) + ": "), std::string::npos) << option;
 }
 

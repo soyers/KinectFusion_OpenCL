@@ -169,7 +169,7 @@ try {
         if (options.tracker == Tracker::CpuIcp)
             std::cout << "ICP time: " << trackingMilliseconds << "ms" << '\n';
         if (result)
-            std::cout << "Surface measurement time: " << result->timings.surfaceMeasurement << "ms" << '\n'
+            std::cout << "Preprocessing time: " << result->timings.preprocessing << "ms" << '\n'
                       << "TSDF integration time: " << result->timings.integration << "ms" << '\n'
                       << "Raycast time: " << result->timings.raycast << "ms" << '\n';
         std::cout << std::flush;

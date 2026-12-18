@@ -1,6 +1,6 @@
 // Test kernels that evaluate device functions of the reconstruction kernels for
-// test_kernel_helpers.cpp, one input per work-item. Built with common.cl, normal_map.cl and
-// raycast_volume.cl in front.
+// test_kernel_helpers.cpp, one input per work-item. Built with common.cl and raycast_volume.cl in
+// front.
 // Points, directions and pixels are stored as consecutive components (vload3, vstore2).
 
 __kernel void is_valid_depth(__global const float* depths, const float depthMin, const float depthMax,
@@ -8,12 +8,6 @@ __kernel void is_valid_depth(__global const float* depths, const float depthMin,
 {
     const int i = (int)get_global_id(0);
     valid[i] = isValidDepth(depths[i], depthMin, depthMax) ? 1.f : 0.f;
-}
-
-__kernel void truncate_derivative(__global const float* derivatives, const float threshold, __global float* truncated)
-{
-    const int i = (int)get_global_id(0);
-    truncated[i] = truncateDerivative(derivatives[i], threshold);
 }
 
 // Rays as origin and direction; the intersection as (1, tNear, tFar), or 0 if the ray misses the box
