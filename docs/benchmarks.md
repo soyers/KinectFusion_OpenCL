@@ -65,7 +65,7 @@ The output directory of a run contains:
 | File | Content |
 |------|---------|
 | `log.txt` | the complete output of the executable |
-| `trajectory.txt` | the estimated pose `T_volume_camera` of every frame in the TUM format; a frame whose tracking failed keeps the pose of the previous frame |
+| `trajectory.txt` | the estimated pose `T_volume_camera` of every frame in the volume in the TUM format, none for the frames before the volume is placed or in a discarded placement (see the [README](../README.md#run)); a frame whose tracking failed keeps the pose of the previous frame. `tools/compare_benchmark.sh` needs a pose for every frame |
 | `frames.csv` | per frame: tracking success, model agreement (coverage and mean absolute depth difference), the stage timings in ms and the outcome of the tracking by the pipeline (see below) |
 | `summary.txt` | `key value` lines: revision, build type, CPU limits and load, OpenCL platform and device, tracker, parameters, number of frames and of tracking failures, the trajectory metrics and the timing statistics |
 
@@ -79,8 +79,9 @@ must be inliers), the point-to-plane `rmse_m` of the inliers, the `min_eigenvalu
 `constrained_directions` of the normal equations and whether level 0 `converged` before its last
 iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns
 are empty for the frames that the pipeline did not track: with the trackers `cpu` and `gt`, and
-the first frame, which places the volume. A frame that was not fused has no times of the fusion
-(`tsdf_integration_ms`, `raycast_ms`, `model_pyramid_ms`), with every tracker.
+the frames that place the volume or have too few valid depths to place it. A frame that was not
+fused has no times of the fusion (`tsdf_integration_ms`, `raycast_ms`, `model_pyramid_ms`), with
+every tracker.
 
 ## Metrics
 

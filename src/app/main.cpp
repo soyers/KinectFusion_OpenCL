@@ -143,7 +143,8 @@ try {
     if (!options.headless)
         viewer.emplace(intrinsics);
 
-    // Estimated camera pose of every frame, identified by the timestamp of its depth image
+    // The estimated camera poses of the frames in the placed volume, identified by the timestamps of
+    // their depth images
     std::optional<TumTrajectoryWriter> trajectory;
     if (!options.trajectory.empty())
         trajectory.emplace(options.trajectory);
@@ -151,13 +152,13 @@ try {
     gpu::Stopwatch frameTime(queue);
     gpu::Stopwatch cpuIcpTime(queue);
     // The pose of the first camera of the sequence in the volume, for the poses of the trackers outside
-    // the pipeline: empty until the pipeline has placed the volume with the first fused frame (see
-    // Pipeline::processFrame). The pose of the camera of the frame, that of the last fused frame if the
-    // tracking of the frame failed.
-    std::optional<Eigen::Isometry3d> T_volume_camera0;
+    // the pipeline, set by the frame that places the volume (see Pipeline::processFrame). These
+    // trackers give the pose of every frame that the pipeline sees after that frame, which confirms
+    // the placement: the pipeline never discards it. The pose of the camera of the frame, that of the
+    // last fused frame if the tracking of the frame failed.
+    Eigen::Isometry3d T_volume_camera0 = Eigen::Isometry3d::Identity();
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
     HostModel model = emptyModel(intrinsics, modelColors);
-    bool volumePlaced = false;
     std::size_t trackingFailures = 0;
     for (std::size_t index = 0; index < frameCount; ++index) {
         frameTime.start();
@@ -170,6 +171,7 @@ try {
                                      std::to_string(intrinsics.width) + " x " + std::to_string(intrinsics.height) +
                                      ": all frames of a sequence must have the same size");
 
+        const VolumePlacement placementBefore = pipeline.placement();
         // The depth in metres, for the CPU ICP, the model agreement and the viewer
         cv::Mat depth;
         // Empty if the frame was not given to the pipeline because the CPU ICP failed
@@ -181,30 +183,33 @@ try {
             const std::optional<Eigen::Isometry3d> T_camera0_camera =
                 cameraTracker->track(frame, depth, model.colors, model.depth);
             cpuIcpMilliseconds = cpuIcpTime.elapsedMilliseconds();
-            if (T_camera0_camera && T_volume_camera0) {
-                result = pipeline.processFrame(frame.view(), compose(*T_volume_camera0, *T_camera0_camera));
+            if (T_camera0_camera && placementBefore != VolumePlacement::None) {
+                result = pipeline.processFrame(frame.view(), compose(T_volume_camera0, *T_camera0_camera));
             } else if (T_camera0_camera) {
                 // Until a frame places the volume, the pipeline places it. The first camera is where the
                 // pose of the frame puts it; the first frame is the first camera, without the rounding
-                // of compose.
+                // of compose. A later frame reaches this only with the ground truth: the CPU ICP has no
+                // model to track a frame against before the volume is placed.
                 result = pipeline.processFrame(frame.view());
                 if (result->fused)
                     T_volume_camera0 = index == 0 ? result->T_volume_camera
                                                   : compose(result->T_volume_camera, T_camera0_camera->inverse());
             }
         } else {
-            // The first frame with enough valid depths places the volume, the others are tracked
+            // Until the volume is placed, a frame with enough valid depths places it, the others are
+            // tracked
             result = pipeline.processFrame(frame.view());
             depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
         }
 
         // A frame whose tracking failed is not fused: at a wrong pose it would corrupt the model. The
         // pose and the model of the last fused frame stay, the model is still valid for tracking the
-        // next frame. The pipeline returns the held pose; a frame that it did not see keeps the pose.
+        // next frame, unless the pipeline discarded a provisional placement. The pipeline returns the
+        // held pose; a frame that it did not see keeps the pose.
         if (result)
             T_volume_camera = result->T_volume_camera;
         const bool fused = result && result->fused;
-        volumePlaced = volumePlaced || fused;
+        const VolumePlacement placement = pipeline.placement();
         if (fused) {
             model = download(queue, pipeline.model(), intrinsics, modelColors);
             printModelAgreement(depth, model.depth);
@@ -213,13 +218,17 @@ try {
             std::cout << "Model agreement: skipped (tracking failed)" << std::endl;
         }
         if (trajectory)
-            trajectory->write(frame.depthTimestamp, T_volume_camera);
+            trajectory->write(frame.depthTimestamp, T_volume_camera, placement);
 
-        // The pipeline predicts the model once the volume is placed
-        if (viewer && volumePlaced)
+        // The pipeline predicts the model while the volume is placed
+        if (viewer && placement != VolumePlacement::None)
             viewer->show(queue, pipeline, depth, model.depth);
 
         std::cout << "Frame: " << index << (fused ? " integrated" : " not integrated (tracking failed)") << '\n';
+        if (placementBefore == VolumePlacement::Provisional && placement == VolumePlacement::None)
+            std::cout << "Volume placement discarded: the frame, which has enough valid depths to place the volume, "
+                         "was not tracked in the volume that an earlier frame placed; the next frame with enough "
+                         "valid depths places it again\n";
         if (result && result->icp)
             printTracking(result->status, *result->icp);
         std::cout << "Frame time: " << frameTime.elapsedMilliseconds() << "ms" << '\n';

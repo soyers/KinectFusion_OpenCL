@@ -335,6 +335,18 @@ TEST(TsdfVolume, StartsUnobserved)
     EXPECT_TRUE(std::ranges::all_of(colors, [](float c) { return c == 0.f; }));
 }
 
+TEST(TsdfVolume, ClearMakesEveryVoxelUnobservedAgain)
+{
+    TsdfVolume volume = makeTsdfVolume({32, 2.f, 0.1f, 0.1f, 128.f});
+    PlaneSetup(0.5f).integrate(volume);
+    ASSERT_TRUE(std::ranges::any_of(downloaded(volume.weights()), [](float w) { return w > 0.f; }));
+
+    volume.clear();
+    EXPECT_TRUE(std::ranges::all_of(downloaded(volume.values()), [](float v) { return std::isnan(v); }));
+    EXPECT_TRUE(std::ranges::all_of(downloaded(volume.weights()), [](float w) { return w == 0.f; }));
+    EXPECT_TRUE(std::ranges::all_of(downloaded(volume.colors()), [](float c) { return c == 0.f; }));
+}
+
 TEST(TsdfVolume, IntegrationOfPlaneMatchesDefinition)
 {
     const int res = 32;

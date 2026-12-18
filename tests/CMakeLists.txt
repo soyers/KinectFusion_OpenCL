@@ -113,6 +113,11 @@ add_test(NAME e2e.generate_millimetre_dataset
          COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_millimetres 6 --depth-scale 1000)
 set_tests_properties(e2e.generate_millimetre_dataset PROPERTIES
     FIXTURES_SETUP synthetic_tum_millimetres TIMEOUT ${longTimeout} LABELS e2e)
+add_test(NAME e2e.generate_sparse_start_dataset
+         COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_sparse_start 6 --empty-frame 0
+                 --sparse-frame 1)
+set_tests_properties(e2e.generate_sparse_start_dataset PROPERTIES
+    FIXTURES_SETUP synthetic_tum_sparse_start TIMEOUT ${longTimeout} LABELS e2e)
 
 add_test(NAME e2e.help COMMAND kinect_fusion --help)
 set_tests_properties(e2e.help PROPERTIES
@@ -141,12 +146,15 @@ set_tests_properties(e2e.unknown_device_fails PROPERTIES
 #   add_e2e_test(<name> DATASET <dataset> TRACKER gt|cpu|opencl MAX_ATE <ATE RMSE limit in m>
 #                MAX_RPE_TRANSLATION <RPE (1 frame) translation RMSE limit in m>
 #                MAX_RPE_ROTATION <RPE (1 frame) rotation RMSE limit in degrees>
-#                [TRACKING_FAILURES <frames whose tracking must fail>...] [OPTIONS <options>...] [GOLDEN])
+#                [TRACKING_FAILURES <frames whose tracking must fail>...]
+#                [DISCARDED_PLACEMENTS <frames after which the placement of the volume is discarded>...]
+#                [FIRST_POSE <the first frame in the trajectory>] [OPTIONS <options>...] [GOLDEN])
 # OPTIONS are passed to the executable in addition to those of run_e2e.cmake. GOLDEN compares the
 # outputs with the golden outputs in golden/<name>.
 function(add_e2e_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "GOLDEN" "DATASET;TRACKER;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION"
-                          "TRACKING_FAILURES;OPTIONS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "GOLDEN"
+                          "DATASET;TRACKER;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION;FIRST_POSE"
+                          "TRACKING_FAILURES;DISCARDED_PLACEMENTS;OPTIONS")
     set(golden "")
     if(arg_GOLDEN)
         set(golden -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden> -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden/${name})
@@ -166,6 +174,8 @@ function(add_e2e_test name)
             -DMAX_RPE_TRANSLATION=${arg_MAX_RPE_TRANSLATION}
             -DMAX_RPE_ROTATION=${arg_MAX_RPE_ROTATION}
             "-DTRACKING_FAILURES=${arg_TRACKING_FAILURES}"
+            "-DDISCARDED_PLACEMENTS=${arg_DISCARDED_PLACEMENTS}"
+            "-DFIRST_POSE=${arg_FIRST_POSE}"
             "-DOPTIONS=${arg_OPTIONS}"
             ${golden}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
@@ -204,6 +214,19 @@ add_e2e_test(opencl_tracking_failure DATASET synthetic_tum_untrackable TRACKER o
              GOLDEN)
 add_e2e_test(opencl_depth_scale DATASET synthetic_tum_millimetres TRACKER opencl ${openclLimits}
              OPTIONS --depth-scale 1000)
+
+# A sequence that starts with an empty frame and a frame whose valid depths fill only 4% of the
+# image. Frame 1 places the volume (see Pipeline::processFrame). With the ground truth, the poses of
+# the later frames are given in that volume, which confirms the placement, and the trajectory starts
+# with frame 1. The ICP of the pipeline cannot track the complete frame 2 against the model predicted
+# from frame 1 (Implausible on PoCL with 4763 inliers among 302764 valid points, a sixth of the
+# inlier ratio of 0.1 that it needs). Frame 2 has enough valid depths to place the volume itself, so
+# its failure discards the placement; frame 3 places the volume again and frame 4 confirms it, and the
+# trajectory starts with frame 3.
+add_e2e_test(groundtruth_sparse_start DATASET synthetic_tum_sparse_start TRACKER gt
+             MAX_ATE 1e-9 MAX_RPE_TRANSLATION 1e-9 MAX_RPE_ROTATION 1e-7 TRACKING_FAILURES 0 FIRST_POSE 1)
+add_e2e_test(opencl_sparse_start DATASET synthetic_tum_sparse_start TRACKER opencl ${openclLimits}
+             TRACKING_FAILURES 0 2 DISCARDED_PLACEMENTS 2 FIRST_POSE 3)
 
 # The pipeline is set up for the image size of the first frame. A frame of another size stops the
 # run with every tracker; the ICPs must not count it as a tracking failure.

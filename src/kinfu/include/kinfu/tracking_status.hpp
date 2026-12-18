@@ -5,13 +5,14 @@
 namespace kinfu {
 
 // The outcome of tracking the camera of a frame. Unless it is Ok, the frame is not fused, and the pose
-// and the model prediction of the previous frame stay.
+// and the model prediction of the last fused frame stay, or the provisional placement of the volume
+// is discarded (see Pipeline::processFrame).
 enum class TrackingStatus {
     // The motion passed the checks of the solver and the plausibility gate. It is not verified: a
     // motion beyond the reach of the initial guess can be Ok with a wrong pose.
     Ok,
-    // Too few pixels could be associated with the model, or the first frame has too few valid depths
-    // to place the volume (see Pipeline::processFrame)
+    // Too few pixels could be associated with the model, or a frame has too few valid depths to place
+    // the volume (see Pipeline::processFrame)
     NotEnoughCorrespondences,
     Implausible,              // the motion or the share of associated pixels is implausible
     Diverged                  // the solution is not finite

@@ -18,6 +18,7 @@
 #include "kinfu/tracking_status.hpp"
 #include "kinfu/tsdf_volume.hpp"
 #include "kinfu/vertex_normal_pyramid.hpp"
+#include "kinfu/volume_placement.hpp"
 
 namespace kinfu {
 
@@ -31,11 +32,11 @@ struct StageTimings {
     double modelPyramid = 0.; // levels 1.. of the vertex and normal pyramid of the model
 };
 
-// fused == (status == Ok), and icp is set exactly when the pipeline tracked the frame: a first frame
-// that does not place the volume (see Pipeline::processFrame) is NotEnoughCorrespondences without it.
+// fused == (status == Ok), and icp is set exactly when the pipeline tracked the frame: a frame that
+// does not place the volume (see Pipeline::processFrame) is NotEnoughCorrespondences without it.
 struct FrameResult {
     // The pose of the camera of the frame, that of the last fused frame if the tracking failed, the
-    // identity before the volume is placed
+    // identity if no volume is placed after the frame (Pipeline::placement() is None)
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
     bool fused = false; // whether the frame was integrated into the volume
     // Of the tracking of the camera, Ok for a fused frame that the pipeline did not track
@@ -93,18 +94,42 @@ public:
     // surface from it (model()).
     //
     // The pose is T_volume_camera_override if it is given, which must be a finite rigid
-    // transformation (see isRigid in pose.hpp). Without it, the first frame places the volume: its
-    // camera is oriented like the volume, which is centred on the centroid of the points that the
-    // valid depths of the frame measure. A frame with fewer valid depths than the ICP needs on level
-    // 0 (see requiredInliers in icp_solver.hpp), too few to track a frame against the model predicted
-    // from it, does not place the volume: it is not fused, its status is NotEnoughCorrespondences,
-    // and the next frame without a pose tries again. Every later frame is tracked: the ICP (see Icp)
-    // estimates the motion of its camera from the camera of the model prediction, starting from no
-    // motion or, with Settings::constantVelocity, from the motion of the frame before if that frame
-    // was tracked. If the tracking fails (status not Ok), the frame is not fused: the pose and the
-    // model prediction of the last fused frame stay, and the tracking of the next frame starts from
-    // no motion. A rejected frame (std::invalid_argument, for an invalid pose or a frame of another
-    // size) changes nothing.
+    // transformation (see isRigid in pose.hpp). A frame fused at a given pose confirms the placement
+    // of the volume (placement()): the caller chose the frame of the volume.
+    //
+    // Without a given pose, a frame places the volume if none is placed: its camera is oriented like
+    // the volume, which is centred on the centroid of the points that the valid depths of the frame
+    // measure. A frame with fewer valid depths than the ICP needs inliers on level 0 (see
+    // requiredInliers in icp_solver.hpp) does not place the volume: it is not fused, its status is
+    // NotEnoughCorrespondences, and the next frame without a pose tries again. That threshold is
+    // necessary for tracking the next frame against the model predicted from the frame, but not
+    // sufficient: the next frame needs inliers on the coarser levels as well, and at least
+    // IcpSolverSettings::minInlierRatio of its own valid points, which a frame that measures much
+    // more than the placing frame does not reach. So the placement is provisional until a later
+    // frame is fused into the volume, tracked or at a given pose, which confirms it.
+    //
+    // If the tracking of a frame fails while the placement is provisional, the frame is not fused, and
+    // - the placement is discarded if the frame has enough valid depths to place the volume, whatever
+    //   the cause of the failure (a placing frame that measured too little, a motion that the ICP does
+    //   not follow): the volume is cleared and the model prediction forgotten, and the pose of the
+    //   frame is the identity. The volume is then placed as before the first frame, by the next frame
+    //   that has a given pose or, without one, enough valid depths. The failing frame does not place
+    //   the volume itself, so that a frame whose tracking fails is never fused. Where every frame has
+    //   enough valid depths to place the volume but none can be tracked in the volume that the frame
+    //   before it placed, placements and discards alternate frame by frame to the end of the sequence.
+    // - the placement stays if the frame has fewer valid depths (a dropout): it could not be tracked in
+    //   any volume, so its failure says nothing about the placement. The pose and the model
+    //   prediction of the frame that placed the volume stay, and the next frame is tracked against
+    //   that prediction.
+    //
+    // Every other frame without a pose is tracked: the ICP (see Icp) estimates the motion of its
+    // camera from the camera of the model prediction, starting from no motion or, with
+    // Settings::constantVelocity, from the motion of the frame before if that frame was tracked. If
+    // the tracking of a frame fails (status not Ok) and the placement is not discarded, the frame is
+    // not fused: the pose and the model prediction of the last fused frame stay. After a failure the
+    // tracking of the next frame starts from no motion. A rejected frame (std::invalid_argument, for
+    // an invalid pose or a frame of another size) changes nothing. After a gpu::Error the state of the
+    // pipeline is unspecified: it must be rebuilt.
     [[nodiscard]] FrameResult processFrame(const DepthFrameView& frame,
                                            const std::optional<Eigen::Isometry3d>& T_volume_camera_override = {});
 
@@ -113,9 +138,12 @@ public:
     // bilateral filter (see Preprocessing). Undefined before the first frame.
     [[nodiscard]] SurfaceMaps measurement() const;
     // The surface predicted from the volume at the pose of the last fused frame, which the next frame
-    // is tracked against. Undefined before the first fused frame.
+    // is tracked against. Undefined while no volume is placed.
     [[nodiscard]] SurfaceMaps model() const;
     [[nodiscard]] const TsdfVolume& volume() const { return volume_; }
+    // Whether the volume is placed, after the last frame (see processFrame). The poses of the frames
+    // of a discarded placement are in a volume frame of their own.
+    [[nodiscard]] VolumePlacement placement() const { return placement_; }
 
 private:
     // The pose of the camera of the measured frame that places the volume as described at processFrame,
@@ -133,10 +161,11 @@ private:
     VertexNormalPyramid model_; // of the model prediction, with the maps of raycaster_ as level 0
     gpu::Stopwatch stopwatch_;
     bool constantVelocity_;
-    double minValidDepths_; // of the frame that places the volume, see processFrame
-    // The pose of the last fused frame, which the model is predicted from, empty before the first fused
-    // frame
-    std::optional<Eigen::Isometry3d> T_volume_model_;
+    double minValidDepths_; // that a frame needs to place the volume, see processFrame
+    VolumePlacement placement_ = VolumePlacement::None;
+    // The pose of the last fused frame, which the model is predicted from; the identity while no
+    // volume is placed
+    Eigen::Isometry3d T_volume_model_ = Eigen::Isometry3d::Identity();
     // The start of the tracking of the next frame, see processFrame
     Eigen::Isometry3d initialGuess_ = Eigen::Isometry3d::Identity();
 };

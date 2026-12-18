@@ -1,6 +1,11 @@
 # Runs kinect_fusion on a dataset and checks
 # - that tracking fails exactly for the frames in TRACKING_FAILURES (default: none), and that
-#   these frames keep the pose of the previous frame and are not fused, with no times of the fusion,
+#   these frames are not fused, with no times of the fusion, and keep the pose of the previous frame
+#   if they have one,
+# - that the placement of the volume is discarded exactly after the frames in DISCARDED_PLACEMENTS
+#   (default: none),
+# - that the trajectory has the poses of the frames from FIRST_POSE (default: 0) on, the frames in
+#   the volume that stays placed (see Pipeline::processFrame),
 # - the reported model quality of the last frame,
 # - the absolute trajectory error (ATE RMSE in m) and the relative pose error over one frame (RPE
 #   translation RMSE in m and rotation RMSE in degrees) of the tracked frames against the
@@ -10,6 +15,7 @@
 #   cmake -DEXE=... -DEVALUATE=<kinfu_evaluate_trajectory> -DDATASET=... -DTRACKER=gt|cpu|opencl
 #         -DVOLUME_RES=... -DVOLUME_SIZE=... -DOUTPUT_DIR=... -DMIN_COVERAGE=... -DMAX_DEPTH_DIFF=...
 #         -DMAX_ATE=... -DMAX_RPE_TRANSLATION=... -DMAX_RPE_ROTATION=... [-DTRACKING_FAILURES=<frame>;...]
+#         [-DDISCARDED_PLACEMENTS=<frame>;...] [-DFIRST_POSE=<frame>]
 #         [-DOPTIONS=<further options of kinect_fusion>;...] [-DCOMPARE_GOLDEN=<compare_golden> -DGOLDEN_DIR=...]
 #         -P run_e2e.cmake
 foreach(var EXE EVALUATE DATASET TRACKER VOLUME_RES VOLUME_SIZE OUTPUT_DIR MIN_COVERAGE MAX_DEPTH_DIFF MAX_ATE
@@ -18,6 +24,9 @@ foreach(var EXE EVALUATE DATASET TRACKER VOLUME_RES VOLUME_SIZE OUTPUT_DIR MIN_C
         message(FATAL_ERROR "${var} is not set")
     endif()
 endforeach()
+if(NOT DEFINED FIRST_POSE OR FIRST_POSE STREQUAL "")
+    set(FIRST_POSE 0)
+endif()
 
 file(REMOVE_RECURSE ${OUTPUT_DIR})
 file(MAKE_DIRECTORY ${OUTPUT_DIR})
@@ -64,28 +73,67 @@ if(NOT output MATCHES "Tracking failures: ${failureCount} of ${count} frames")
     message(FATAL_ERROR "The number of tracking failures was not reported correctly")
 endif()
 
-file(STRINGS ${trajectory} poses REGEX "^[^#]")
-list(LENGTH poses poseCount)
-if(NOT poseCount EQUAL count)
-    message(FATAL_ERROR "Expected a pose for each of the ${count} frames, the trajectory has ${poseCount}")
+# The frames after which the placement of the volume was discarded, reported right after their
+# "Frame:" line
+string(REGEX MATCHALL "Frame: [0-9]+ [^\n]*\nVolume placement discarded" discardLines "${output}")
+set(discards "")
+foreach(line IN LISTS discardLines)
+    string(REGEX REPLACE "Frame: ([0-9]+) .*" "\\1" frame "${line}")
+    list(APPEND discards ${frame})
+endforeach()
+string(REGEX MATCHALL "Volume placement discarded" allDiscards "${output}")
+list(LENGTH discards discardCount)
+list(LENGTH allDiscards allDiscardCount)
+if(NOT "${discards}" STREQUAL "${DISCARDED_PLACEMENTS}" OR NOT discardCount EQUAL allDiscardCount)
+    message(FATAL_ERROR "The placement of the volume was discarded after the frames [${discards}] "
+                        "(${allDiscardCount} reports), expected [${DISCARDED_PLACEMENTS}]")
 endif()
 
+# A pose for each frame from FIRST_POSE on, in the order of the frames: the timestamps are those of
+# the ground truth, which has a line for every frame
+file(STRINGS ${trajectory} poses REGEX "^[^#]")
+list(LENGTH poses poseCount)
+math(EXPR expectedPoseCount "${count} - ${FIRST_POSE}")
+if(NOT poseCount EQUAL expectedPoseCount)
+    message(FATAL_ERROR "Expected a pose for each of the ${expectedPoseCount} frames from frame ${FIRST_POSE} on, "
+                        "the trajectory has ${poseCount}")
+endif()
+file(STRINGS ${DATASET}/groundtruth.txt truth REGEX "^[^#]")
+set(frame ${FIRST_POSE})
+foreach(pose IN LISTS poses)
+    list(GET truth ${frame} truthPose)
+    string(REGEX MATCH "^[^ ]+" timestamp "${pose}")
+    string(REGEX MATCH "^[^ ]+" truthTimestamp "${truthPose}")
+    if(NOT timestamp STREQUAL truthTimestamp)
+        message(FATAL_ERROR "The pose of frame ${frame} has the timestamp ${timestamp}, expected ${truthTimestamp}")
+    endif()
+    math(EXPR frame "${frame} + 1")
+endforeach()
+
+set(failuresWithAPose "")
 foreach(frame IN LISTS failures)
     list(GET agreement ${frame} line)
     if(NOT line STREQUAL "Model agreement: skipped (tracking failed)")
         message(FATAL_ERROR "Frame ${frame} was not tracked, but its model agreement is reported: ${line}")
     endif()
-    # The frame keeps the pose of the previous frame, compared without the timestamps
-    math(EXPR previous "${frame} - 1")
-    list(GET poses ${previous} previousPose)
-    list(GET poses ${frame} heldPose)
-    string(REGEX REPLACE "^[^ ]+ " "" previousPose "${previousPose}")
-    string(REGEX REPLACE "^[^ ]+ " "" heldPose "${heldPose}")
-    if(NOT heldPose STREQUAL previousPose)
-        message(FATAL_ERROR "Frame ${frame} was not tracked, but its pose differs from the one of the previous frame")
+    # A frame with a pose keeps the pose of the previous frame, compared without the timestamps
+    if(NOT frame LESS FIRST_POSE)
+        if(frame EQUAL FIRST_POSE)
+            message(FATAL_ERROR "Frame ${frame} was not tracked, but it has the first pose of the trajectory")
+        endif()
+        math(EXPR poseIndex "${frame} - ${FIRST_POSE}")
+        math(EXPR previous "${poseIndex} - 1")
+        list(GET poses ${previous} previousPose)
+        list(GET poses ${poseIndex} heldPose)
+        string(REGEX REPLACE "^[^ ]+ " "" previousPose "${previousPose}")
+        string(REGEX REPLACE "^[^ ]+ " "" heldPose "${heldPose}")
+        if(NOT heldPose STREQUAL previousPose)
+            message(FATAL_ERROR "Frame ${frame} was not tracked, but its pose differs from the one of the previous frame")
+        endif()
+        list(APPEND failuresWithAPose ${poseIndex})
     endif()
     # The lines of the frame follow its "Frame:" line up to the model agreement of the next frame
-    set(otherLines "(ICP[^\n]*\n|Frame time[^\n]*\n|Preprocessing time[^\n]*\n)*")
+    set(otherLines "(Volume placement discarded[^\n]*\n|ICP[^\n]*\n|Frame time[^\n]*\n|Preprocessing time[^\n]*\n)*")
     if(output MATCHES "Frame: ${frame} not integrated[^\n]*\n${otherLines}(TSDF integration|Raycast|Model pyramid) time")
         message(FATAL_ERROR "Frame ${frame} was not fused, but times of its fusion are reported")
     endif()
@@ -109,8 +157,8 @@ endif()
 # The held poses of the frames whose tracking failed are known to be wrong, the ATE is
 # evaluated for the tracked frames only
 set(trackedPoses ${poses})
-if(failures)
-    list(REMOVE_AT trackedPoses ${failures})
+if(failuresWithAPose)
+    list(REMOVE_AT trackedPoses ${failuresWithAPose})
 endif()
 list(JOIN trackedPoses "\n" content)
 set(trackedTrajectory ${OUTPUT_DIR}/tracked_trajectory.txt)
@@ -126,7 +174,8 @@ message("${evaluation}${errors}")
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "The evaluation of ${trackedTrajectory} failed")
 endif()
-math(EXPR expectedCount "${count} - ${failureCount}")
+list(LENGTH failuresWithAPose heldCount)
+math(EXPR expectedCount "${poseCount} - ${heldCount}")
 string(REGEX MATCH "poses.estimated ([0-9]+)\nposes.associated ([0-9]+)" match "${evaluation}")
 if(NOT CMAKE_MATCH_1 EQUAL expectedCount OR NOT CMAKE_MATCH_2 EQUAL expectedCount)
     message(FATAL_ERROR "Expected a pose with ground truth for each of the ${expectedCount} tracked frames, "

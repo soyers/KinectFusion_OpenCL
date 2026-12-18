@@ -313,8 +313,8 @@ TEST(TumTrajectoryWriter, WritesPosesThatAreReadBackExactly)
     second.translation() << -1.25, 1.0 / 3.0, 2.5;
 
     TumTrajectoryWriter writer(path);
-    writer.write("1305031102.175304", first);
-    writer.write("1305031102.211214", second);
+    writer.write("1305031102.175304", first, VolumePlacement::Confirmed);
+    writer.write("1305031102.211214", second, VolumePlacement::Confirmed);
     writer.close();
 
     const std::vector<trajectory_evaluation::StampedPose> poses = trajectory_evaluation::readTrajectory(path.string());
@@ -327,6 +327,38 @@ TEST(TumTrajectoryWriter, WritesPosesThatAreReadBackExactly)
     EXPECT_EQ(poses[1].pose.translation(), second.translation());
     // Through a quaternion
     EXPECT_LT((poses[1].pose.linear() - second.linear()).cwiseAbs().maxCoeff(), 1e-15);
+}
+
+// The lines of the frames in a provisional placement are held until it is confirmed or the sequence
+// ends, and dropped if it is discarded; a frame after which no volume is placed has no line
+TEST(TumTrajectoryWriter, WritesThePosesOfTheFramesInAPlacedVolume)
+{
+    using enum VolumePlacement;
+    // The frames that have a line in the trajectory of a sequence whose frame i is followed by
+    // placements[i]; the pose of frame i is a translation by i along x, its timestamp i
+    const auto framesWithALine = [](const std::vector<VolumePlacement>& placements) {
+        const fs::path path = fs::temp_directory_path() / ("kinfu_placements_" + std::to_string(::getpid()) + ".txt");
+        TumTrajectoryWriter writer(path);
+        for (std::size_t frame = 0; frame < placements.size(); ++frame) {
+            const Eigen::Isometry3d pose(Eigen::Translation3d(static_cast<double>(frame), 0., 0.));
+            writer.write(std::to_string(frame), pose, placements[frame]);
+        }
+        writer.close();
+        std::vector<double> frames;
+        for (const trajectory_evaluation::StampedPose& pose : trajectory_evaluation::readTrajectory(path.string())) {
+            EXPECT_EQ(pose.pose.translation().x(), pose.timestamp);
+            frames.push_back(pose.timestamp);
+        }
+        fs::remove(path);
+        return frames;
+    };
+    // Frame 1 places the volume, frame 2 discards the placement, frame 3 places it again and frame 4
+    // confirms it
+    EXPECT_EQ(framesWithALine({None, Provisional, None, Provisional, Confirmed, Confirmed}),
+              (std::vector<double>{3., 4., 5.}));
+    // A provisional placement until the end
+    EXPECT_EQ(framesWithALine({None, Provisional, Provisional}), (std::vector<double>{1., 2.}));
+    EXPECT_EQ(framesWithALine({None, None}), std::vector<double>{});
 }
 
 TEST(TumTrajectoryWriter, FailsIfTheFileCannotBeCreated)

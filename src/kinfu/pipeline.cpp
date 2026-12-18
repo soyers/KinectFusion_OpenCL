@@ -98,19 +98,22 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
 
     Eigen::Isometry3d T_volume_camera;
     std::optional<IcpStatistics> icpStatistics;
+    // Of the volume once the frame is fused
+    VolumePlacement fusedPlacement = VolumePlacement::Confirmed;
     if (T_volume_camera_override) {
         T_volume_camera = *T_volume_camera_override;
         // The motion of the camera since the frame before is not measured
         initialGuess_ = Eigen::Isometry3d::Identity();
-    } else if (!T_volume_model_) {
-        const std::optional<Eigen::Isometry3d> placement = poseCentringTheVolume();
-        if (!placement)
+    } else if (placement_ == VolumePlacement::None) {
+        const std::optional<Eigen::Isometry3d> placed = poseCentringTheVolume();
+        if (!placed)
             return {.T_volume_camera = Eigen::Isometry3d::Identity(),
                     .fused = false,
                     .status = TrackingStatus::NotEnoughCorrespondences,
                     .icp = std::nullopt,
                     .timings = timings};
-        T_volume_camera = *placement;
+        T_volume_camera = *placed;
+        fusedPlacement = VolumePlacement::Provisional;
     } else {
         stopwatch_.start();
         const IcpResult tracked = icp_.track(current_, model_, initialGuess_);
@@ -118,14 +121,24 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
         if (tracked.status != TrackingStatus::Ok) {
             // The motion of the camera in this frame is unknown
             initialGuess_ = Eigen::Isometry3d::Identity();
-            return {.T_volume_camera = *T_volume_model_,
+            // A provisional placement is discarded if the failing frame has enough valid depths to place
+            // the volume itself: the frame that placed it may have measured too little for any frame to
+            // be tracked in it (see processFrame). The volume is placed again like before the first
+            // frame. A frame with fewer valid depths could not be tracked in any volume, so its failure
+            // says nothing about the placement, which stays.
+            if (placement_ == VolumePlacement::Provisional && poseCentringTheVolume().has_value()) {
+                volume_.clear();
+                T_volume_model_ = Eigen::Isometry3d::Identity();
+                placement_ = VolumePlacement::None;
+            }
+            return {.T_volume_camera = T_volume_model_,
                     .fused = false,
                     .status = tracked.status,
                     .icp = tracked.statistics,
                     .timings = timings};
         }
         // Rigid: the ICP keeps the motion rigid, and compose re-orthonormalizes the product
-        T_volume_camera = compose(*T_volume_model_, tracked.T_prev_camera);
+        T_volume_camera = compose(T_volume_model_, tracked.T_prev_camera);
         if (constantVelocity_)
             initialGuess_ = tracked.T_prev_camera;
         icpStatistics = tracked.statistics;
@@ -139,6 +152,7 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
     raycaster_.raycast(volume_, T_volume_camera);
     timings.raycast = stopwatch_.elapsedMilliseconds();
     T_volume_model_ = T_volume_camera;
+    placement_ = fusedPlacement;
 
     stopwatch_.start();
     preprocessing_.computeModel(model_);
@@ -163,8 +177,8 @@ SurfaceMaps Pipeline::model() const
 std::optional<Eigen::Isometry3d> Pipeline::poseCentringTheVolume() const
 {
     // From the depth that is fused, so that the placement does not depend on how the vertex maps are
-    // computed. Only the frames until the volume is placed are downloaded for it, so their points are
-    // back-projected on the host.
+    // computed. Only the frames until the volume is placed, and the frames that fail while the placement
+    // is provisional, are downloaded for it, so their points are back-projected on the host.
     const ValidPoints points = validPointsOf(gpu::download<float>(queue_, input_.depth()), intrinsics_);
     if (static_cast<double>(points.count) < minValidDepths_)
         return std::nullopt;
