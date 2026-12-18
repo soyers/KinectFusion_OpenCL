@@ -87,8 +87,9 @@ protected:
     }
 
     // Tracks all motions from the identity and expects them to be recovered within the bounds.
-    // Gauss-Newton converges quickly on these scenes (measured: at most 4 of the 10 iterations on
-    // level 0), so level 0 must end early by the update criterion.
+    // Gauss-Newton converges quickly on these scenes (measured: at most 3 of the 10 iterations on
+    // level 0), so level 0 must end early by the update criterion; the test asserts only that it
+    // ends before its last iteration.
     void expectRecovery(const synthetic::Scene& scene, std::optional<std::uint32_t> noiseSeed, double maxTranslation,
                         double maxRotationDeg)
     {

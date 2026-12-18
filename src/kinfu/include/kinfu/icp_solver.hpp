@@ -36,6 +36,7 @@ struct IcpSystem {
 struct IcpStep {
     TrackingStatus status;
     Vector6d x;                // (omega, tau); zero unless status is Ok
+    double displacement;       // |S x| [m], see IcpSolver; zero unless status is Ok
     int constrainedDirections; // eigen-directions of the scaled system that were updated
     double minEigenvalueRatio; // lambda_min / lambda_max of the scaled system
 };

@@ -426,6 +426,11 @@ TEST(Icp, ChecksItsArguments)
     IcpSettings obtuseAngle;
     obtuseAngle.maxAngleDeg = 91.f;
     EXPECT_THROW(static_cast<void>(makeIcp(env.icp, intrinsics, obtuseAngle)), std::invalid_argument);
+    for (const double update : {-1e-5, std::numeric_limits<double>::infinity(), std::nan("")}) {
+        IcpSettings invalidUpdate;
+        invalidUpdate.minUpdate = update;
+        EXPECT_THROW(static_cast<void>(makeIcp(env.icp, intrinsics, invalidUpdate)), std::invalid_argument) << update;
+    }
 
     // The rules of the solver, NaN included
     const auto expectRejected = [&](const char* name, const auto& change) {

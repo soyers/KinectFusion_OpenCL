@@ -39,9 +39,12 @@ struct IcpSettings {
     std::array<int, kPyramidLevels> iterations{10, 5, 4};
     float maxDistance = 0.10f; // correspondences farther apart are rejected [m]
     float maxAngleDeg = 20.f;  // correspondences whose normals differ more are rejected
-    // A level ends early once an update is smaller than both.
-    double minRotationUpdate = 1e-6;    // [rad]
-    double minTranslationUpdate = 1e-6; // [m]
+    // A level ends early once an update moves the scene by less than minUpdate, that is once the
+    // displacement |S x| of the update at the mean inlier depth (see IcpSolver) is smaller. On
+    // real sequences the updates do not vanish, because the correspondences change between
+    // iterations; below 1e-5 m, further iterations no longer change the tracked trajectory
+    // measurably (fr1/xyz and fr1/desk).
+    double minUpdate = 1e-5; // [m], non-negative and finite
     IcpSolverSettings solver{};
 };
 
