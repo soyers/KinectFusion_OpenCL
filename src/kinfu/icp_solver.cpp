@@ -37,7 +37,7 @@ IcpSolver::IcpSolver(const IcpSolverSettings& settings) : settings_(settings) {}
 
 IcpStep IcpSolver::solve(const IcpSystem& system, std::int64_t pixels) const
 {
-    IcpStep step{TrackingStatus::Ok, Vector6d::Zero(), 0, 0.};
+    IcpStep step{TrackingStatus::Ok, Vector6d::Zero(), 0., 0, 0.};
     if (!(system.inliers >= requiredInliers(settings_, pixels))) {
         step.status = TrackingStatus::NotEnoughCorrespondences;
         return step;
@@ -78,6 +78,7 @@ IcpStep IcpSolver::solve(const IcpSystem& system, std::int64_t pixels) const
         return step;
     }
     step.x = x;
+    step.displacement = y.norm();
     return step;
 }
 

@@ -53,6 +53,10 @@ TEST(IcpSolver, SolvesTheFullSystemWhenEveryDirectionIsConstrained)
     EXPECT_EQ(step.constrainedDirections, 6);
     const Vector6d expected = system.A.ldlt().solve(system.b);
     EXPECT_LT((step.x - expected).norm(), 1e-12 * expected.norm());
+    // The displacement of the step at the mean inlier depth L: |(L omega, tau)|
+    Vector6d scaled = step.x;
+    scaled.head<3>() *= system.depthSum / system.inliers;
+    EXPECT_NEAR(step.displacement, scaled.norm(), 1e-12 * scaled.norm());
 }
 
 // The scaled eigenvalue ratio is a property of the scene's shape, not of its size: scaling all
@@ -202,6 +206,7 @@ TEST(IcpSolver, NeedsEnoughInliers)
         EXPECT_EQ(step.status, status) << inliers << " inliers of " << pixels << " pixels";
         if (status != TrackingStatus::Ok) {
             EXPECT_EQ(step.x, Vector6d::Zero());
+            EXPECT_EQ(step.displacement, 0.);
         }
     }
 }
@@ -243,6 +248,14 @@ TEST(TrackingStatus, IsNamedAsInTheCode)
     EXPECT_EQ(nameOf(TrackingStatus::NotEnoughCorrespondences), "NotEnoughCorrespondences");
     EXPECT_EQ(nameOf(TrackingStatus::Implausible), "Implausible");
     EXPECT_EQ(nameOf(TrackingStatus::Diverged), "Diverged");
+}
+
+// The update that ends a level was decided on fr1/xyz and fr1/desk (see IcpSettings::minUpdate). On
+// the synthetic scenes of the tests the levels end almost as early with 1e-6 m, so no other test
+// notices a change of it, which has to be measured on the real frame sets again.
+TEST(IcpSettings, EndALevelAtTheUpdateDecidedOnRealData)
+{
+    EXPECT_EQ(IcpSettings{}.minUpdate, 1e-5);
 }
 
 } // namespace

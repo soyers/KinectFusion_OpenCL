@@ -5,7 +5,7 @@
 //   model pyramid  levels 1 and 2 of the model's vertex and normal maps
 //   ICP 4/5/10     4, 5 and 10 iterations on levels 2, 1 and 0 (early exit disabled), each a
 //                  reduction kernel and a blocking read of the partial sums
-//   ICP early exit the same with the default convergence thresholds
+//   ICP early exit the same with the default early exit (IcpSettings::minUpdate)
 // Every run measures every stage on two in-order queues of the device, one after the other:
 //   - with OpenCL profiling: "span" from the start of the stage's first to the end of its last
 //     command (for the ICP including the host's solves in between), "kernels" the summed kernel
@@ -138,8 +138,7 @@ struct Stages {
     static IcpSettings allIterations()
     {
         IcpSettings settings;
-        settings.minRotationUpdate = 0.;
-        settings.minTranslationUpdate = 0.;
+        settings.minUpdate = 0.;
         return settings;
     }
 };

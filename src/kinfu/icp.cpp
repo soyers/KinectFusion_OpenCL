@@ -87,6 +87,8 @@ const IcpSettings& validated(const IcpSettings& settings)
     if (!(settings.maxDistance > 0.f && std::isfinite(settings.maxDistance) && settings.maxAngleDeg > 0.f &&
           settings.maxAngleDeg <= 90.f))
         throw std::invalid_argument("Icp: invalid correspondence thresholds");
+    if (!(settings.minUpdate >= 0. && std::isfinite(settings.minUpdate)))
+        throw std::invalid_argument("Icp: the update that ends a level must be non-negative and finite");
     validate(settings.solver);
     return settings;
 }
@@ -171,8 +173,7 @@ IcpResult Icp::track(const VertexNormalPyramid& current, const VertexNormalPyram
             if (step.status != TrackingStatus::Ok)
                 return {step.status, initialGuess, statistics};
             pose = applyIncrement(step.x, pose);
-            if (step.x.head<3>().norm() < settings_.minRotationUpdate &&
-                step.x.tail<3>().norm() < settings_.minTranslationUpdate) {
+            if (step.displacement < settings_.minUpdate) {
                 statistics.converged = l == 0;
                 break;
             }
