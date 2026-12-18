@@ -4,20 +4,32 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wshadow -Wconversion)
 endif()
 
-# Scenes with exact correspondences and the CPU reference of the kernels
-add_library(kinfu_tracking_test_support STATIC point_scenes.cpp reference.cpp)
+# Scenes with exact correspondences, the CPU reference of the kernels and the OpenCL environment
+add_library(kinfu_tracking_test_support STATIC point_scenes.cpp reference.cpp tracking_environment.cpp)
 target_include_directories(kinfu_tracking_test_support PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${PROJECT_SOURCE_DIR}/tests         # normal_sampler.hpp
-    $<TARGET_PROPERTY:kinfu,SOURCE_DIR> # the private headers of the library: kernels/icp_layout.h
+    ${PROJECT_SOURCE_DIR}/tests         # normal_sampler.hpp, test_common.hpp
+    $<TARGET_PROPERTY:kinfu,SOURCE_DIR> # the private headers of the library: kernels/icp_layout.h, icp_program.hpp
 )
-target_link_libraries(kinfu_tracking_test_support PUBLIC kinfu)
+target_link_libraries(kinfu_tracking_test_support PUBLIC kinfu GTest::gtest)
 
-# Pure host code: solver, pose update
-add_executable(kinfu_tracking_host_tests test_icp_solver.cpp test_se3.cpp)
+# Pure host code: pyramid intrinsics, solver, pose update, choice of the ICP work-group size on fake
+# devices
+add_executable(kinfu_tracking_host_tests
+    test_icp_solver.cpp
+    test_icp_work_group_size.cpp
+    test_intrinsics.cpp
+    test_se3.cpp
+)
 target_link_libraries(kinfu_tracking_host_tests PRIVATE kinfu_tracking_test_support GTest::gtest_main)
 gtest_discover_tests(kinfu_tracking_host_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
+
+# The ICP reduction on the OpenCL device of the other kernel tests
+add_executable(kinfu_tracking_tests test_icp_reduction.cpp)
+target_link_libraries(kinfu_tracking_tests PRIVATE kinfu_tracking_test_support GTest::gtest_main)
+gtest_discover_tests(kinfu_tracking_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
+                     PROPERTIES TIMEOUT ${mediumTimeout} LABELS opencl)
 
 # The tests below need the synthetic scene, which is rendered into OpenCV images. OpenCV is searched
 # only for the program.

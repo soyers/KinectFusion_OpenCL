@@ -4,6 +4,7 @@
 
 #include <Eigen/Core>
 
+#include "kinfu/icp_settings.hpp"
 #include "kinfu/intrinsics.hpp"
 
 namespace kinfu {
@@ -15,6 +16,11 @@ inline constexpr std::size_t kMaxPixels = 0xffffffffu / 3;
 // intrinsics, after checking that they describe an image (positive size, at most kMaxPixels pixels,
 // positive and finite focal lengths, finite principal point). Throws std::invalid_argument otherwise.
 const Intrinsics& validated(const Intrinsics& intrinsics);
+
+// intrinsics, after checking them like validated and that the image has at least one pixel on every
+// level of the pyramid of the tracking (Intrinsics::level up to kPyramidLevels - 1). Throws
+// std::invalid_argument otherwise.
+const Intrinsics& validatedForPyramid(const Intrinsics& intrinsics);
 
 // The camera matrix K = [[fx, 0, cx], [0, fy, cy], [0, 0, 1]]
 [[nodiscard]] Eigen::Matrix3f cameraMatrix(const Intrinsics& intrinsics);

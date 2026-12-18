@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <vector>
 
 #include <CL/opencl.hpp>
 
@@ -25,5 +26,12 @@ inline constexpr std::size_t kWorkGroupHeight = 8;
 // compiled kernel (CL_KERNEL_WORK_GROUP_SIZE, which its register usage lowers) and with the local
 // memory it needs.
 void checkWorkGroup(const cl::Kernel& kernel, const cl::Device& device);
+
+// Appends the event of an enqueued command if the caller collects events (for profiling).
+inline void record(std::vector<cl::Event>* events, const cl::Event& event)
+{
+    if (events != nullptr)
+        events->push_back(event);
+}
 
 } // namespace kinfu::gpu

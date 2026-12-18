@@ -18,6 +18,8 @@
 #include "camera.hpp"
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/error.hpp"
+#include "kinfu/icp.hpp"
+#include "kinfu/vertex_normal_pyramid.hpp"
 #include "test_common.hpp"
 
 namespace kinfu::test {
@@ -86,6 +88,8 @@ TEST(Components, CanBeMovedButNotCopied)
     static_assert(movableButNotCopyable<SurfaceMeasurement>);
     static_assert(movableButNotCopyable<TsdfVolume>);
     static_assert(movableButNotCopyable<Raycaster>);
+    static_assert(movableButNotCopyable<VertexNormalPyramid>);
+    static_assert(movableButNotCopyable<Icp>);
     static_assert(movableButNotCopyable<Pipeline>);
 }
 

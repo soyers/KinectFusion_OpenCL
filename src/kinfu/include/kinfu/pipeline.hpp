@@ -9,6 +9,7 @@
 #include "kinfu/depth_frame.hpp"
 #include "kinfu/gpu/device.hpp"
 #include "kinfu/gpu/stopwatch.hpp"
+#include "kinfu/icp.hpp"
 #include "kinfu/input_frame.hpp"
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/raycaster.hpp"
@@ -18,10 +19,6 @@
 #include "kinfu/tsdf_volume.hpp"
 
 namespace kinfu {
-
-// Statistics of the tracking of a frame by the pipeline. There are none yet: the pipeline does not
-// track the camera itself (see Pipeline::processFrame).
-struct IcpStatistics {};
 
 // Wall-clock time of the stages of a frame [ms], each until the device has finished its commands. A
 // stage that did not run took 0 ms.

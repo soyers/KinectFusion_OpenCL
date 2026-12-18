@@ -10,6 +10,7 @@ add_library(kinfu STATIC
     gpu/launch.cpp
     gpu/program.cpp
     gpu/stopwatch.cpp
+    icp.cpp
     icp_solver.cpp
     input_frame.cpp
     pipeline.cpp
@@ -18,6 +19,7 @@ add_library(kinfu STATIC
     se3.cpp
     surface_measurement.cpp
     tsdf_volume.cpp
+    vertex_normal_pyramid.cpp
 )
 # Public headers in include, private ones next to the sources
 target_include_directories(kinfu PUBLIC include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -25,6 +27,8 @@ target_include_directories(kinfu PUBLIC include PRIVATE ${CMAKE_CURRENT_SOURCE_D
 # library, so that programs using it need no files of the source tree.
 kinfu_embed_kernels(kinfu NAMESPACE kinfu::kernels SOURCES
     kernels/common.cl
+    kernels/icp.cl
+    kernels/icp_layout.h
     kernels/input_frame.cl
     kernels/normal_map.cl
     kernels/raycast_volume.cl

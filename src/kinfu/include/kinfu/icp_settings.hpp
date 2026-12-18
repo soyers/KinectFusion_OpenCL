@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace kinfu {
@@ -7,7 +8,11 @@ namespace kinfu {
 // The settings of the ICP. They need no OpenCL, so that the settings of the reconstruction can hold
 // them without including it.
 
-// The solver and status rules of the ICP, see IcpSolver
+// Number of pyramid levels used for tracking; level 0 has the full image resolution.
+inline constexpr int kPyramidLevels = 3;
+
+// The solver and status rules of the ICP, see IcpSolver. Icp rejects values outside the ranges in
+// brackets, and NaN.
 struct IcpSolverSettings {
     // Eigen-directions of the scaled system with eigenvalue <= degeneracyThreshold * lambda_max
     // are not updated. A plane z = L whose model normals scatter by sigma [rad] per axis,
@@ -18,15 +23,26 @@ struct IcpSolverSettings {
     // field of view. Hence 1e-4 freezes that rotation below about 1.3 deg of scatter, but the
     // in-plane translations only below about 0.55 deg; in between, the translations are updated
     // from the normal noise. It keeps a weakly but validly constrained scene with an eigenvalue
-    // ratio of about 1.2e-4 fully constrained.
+    // ratio of about 1.2e-4 fully constrained. [0, 1)
     double degeneracyThreshold = 1e-4;
     // A level needs at least max(minInliers, minInlierFraction * pixels) inliers.
-    std::int64_t minInliers = 64;
-    double minInlierFraction = 0.01;
+    std::int64_t minInliers = 64;    // [1, ...)
+    double minInlierFraction = 0.01; // [0, 1]
     // Plausibility of the per-frame motion and of the level-0 inlier ratio.
-    double maxTranslation = 0.15; // [m]
-    double maxRotationDeg = 15.;
-    double minInlierRatio = 0.1;
+    double maxTranslation = 0.15; // [m], positive and finite
+    double maxRotationDeg = 15.;  // (0, 180]
+    double minInlierRatio = 0.1;  // [0, 1]
+};
+
+struct IcpSettings {
+    // Gauss-Newton iterations per pyramid level (index = level, 0 is the finest).
+    std::array<int, kPyramidLevels> iterations{10, 5, 4};
+    float maxDistance = 0.10f; // correspondences farther apart are rejected [m]
+    float maxAngleDeg = 20.f;  // correspondences whose normals differ more are rejected
+    // A level ends early once an update is smaller than both.
+    double minRotationUpdate = 1e-6;    // [rad]
+    double minTranslationUpdate = 1e-6; // [m]
+    IcpSolverSettings solver;
 };
 
 } // namespace kinfu
