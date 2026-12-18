@@ -114,6 +114,19 @@ recorded_value() {
                      END { if (!found) print "(not recorded)" }' "$1/summary.txt"
 }
 
+# The source of the camera poses of a run (see tools/benchmark.sh --tracker). The runs recorded
+# before the ICP of the pipeline record only parameters.use_icp, their ICP was that of OpenCV.
+tracker_of() {
+    tracker=$(summary_value "$1" tracker)
+    if [ -z "$tracker" ]; then
+        case "$(summary_value "$1" parameters.use_icp)" in
+            0) tracker=gt ;;
+            1) tracker=cpu ;;
+        esac
+    fi
+    echo "$tracker"
+}
+
 # The number of poses in trajectory.txt; blank lines and comments are skipped like in
 # kinfu_evaluate_trajectory
 pose_count() {
@@ -171,7 +184,7 @@ trap 'exit 130' INT TERM HUP
 echo "rules $rules"
 for run in baseline candidate; do
     eval "dir=\$$run"
-    echo "$run $dir (revision $(summary_value "$dir" revision), $frames frames)"
+    echo "$run $dir (revision $(summary_value "$dir" revision), tracker $(tracker_of "$dir"), $frames frames)"
 done
 printf '%s' "$ignored_info"
 

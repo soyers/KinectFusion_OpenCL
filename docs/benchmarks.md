@@ -50,9 +50,13 @@ later runs do not record it, and they are compared with the baselines with
 did not affect the tracking of the baselines: the CPU ICP computes its own normals from the depth
 images, and the measured normals were only shown.
 
-The camera is tracked with ICP (`--use-icp 1`, the default) or follows the ground truth poses
-(`--use-icp 0`). The ground truth mode measures the reconstruction and its runtime without
-tracking errors.
+`--tracker` selects the source of the camera poses like for the executable: the ICP of OpenCV
+(`cpu`, the default), the ICP of the pipeline on the OpenCL device (`opencl`) or the ground truth
+poses (`gt`); `--use-icp 1` and `--use-icp 0`, the older names of `cpu` and `gt`, still work. The
+ground truth mode measures the reconstruction and its runtime without tracking errors.
+`summary.txt` records the tracker as `tracker`, not as a parameter, because runs of different
+trackers on the same parameters are compared with each other, and `parameters.use_icp` as 1 for
+both ICPs and 0 for the ground truth, as in the baselines.
 
 ## Outputs
 
@@ -62,8 +66,21 @@ The output directory of a run contains:
 |------|---------|
 | `log.txt` | the complete output of the executable |
 | `trajectory.txt` | the estimated pose `T_volume_camera` of every frame in the TUM format; a frame whose tracking failed keeps the pose of the previous frame |
-| `frames.csv` | per frame: tracking success, model agreement (coverage and mean absolute depth difference) and the stage timings in ms |
-| `summary.txt` | `key value` lines: revision, build type, CPU limits, OpenCL platform and device, parameters, number of frames and of tracking failures, the trajectory metrics and the timing statistics |
+| `frames.csv` | per frame: tracking success, model agreement (coverage and mean absolute depth difference), the stage timings in ms and the outcome of the tracking by the pipeline (see below) |
+| `summary.txt` | `key value` lines: revision, build type, CPU limits and load, OpenCL platform and device, tracker, parameters, number of frames and of tracking failures, the trajectory metrics and the timing statistics |
+
+The columns of `frames.csv` up to `raycast_ms` are those of the baselines, in the same order.
+`preprocessing_ms`, `model_pyramid_ms` and `tracking_ms` (see [Speed](#speed)) follow, then the
+tracking by the ICP of the pipeline as the executable prints it (`ICP: ...`): `status` (`Ok`,
+`NotEnoughCorrespondences`, `Implausible` or `Diverged`), the Gauss-Newton iterations on the
+pyramid levels 0 (full resolution) to 2, and of the last reduction the `inliers`, the
+`valid_points` (the current points with a vertex and a normal; on level 0 at least 10% of them
+must be inliers), the point-to-plane `rmse_m` of the inliers, the `min_eigenvalue_ratio` and the
+`constrained_directions` of the normal equations and whether level 0 `converged` before its last
+iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns
+are empty for the frames that the pipeline did not track: with the trackers `cpu` and `gt`, and
+the first frame, which places the volume. A frame that was not fused has no times of the fusion
+(`tsdf_integration_ms`, `raycast_ms`, `model_pyramid_ms`), with every tracker.
 
 ## Metrics
 
@@ -93,11 +110,21 @@ Evaluation of RGB-D SLAM Systems" (IROS 2012). The definitions are documented in
   and has no model agreement. The executable prints it with 8 significant digits.
 * Timings (`timing.<stage>.median_ms`, `timing.<stage>.p95_ms`): wall clock time per frame,
   measured after all OpenCL work of the stage has finished. `frame` covers the whole frame
-  from reading the images to the model agreement, `tsdf_integration` and `raycast` the kernels.
-  `icp` is not only the ICP: it also includes the conversion of the raw depth image into metres
-  on the host (`metricDepth`) and the conversion of the color image to gray (`cv::cvtColor`).
+  from reading the images to the model agreement, `tsdf_integration` and `raycast` the kernels,
+  `preprocessing` the upload and conversion of the frame and its vertex and normal pyramid, and
+  `model_pyramid` the pyramid of the raycast model. With the CPU ICP, `icp` is not only the
+  ICP: it also includes the conversion of the raw depth image into metres on the host
+  (`metricDepth`) and the conversion of the color image to gray (`cv::cvtColor`). With the ICP of
+  the pipeline, `icp` is the tracking of the frame against the model pyramid, without the
+  preprocessing and the model pyramid, which the pipeline needs for the tracking only.
+  `tracking` is the time of the tracking of a frame with either ICP (see [Speed](#speed)).
+  Every statistic covers the frames that have the time: a frame that was not fused has no
+  times of the fusion, and only the tracked frames have an ICP time with the ICP of the
+  pipeline.
   The first 10 frames are excluded, they include the program setup; the p95 uses the nearest
-  rank method.
+  rank method. The load of the host before and after the run (`host.loadavg_start`,
+  `host.loadavg_end`, the averages over 1, 5 and 15 minutes of `/proc/loadavg`) shows whether
+  other work disturbed the timings.
 
 ## Acceptance rules
 
@@ -161,7 +188,10 @@ interleaved in one session on the same host, for example alternating runs on the
 so that the load and the clock of the host affect both alike. The time of the CPU ICP is
 `timing.icp`, which includes the conversion of the depth image and `cv::cvtColor` (see
 [Metrics](#metrics)); the time of another tracker has to include everything it needs per
-frame as well, such as the preprocessing of the frame and the model pyramid.
+frame as well: for the ICP of the pipeline the `preprocessing_ms`, `icp_ms` and
+`model_pyramid_ms` of `frames.csv`. `tracking_ms` and `timing.tracking` are that time for
+either ICP: `icp_ms` for the CPU ICP and the sum of the three for the ICP of the pipeline, of
+the frames that it tracked.
 
 ## Baselines
 
@@ -244,14 +274,16 @@ records the OpenCL platform and driver versions to compare with the baselines.
 tools/compare_benchmark.sh --rules xyz|desk|groundtruth [--prefix <n>] [--data-dir <dir>] [--build-dir <dir>] [--ignore-parameter <name>]... <baseline dir> <candidate dir>
 ```
 
-It reads only `trajectory.txt`, `frames.csv` and `summary.txt` of the runs, the model agreement
-in any number format (the baselines of revision 879ee1c have 5 decimals), and the
-`groundtruth.txt` of the sequence in the data directory (default `data`). Both trajectories are
-evaluated with the `kinfu_evaluate_trajectory` of the build directory (default `build/release`,
-that of the `release` preset); the trajectory of the tracked frames and the first frames for D1
-are cut out of `trajectory.txt` with the tracking status of `frames.csv`, and the first jump is
-found by bisection over the number of poses evaluated. The exit code is 0 if all rules pass, 1 if
-a rule fails and 2 for invalid arguments or runs that can not be compared.
+The header names the tracker of each run, `cpu` or `gt` by `parameters.use_icp` for the runs
+recorded before `summary.txt` had the key `tracker`. It reads only `trajectory.txt`,
+`frames.csv` and `summary.txt` of the runs, the model agreement in any number format (the
+baselines of revision 879ee1c have 5 decimals), and the `groundtruth.txt` of the sequence in the
+data directory (default `data`). Both trajectories are evaluated with the
+`kinfu_evaluate_trajectory` of the build directory (default `build/release`, that of the
+`release` preset); the trajectory of the tracked frames and the first frames for D1 are cut out
+of `trajectory.txt` with the tracking status of `frames.csv`, and the first jump is found by
+bisection over the number of poses evaluated. The exit code is 0 if all rules pass, 1 if a rule
+fails and 2 for invalid arguments or runs that can not be compared.
 
 The runs must have the same frame set (`dataset`, `frame_set.cksum`) and the same parameters
 (`parameters.*`); a parameter that only one of them records is a difference as well, so that a
@@ -271,8 +303,8 @@ A baseline compared with itself passes all rules:
 ```
 $ tools/compare_benchmark.sh --rules xyz docs/benchmarks/baseline/fr1_xyz_icp docs/benchmarks/baseline/fr1_xyz_icp
 rules xyz
-baseline docs/benchmarks/baseline/fr1_xyz_icp (revision 879ee1c, 757 frames)
-candidate docs/benchmarks/baseline/fr1_xyz_icp (revision 879ee1c, 757 frames)
+baseline docs/benchmarks/baseline/fr1_xyz_icp (revision 879ee1c, tracker cpu, 757 frames)
+candidate docs/benchmarks/baseline/fr1_xyz_icp (revision 879ee1c, tracker cpu, 757 frames)
 PASS failures: 0 tracking failures (baseline 0)
 PASS ate: ATE RMSE 15.69 mm, limit 18.69 mm (baseline 15.69 mm)
 PASS rpe1.translation: RPE (1 frame) translation RMSE 3.153 mm, limit 3.468 mm (baseline 3.153 mm)
@@ -284,8 +316,8 @@ RESULT PASS
 
 $ tools/compare_benchmark.sh --rules desk docs/benchmarks/baseline/fr1_desk_icp docs/benchmarks/baseline/fr1_desk_icp
 rules desk
-baseline docs/benchmarks/baseline/fr1_desk_icp (revision 879ee1c, 551 frames)
-candidate docs/benchmarks/baseline/fr1_desk_icp (revision 879ee1c, 551 frames)
+baseline docs/benchmarks/baseline/fr1_desk_icp (revision 879ee1c, tracker cpu, 551 frames)
+candidate docs/benchmarks/baseline/fr1_desk_icp (revision 879ee1c, tracker cpu, 551 frames)
 PASS D1.failures: 0 tracking failures in frames 0-129 (baseline 0)
 PASS D1.ate: ATE RMSE in frames 0-129 22.95 mm, limit 25.95 mm (baseline 22.95 mm)
 PASS D1.rpe1.translation: RPE (1 frame) translation RMSE in frames 0-129 5.885 mm, limit 6.474 mm (baseline 5.885 mm)
@@ -300,8 +332,8 @@ RESULT PASS
 
 $ tools/compare_benchmark.sh --rules groundtruth docs/benchmarks/baseline/fr1_desk_groundtruth docs/benchmarks/baseline/fr1_desk_groundtruth
 rules groundtruth
-baseline docs/benchmarks/baseline/fr1_desk_groundtruth (revision ae3c52f, 551 frames)
-candidate docs/benchmarks/baseline/fr1_desk_groundtruth (revision ae3c52f, 551 frames)
+baseline docs/benchmarks/baseline/fr1_desk_groundtruth (revision ae3c52f, tracker gt, 551 frames)
+candidate docs/benchmarks/baseline/fr1_desk_groundtruth (revision ae3c52f, tracker gt, 551 frames)
 PASS tracking: 551 frames with model agreement in both runs
 PASS agreement.coverage: largest coverage difference 0 (frame 0), limit 0.001
 PASS agreement.depth: largest difference of the mean absolute depth difference 0 mm (frame 0), limit 0.5 mm
@@ -330,9 +362,10 @@ passed in:
 ```sh
 export KINFU_REVISION=$(git describe --always --dirty)
 tools/benchmark.sh data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp
-tools/benchmark.sh --use-icp 0 data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_groundtruth
+tools/benchmark.sh --tracker gt data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_groundtruth
 tools/benchmark.sh data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_icp
-tools/benchmark.sh --use-icp 0 data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_groundtruth
+tools/benchmark.sh --tracker gt data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_groundtruth
+tools/benchmark.sh --tracker opencl data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_opencl
 ```
 
 `--max-frames <n>` limits a run to the first n frames for a quick check. `--baseline` marks a
