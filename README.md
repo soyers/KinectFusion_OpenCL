@@ -51,7 +51,7 @@ All presets except `debug` are built in CI and treat compiler warnings as errors
     ./build/release/kinect_fusion [options]
 
 The OpenCL kernels are compiled into the executable, so it does not need the source tree and can be started from any directory.
-Without options, started from the repository root, it reconstructs the downloaded fr1/xyz sequence, tracking the camera with the ICP of OpenCV, and shows the measured and the predicted surface in windows.
+Without options, started from the repository root, it reconstructs the downloaded fr1/xyz sequence, tracking the camera with the ICP of the pipeline on the OpenCL device, and shows the measured and the predicted surface in windows.
 `--help` lists the options:
 
 | Option | Default | Meaning |
@@ -60,7 +60,7 @@ Without options, started from the repository root, it reconstructs the downloade
 | `-f`, `--filename <file>` | `rgbd_assoc_poses.txt` | association file, relative to the folder of the sequence or absolute |
 | `--fx`, `--fy`, `--cx`, `--cy` | 517.3, 516.5, 318.6, 255.3 (the fr1 camera) | intrinsics of the depth camera in pixels, with the centre of the first pixel at 0 |
 | `--depth-scale` | 5000 | units of the depth images per metre |
-| `--tracker gt\|cpu\|opencl` | `cpu` | where the camera poses come from: `cpu` tracks the camera with the ICP of OpenCV, `opencl` with the ICP of the pipeline on the OpenCL device, `gt` uses the ground truth poses of the sequence |
+| `--tracker gt\|cpu\|opencl` | `opencl` | where the camera poses come from: `opencl` tracks the camera with the ICP of the pipeline on the OpenCL device, `cpu` with the ICP of OpenCV, `gt` uses the ground truth poses of the sequence |
 | `--use-icp 0\|1` | | the older name of `--tracker gt\|cpu` |
 | `--depth-min`, `--depth-truncation` | 0.01, 3 | measured depths outside of (depth-min, depth-truncation] in metres are invalid; independently of them, voxels less than 1 cm in front of the camera are not fused |
 | `--volume-res` | 256 | voxels along each side of the volume, at most 1024 and as many as the device can allocate: the colors take 12 res^3 bytes in one buffer, which allows 563 with the 2 GiB of the integrated GPU of a Ryzen 5 7430U and 894 with PoCL on a machine with 32 GB (the program reports a larger resolution as an error) |

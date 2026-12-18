@@ -50,10 +50,10 @@ later runs do not record it, and they are compared with the baselines with
 did not affect the tracking of the baselines: the CPU ICP computes its own normals from the depth
 images, and the measured normals were only shown.
 
-`--tracker` selects the source of the camera poses like for the executable: the ICP of OpenCV
-(`cpu`, the default), the ICP of the pipeline on the OpenCL device (`opencl`) or the ground truth
-poses (`gt`); `--use-icp 1` and `--use-icp 0`, the older names of `cpu` and `gt`, still work. The
-ground truth mode measures the reconstruction and its runtime without tracking errors.
+`--tracker` selects the source of the camera poses like for the executable: the ICP of the
+pipeline on the OpenCL device (`opencl`, the default), the ICP of OpenCV (`cpu`) or the ground
+truth poses (`gt`); `--use-icp 1` and `--use-icp 0`, the older names of `cpu` and `gt`, still
+work. The ground truth mode measures the reconstruction and its runtime without tracking errors.
 `summary.txt` records the tracker as `tracker`, not as a parameter, because runs of different
 trackers on the same parameters are compared with each other, and `parameters.use_icp` as 1 for
 both ICPs and 0 for the ground truth, as in the baselines.
@@ -362,11 +362,12 @@ passed in:
 
 ```sh
 export KINFU_REVISION=$(git describe --always --dirty)
-tools/benchmark.sh data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp
-tools/benchmark.sh --tracker gt data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_groundtruth
-tools/benchmark.sh data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_icp
-tools/benchmark.sh --tracker gt data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_groundtruth
 tools/benchmark.sh --tracker opencl data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_opencl
+tools/benchmark.sh --tracker cpu data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp
+tools/benchmark.sh --tracker gt data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_groundtruth
+tools/benchmark.sh --tracker opencl data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_opencl
+tools/benchmark.sh --tracker cpu data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_icp
+tools/benchmark.sh --tracker gt data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_groundtruth
 ```
 
 `--max-frames <n>` limits a run to the first n frames for a quick check. `--baseline` marks a
@@ -385,7 +386,7 @@ image limited to 2 CPUs, with as many PoCL threads, gives a reproducible environ
 docker build -t kinfu-ci:26.04 --target base -f ci/Dockerfile ci
 docker run --rm --cpus=2 -e POCL_CPU_MAX_CU_NUM=2 -e KINFU_REVISION -v "$PWD":/src -w /src kinfu-ci:26.04 sh -c '
     cmake --preset release && cmake --build --preset release &&
-    tools/benchmark.sh data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp'
+    tools/benchmark.sh --tracker cpu data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp'
 ```
 
 The container builds into `build/release` as well. CMake refuses to reuse a build directory that

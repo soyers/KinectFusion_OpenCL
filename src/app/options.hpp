@@ -36,7 +36,7 @@ struct Options {
     std::string input = "data/rgbd_dataset_freiburg1_xyz"; // folder of the sequence
     std::string associationFile = "rgbd_assoc_poses.txt";  // relative to input or absolute
     Camera camera;
-    Tracker tracker = Tracker::CpuIcp;
+    Tracker tracker = Tracker::OpenclIcp;
     Settings settings;
     bool headless = false;            // no windows
     std::size_t maxFrames = 0;        // the number of frames to process, 0: all

@@ -104,8 +104,8 @@ std::variant<Options, HelpRequest> parseCommandLine(int argc, const char* const 
     std::string tracker = nameOf(options.tracker);
     CLI::Option* trackerOption =
         app.add_option("--tracker", tracker,
-                       "Source of the camera poses: cpu tracks the camera with the ICP of OpenCV, opencl with the "
-                       "ICP of the pipeline on the OpenCL device, gt uses the ground truth poses of the sequence")
+                       "Source of the camera poses: opencl tracks the camera with the ICP of the pipeline on the "
+                       "OpenCL device, cpu with the ICP of OpenCV, gt uses the ground truth poses of the sequence")
             ->check(CLI::IsMember({nameOf(Tracker::GroundTruth), nameOf(Tracker::CpuIcp), nameOf(Tracker::OpenclIcp)}))
             ->capture_default_str();
     // The name of the option before --tracker, which the scripts use

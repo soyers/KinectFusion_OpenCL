@@ -12,9 +12,9 @@
 #   --build-dir <dir>   build directory of the executable and the evaluation tool
 #                       (default: build/release, that of the release preset)
 #   --tracker gt|cpu|opencl
-#                       source of the camera poses, as for kinect_fusion: cpu tracks the camera
-#                       with the ICP of OpenCV, opencl with the ICP of the pipeline, gt uses the
-#                       ground truth poses (default: cpu)
+#                       source of the camera poses, as for kinect_fusion: opencl tracks the
+#                       camera with the ICP of the pipeline, cpu with the ICP of OpenCV, gt uses
+#                       the ground truth poses (default: opencl)
 #   --use-icp 0|1       the older name of --tracker gt|cpu
 #   --max-frames <n>    process only the first n frames, for smoke runs
 #   --revision <rev>    revision of the source tree, recorded in the summary
@@ -80,7 +80,7 @@ if [ -n "$use_icp" ]; then
         *) invalid "--use-icp must be 0 or 1" ;;
     esac
 fi
-case "${tracker:=cpu}" in
+case "${tracker:=opencl}" in
     gt) use_icp=0 ;;
     cpu|opencl) use_icp=1 ;;
     *) invalid "--tracker must be gt, cpu or opencl" ;;

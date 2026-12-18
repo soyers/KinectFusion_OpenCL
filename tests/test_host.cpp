@@ -407,7 +407,7 @@ TEST(Options, Defaults)
     EXPECT_EQ(o.camera.cx, 318.6f);
     EXPECT_EQ(o.camera.cy, 255.3f);
     EXPECT_EQ(o.camera.depthScale, 5000.f);
-    EXPECT_EQ(o.tracker, Tracker::CpuIcp);
+    EXPECT_EQ(o.tracker, Tracker::OpenclIcp);
     EXPECT_EQ(o.settings.volume.resolution, 256);
     EXPECT_EQ(o.settings.volume.size, 3.f);
     EXPECT_EQ(o.settings.volume.maxTruncation, 0.03f);

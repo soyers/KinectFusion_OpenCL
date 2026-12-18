@@ -20,7 +20,10 @@ struct Settings {
     DepthRange depthRange{}; // of the measured depths that are used
     IcpSettings icp{};       // of the tracking of the camera
     // Whether the tracking of a frame starts from the motion of the camera in the frame before
-    // (constant velocity) instead of from no motion, see Pipeline::processFrame
+    // (constant velocity) instead of from no motion, see Pipeline::processFrame. Off by default: on
+    // fr1/desk it led the ICP into a wrong alignment that passed its checks (docs/benchmarks.md).
+    // Along the directions that the degeneracy threshold of the solver freezes (see
+    // IcpSolverSettings), the motion of the frame before is carried forward unchanged.
     bool constantVelocity = false;
 };
 
