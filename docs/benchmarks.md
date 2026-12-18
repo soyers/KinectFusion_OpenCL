@@ -520,3 +520,274 @@ with the baseline at all, because a frame whose tracking fails is neither fused 
 the two runs fuse 528 and 410 frames. The `icp` times are 40% (fr1/xyz) and 57% (fr1/desk) above
 those of the baselines; trackers are compared in speed by runs interleaved in one session (see
 [Speed](#speed)), not with these numbers.
+
+### 2026-12-18: OpenCL ICP, revision 20c38ba
+
+The ICP of the pipeline on the OpenCL device (`--tracker opencl`) replaces the ICP of OpenCV as the
+default tracker. The gate for that compares three runs on each frame set: the [baseline](#baselines)
+of the CPU ICP, the CPU ICP of this revision and the OpenCL ICP of this revision. They are judged by
+`tools/compare_benchmark.sh` with the rules of [fr1/xyz](#fr1xyz) and [fr1/desk](#fr1desk), and the
+two ICPs are compared in speed by runs interleaved on the same machine (see [Speed](#speed)). The
+runs were made with `tools/benchmark.sh` and the `release` preset in the images of `ci/Dockerfile`,
+limited to 2 CPUs, on the machine of the baselines, on two OpenCL devices, at revision 20c38ba (tree
+1e6c543), the commit "Add golden outputs of the OpenCL ICP". The outputs name revision 06975d0,
+the tag `benchmark-gate-06975d0`: the version of that commit that the gate measured, before tests
+were added to it and to earlier commits. The tag and the commit have the same program:
+`git diff benchmark-gate-06975d0 20c38ba -- . ':!tests'` is empty. The two commits after it change
+no output of these runs: the discard of a provisional placement of the volume concerns only a
+frame that fails before any later frame is fused into the volume, and in every run the first frame
+places the volume and the second is fused; the switch of the default tracker changes the defaults of
+the program and of `tools/benchmark.sh`, the test that relied on them, comments and documentation,
+not the tracking. The devices:
+
+* PoCL: the target `base`, PoCL 6.0 (package 6.0-7build1, LLVM 18.1.8) with 2 threads, the device
+  of the baselines;
+* the integrated GPU: the target `gpu`, AMD Radeon Graphics (renoir) with Mesa 26.2.4 (rusticl,
+  radeonsi, package `mesa-opencl-icd` 26.2.4-1ubuntu1~26.04.1), `libclc-22` 22.1.2 and Linux
+  7.0.0, selected with `RUSTICL_ENABLE=radeonsi` and `KINFU_OPENCL_DEVICE=radeonsi`. rusticl warns
+  that it does not find the libclc patched by Mesa ("Patched Mesa libclc not detected"); the runs
+  use the `libclc-22` of Ubuntu.
+
+Every run is compared with its baseline with `--ignore-parameter normal_deriv_trunc_m`. The runs
+are deterministic: on the integrated GPU, the three runs of each ICP on a frame set (see
+[Speed of the two ICPs](#speed-of-the-two-icps)) wrote the same trajectory.
+
+#### Accuracy and robustness
+
+On fr1/xyz the OpenCL ICP passes all rules on both devices; on the integrated GPU:
+
+```
+$ tools/compare_benchmark.sh --rules xyz --ignore-parameter normal_deriv_trunc_m docs/benchmarks/baseline/fr1_xyz_icp build/benchmarks/fr1_xyz_opencl
+rules xyz
+baseline docs/benchmarks/baseline/fr1_xyz_icp (revision 879ee1c, tracker cpu, 757 frames)
+candidate build/benchmarks/fr1_xyz_opencl (revision 06975d0, tracker opencl, 757 frames)
+INFO parameter normal_deriv_trunc_m ignored: baseline 0.3, candidate (not recorded)
+PASS failures: 0 tracking failures (baseline 0)
+PASS ate: ATE RMSE 15.26 mm, limit 18.69 mm (baseline 15.69 mm)
+PASS rpe1.translation: RPE (1 frame) translation RMSE 3.251 mm, limit 3.468 mm (baseline 3.153 mm)
+PASS rpe1.rotation: RPE (1 frame) rotation RMSE 0.486 deg, limit 0.5234 deg (baseline 0.4759 deg)
+PASS rpe1.translation.p99: RPE (1 frame) translation p99 8.495 mm, limit 9.318 mm (baseline 8.47 mm)
+PASS rpe1.rotation.p99: RPE (1 frame) rotation p99 1.191 deg, limit 1.303 deg (baseline 1.184 deg)
+PASS jumps: largest RPE (1 frame) of the tracked frames 10.69 mm, 1.785 deg, limit 50 mm, 5 deg
+RESULT PASS
+```
+
+| Run | Tracking failures | ATE RMSE | RPE (1 frame) RMSE | RPE (1 frame) p99 | Largest RPE (1 frame) |
+|-----|-------------------|----------|--------------------|-------------------|-----------------------|
+| Baseline, CPU ICP | 0 | 15.69 mm | 3.153 mm, 0.4759° | 8.47 mm, 1.184° | 9.519 mm, 1.704° |
+| CPU ICP, PoCL | 0 | 15.68 mm | 3.151 mm, 0.4758° | 8.46 mm, 1.185° | 9.516 mm, 1.704° |
+| CPU ICP, integrated GPU | 0 | 15.70 mm | 3.152 mm, 0.4759° | 8.46 mm, 1.185° | 9.505 mm, 1.703° |
+| OpenCL ICP, PoCL | 0 | 15.26 mm | 3.247 mm, 0.4860° | 8.479 mm, 1.191° | 10.70 mm, 1.785° |
+| OpenCL ICP, integrated GPU | 0 | 15.26 mm | 3.251 mm, 0.4860° | 8.495 mm, 1.191° | 10.69 mm, 1.785° |
+| Limit | 0 | 18.69 mm | 3.468 mm, 0.5234° | 9.318 mm, 1.303° | 50 mm, 5° |
+
+The OpenCL ICP has a 2.8% smaller ATE than the CPU ICP and a 3.1% larger RPE (1 frame) RMSE in
+translation, 2.1% in rotation. Its errors follow those of the CPU ICP frame by frame (the
+correlation of the translation errors of the frames is 0.96): the largest RPE (1 frame),
+10.69 mm, is that of frame 617, a blurred view of the desk top and the floor, where the CPU ICP
+has 9.06 mm.
+
+On fr1/desk the OpenCL ICP passes the prefix gate D1 and the time to loss D2 on both devices; on
+the integrated GPU:
+
+```
+$ tools/compare_benchmark.sh --rules desk --ignore-parameter normal_deriv_trunc_m docs/benchmarks/baseline/fr1_desk_icp build/benchmarks/fr1_desk_opencl
+rules desk
+baseline docs/benchmarks/baseline/fr1_desk_icp (revision 879ee1c, tracker cpu, 551 frames)
+candidate build/benchmarks/fr1_desk_opencl (revision 06975d0, tracker opencl, 551 frames)
+INFO parameter normal_deriv_trunc_m ignored: baseline 0.3, candidate (not recorded)
+PASS D1.failures: 0 tracking failures in frames 0-129 (baseline 0)
+PASS D1.ate: ATE RMSE in frames 0-129 23.55 mm, limit 25.95 mm (baseline 22.95 mm)
+PASS D1.rpe1.translation: RPE (1 frame) translation RMSE in frames 0-129 6.106 mm, limit 6.474 mm (baseline 5.885 mm)
+PASS D1.rpe1.rotation: RPE (1 frame) rotation RMSE in frames 0-129 0.7947 deg, limit 0.8629 deg (baseline 0.7844 deg)
+PASS D1.rpe1.translation.p99: RPE (1 frame) translation p99 in frames 0-129 15.53 mm, limit 18.32 mm (baseline 16.65 mm)
+PASS D1.rpe1.rotation.p99: RPE (1 frame) rotation p99 in frames 0-129 2.061 deg, limit 2.293 deg (baseline 2.085 deg)
+PASS D1.jumps: largest RPE (1 frame) of the tracked frames in frames 0-129 18.11 mm, 2.176 deg, limit 50 mm, 5 deg
+PASS D2.loss: first loss event frame 156 (tracking failure), baseline frame 134 (jump of the tracked poses)
+INFO D3 baseline: 141 tracking failures, ATE RMSE 686.6 mm, RPE (1 frame) RMSE 32.26 mm / 2.115 deg, mean coverage 0.8399 and mean absolute depth difference 281.7 mm of 410 fused frames
+INFO D3 candidate: 395 tracking failures, ATE RMSE 862.3 mm, RPE (1 frame) RMSE 16.11 mm / 1.253 deg, mean coverage 0.836 and mean absolute depth difference 15.35 mm of 156 fused frames
+RESULT PASS
+```
+
+| Run | D1: ATE RMSE | D1: RPE (1 frame) RMSE | D1: RPE (1 frame) p99 | D1: largest RPE (1 frame) | D2: first loss | D3: failures, fused frames |
+|-----|--------------|------------------------|-----------------------|---------------------------|----------------|----------------------------|
+| Baseline, CPU ICP | 22.95 mm | 5.885 mm, 0.7844° | 16.65 mm, 2.085° | 16.74 mm, 2.202° | 134 (jump) | 141, 410 |
+| CPU ICP, PoCL | 22.94 mm | 5.881 mm, 0.7844° | 16.64 mm, 2.085° | 16.75 mm, 2.202° | 134 (jump) | 181, 370 |
+| CPU ICP, integrated GPU | 22.93 mm | 5.902 mm, 0.7847° | 16.69 mm, 2.085° | 16.74 mm, 2.202° | 134 (jump) | 99, 452 |
+| OpenCL ICP, PoCL | 23.53 mm | 6.100 mm, 0.7945° | 15.56 mm, 2.062° | 18.08 mm, 2.178° | 155 (failure) | 396, 155 |
+| OpenCL ICP, integrated GPU | 23.55 mm | 6.106 mm, 0.7947° | 15.53 mm, 2.061° | 18.11 mm, 2.176° | 156 (failure) | 395, 156 |
+| Limit | 25.95 mm | 6.474 mm, 0.8629° | 18.32 mm, 2.293° | 50 mm, 5° | not before 134 | reported |
+
+No run has a tracking failure in frames 0 to 129. The OpenCL ICP keeps the camera about 20 frames
+longer than the CPU ICP, and it loses it differently. The CPU ICP accepts the wrong motion to frame
+134 (74 mm and 4.1° off on the integrated GPU) and goes on from the wrong pose; where it fails
+later depends on small numerical differences (99 failures on the integrated GPU, 181 on PoCL, see
+the toolchain results above). On the integrated GPU, the OpenCL ICP tracks frames 134 to 154
+while the scene leaves the volume (the coverage of the ground truth run falls from 0.78 at frame
+139 to 0.41 at frame 151), with RPE (1 frame) errors of up to 28.8 mm and 3.0°. Frame 155 is a
+wrong fusion: the ICP returns Ok with a motion of 57.1 mm and 3.29°, where the ground truth moved
+by 19.2 mm and 6.88°, an error of 39.2 mm and 4.52°, just below the 50 mm and 5° of a jump. It
+finds 33 thousand inliers instead of the usual 140 thousand, and the fused frame raises the mean
+absolute depth difference of the model agreement from 31 mm to 133 mm. From frame 156 on, it
+reports every frame as a failure: Implausible in 115 frames, in which at most 30 thousand pixels
+were associated with the model, and NotEnoughCorrespondences in 280. The pipeline holds the pose
+and the model of frame 155, which the camera does not come back to, so no later frame is tracked
+again. This is the documented behaviour of a tracking failure (see `Pipeline::processFrame`): the
+pipeline has no relocalization. The model therefore stays consistent with the fused frames, with a
+mean absolute depth difference of 15.35 mm over the 156 fused frames, against 281.7 mm over the
+410 of the baseline, and the ATE of the whole run (D3) measures the held pose. D3 is reported, not
+judged. On PoCL the OpenCL ICP rejects frame 155 as Implausible (15 thousand inliers) and holds the
+pose of frame 154 from there on, with the same outcome: which of the two happens at the edge of
+the basin of the ICP depends on the rounding of the device.
+
+The ground truth runs (D4) pass on both devices; on PoCL, the device of the baselines:
+
+```
+$ tools/compare_benchmark.sh --rules groundtruth --ignore-parameter normal_deriv_trunc_m docs/benchmarks/baseline/fr1_xyz_groundtruth build/benchmarks/fr1_xyz_groundtruth
+rules groundtruth
+baseline docs/benchmarks/baseline/fr1_xyz_groundtruth (revision 879ee1c, tracker gt, 757 frames)
+candidate build/benchmarks/fr1_xyz_groundtruth (revision 06975d0, tracker gt, 757 frames)
+INFO parameter normal_deriv_trunc_m ignored: baseline 0.3, candidate (not recorded)
+PASS tracking: 757 frames with model agreement in both runs
+PASS agreement.coverage: largest coverage difference 1.26e-05 (frame 31), limit 0.001
+PASS agreement.depth: largest difference of the mean absolute depth difference 0.0123 mm (frame 265), limit 0.5 mm
+RESULT PASS
+
+$ tools/compare_benchmark.sh --rules groundtruth --ignore-parameter normal_deriv_trunc_m docs/benchmarks/baseline/fr1_desk_groundtruth build/benchmarks/fr1_desk_groundtruth
+rules groundtruth
+baseline docs/benchmarks/baseline/fr1_desk_groundtruth (revision ae3c52f, tracker gt, 551 frames)
+candidate build/benchmarks/fr1_desk_groundtruth (revision 06975d0, tracker gt, 551 frames)
+INFO parameter normal_deriv_trunc_m ignored: baseline 0.3, candidate (not recorded)
+PASS tracking: 551 frames with model agreement in both runs
+PASS agreement.coverage: largest coverage difference 3.76e-05 (frame 249), limit 0.001
+PASS agreement.depth: largest difference of the mean absolute depth difference 0.157 mm (frame 247), limit 0.5 mm
+RESULT PASS
+```
+
+As in the toolchain results above, the largest differences of fr1/desk lie where the scene has
+left the volume, in frames 235 to 253 with a coverage of 0.12 to 0.18; in frames 0 to 149 they are
+at most 0.011 mm and 1.3e-5. On the integrated GPU, whose arithmetic differs from that of PoCL, the
+largest differences are 1.68e-5 in the coverage and 0.0121 mm in the mean absolute depth
+difference on fr1/xyz, and 1.17e-4 and 0.45 mm (frame 243, 90% of the limit) on fr1/desk, again in
+the frames outside the volume (239 to 246, coverage 0.11 to 0.15); in frames 0 to 149 of fr1/desk
+they are at most 0.0093 mm and 1.3e-5.
+
+#### Speed of the two ICPs
+
+The two ICPs were measured in one session on the integrated GPU, in three pairs of runs of each
+frame set whose order alternated (opencl, cpu; cpu, opencl; opencl, cpu), in wall clock time (the
+queue of the program does not profile). The tracking time of a frame is `tracking_ms`: `icp_ms`
+for the CPU ICP, which includes the conversion of the depth image and `cv::cvtColor`, and the sum
+of `preprocessing_ms`, `icp_ms` and `model_pyramid_ms` for the OpenCL ICP. On fr1/desk the frames
+10 to 155 are evaluated, which both ICPs track. Medians and p95 over the frames of the three runs:
+
+| Frame set | Tracker | Tracking | ICP | Preprocessing | Model pyramid | Frame |
+|-----------|---------|----------|-----|---------------|---------------|-------|
+| fr1/xyz | OpenCL ICP | 36.18 / 98.31 ms | 23.81 / 76.21 ms | 8.18 / 19.92 ms | 2.46 / 7.49 ms | 117.93 / 363.24 ms |
+| fr1/xyz | CPU ICP | 128.69 / 201.26 ms | 128.69 / 201.26 ms | (7.47 / 23.41 ms) | (2.41 / 7.82 ms) | 223.18 / 460.55 ms |
+| fr1/desk | OpenCL ICP | 35.75 / 124.36 ms | 24.51 / 104.38 ms | 7.53 / 20.77 ms | 2.27 / 5.82 ms | 115.30 / 258.98 ms |
+| fr1/desk | CPU ICP | 131.19 / 185.07 ms | 131.19 / 185.07 ms | (8.65 / 21.89 ms) | (2.26 / 6.76 ms) | 248.20 / 607.25 ms |
+
+The pipeline also runs the preprocessing and the model pyramid with the CPU ICP (in parentheses);
+they are not part of its tracking time. In each pair the OpenCL ICP was faster: its median tracking
+time per run was 28.3 to 47.9 ms on fr1/xyz and 30.3 to 48.7 ms on fr1/desk, that of the CPU ICP
+89.5 to 165.1 ms and 85.7 to 149.9 ms. The load average (1 minute) of the machine, which ran other
+work, was 11 to 27 during the session, and every stage took 1.3 to 4.7 times as long as in an earlier
+session at a load of 2.7 to 10 (the calm session), with the same kernels and ICP: there the OpenCL
+tracking took 10.2 ms in the median on fr1/xyz (ICP 5.1 ms, preprocessing 3.8 ms), the CPU ICP
+36.9 ms, and a frame 47.1 ms with the OpenCL ICP.
+
+* Gated, passed: the OpenCL tracking on the integrated GPU is faster than the CPU ICP on this
+  machine, in every pair, by a factor of 3.6 in the median on fr1/xyz.
+* Target, met only without load: the median ICP time on the integrated GPU for 640x480 frames was
+  23.8 ms in this session, above the target of 10 ms, and 5.1 ms in the calm session. The time of an
+  ICP iteration grows with the load of the host more than that of the other stages (see the round
+  trips below). Of the frame time of 118 ms, the raycast took 21.3 ms and the ICP 23.8 ms.
+* PoCL, reported: in the gate runs on PoCL, which ran one after the other under a load of 11 to 40
+  from other work, the OpenCL tracking took 574 ms per frame of fr1/xyz in the median (preprocessing
+  455 ms, ICP 99 ms, model pyramid 7.4 ms) and the CPU ICP 132 ms. On a CPU device with 2 threads,
+  the OpenCL tracking is slower than the CPU ICP; the frame took 3.1 s with the OpenCL ICP, 2.2 s of
+  it the raycast.
+
+#### Decisions on real data
+
+The design left some choices of the OpenCL ICP to measurements on fr1/xyz and fr1/desk. The
+measurements below used the integrated GPU; the runs with other settings than those of the
+repository used a build of an earlier version of the commit "Record the OpenCL tracking in the
+benchmarks" that read the setting from the environment and logged the update of every
+Gauss-Newton iteration (not part of the repository).
+
+* Early exit of a pyramid level. A level ended once an update was below 1e-6 rad and 1e-6 m. On
+  the real frames the updates do not vanish, because the correspondences change between
+  iterations: 242 of the 756 tracked frames of fr1/xyz ran all 10 iterations of level 0, whose
+  tenth update still moved the scene by up to 0.22 mm (median 6 µm). This revision ends a level
+  once the update moves the scene by less than 1e-5 m, measured as |S x| = |(L ω, τ)| at the mean
+  inlier depth L (`IcpSettings::minUpdate`):
+
+  | Exit of a level, iterations | fr1/xyz: ATE RMSE | RPE (1 frame) RMSE | Level-0 iterations, frames at the limit | fr1/desk: D1 ATE RMSE, first loss |
+  |-----------------------------|-------------------|--------------------|-----------------------------------------|-----------------------------------|
+  | 1e-6 rad and 1e-6 m, 10/5/4 (before) | 15.260 mm | 3.247 mm, 0.4859° | 6.80, 242 | 23.54 mm, 156 |
+  | never, 10/5/4 | 15.256 mm | 3.248 mm, 0.4861° | 10, 756 | 23.54 mm, 156 |
+  | \|S x\| < 1e-5 m, 10/5/4 (this revision) | 15.261 mm | 3.251 mm, 0.4860° | 4.44, 51 | 23.55 mm, 156 |
+  | \|S x\| < 3e-5 m, 10/5/4 | 15.260 mm | 3.247 mm, 0.4862° | 3.43, 17 | 23.54 mm, 156 |
+  | \|S x\| < 1e-4 m, 10/5/4 | 15.264 mm | 3.249 mm, 0.4861° | 2.60, 2 | 23.53 mm, 156 |
+  | 1e-6 rad and 1e-6 m, 20/10/8 | 15.266 mm | 3.249 mm, 0.4860° | 9.07, 166 | 23.54 mm, 156 |
+
+  No setting changes the tracking measurably, but the iterations cost time: in two interleaved
+  pairs of runs of fr1/xyz the median ICP time fell from 6.9 to 5.9 ms and from 8.2 to 5.5 ms
+  with 1e-5 m. Larger thresholds save more iterations. 1e-5 m is an order of magnitude below the
+  largest errors that the three recovery tests of the ICP measure on the synthetic scenes (0.07 to
+  0.22 mm), and these measurements do not change with it. Twice the iterations on every level do
+  not help either, so the iterations stay 10, 5 and 4. Level 2 still runs its 4 iterations in 708 of
+  the 756 frames of fr1/xyz: its updates do not get below 1e-5 m within them (median 50 µm in the
+  fourth), and levels 1 and 0 finish the alignment.
+* Host round trips or a solve on the device. Every Gauss-Newton iteration reads the sums of the
+  reduction back and solves on the host. An iteration, with the reduction kernel, the read-back and
+  the solve, took 0.41 ms in the median and 2.66 ms in the p95 on the integrated GPU in the calm
+  session (`icp_ms` per iteration over the frames of fr1/xyz), and 1.92 ms and 6.18 ms in the gate
+  session above, under a load of 11 to 27. With 12.3 iterations per frame the
+  ICP took 5.1 ms in the median in the calm session, below the target of 10 ms, so a solve on the
+  device is not needed for the target there. The ICP suffers most from the load of the host, though:
+  the frames at or above the p95 of the ICP time run as many iterations as the others (12.4 against
+  12.3 in the calm session), and their preprocessing is slow as well (12.9 ms against 3.8 ms in the
+  median), so the tail is the latency of the host, which every iteration meets at its blocking read,
+  about 13 times per frame. By the ratio of kernel time to wall time of the synthetic benchmark
+  (`benchmark.tracking`), roughly half of the median ICP time is round trips even without load. A
+  solve of the coarse levels on the device, or one read-back per level, is left to a later change,
+  with the host solver as the test oracle.
+* The vertices of the current frame recomputed from the depth inside the ICP kernel. Measured
+  on the ICP before its integration, it saves 0.4 to 0.8 ms of kernel time with the same results,
+  at most 2% of the frame time of 47 ms of the calm session, at the price of another interface of
+  `Icp`. Not done.
+* A cheaper bilateral filter. The preprocessing of the current frame, with the 13x13 bilateral
+  filter, took 3.8 ms of the 47 ms of a frame in the calm session. It does not dominate the
+  frame; not done.
+* The degeneracy threshold τ = 1e-4. The smallest ratio of the eigenvalues of the scaled normal
+  equations is 0.00177 to 0.0326 on fr1/xyz and 0.0038 to 0.0284 in the tracked frames of
+  fr1/desk, at least 18 times τ: all 6 directions are updated in every frame. The smallest
+  ratios belong to views dominated by planes, like frames 614 to 621 of fr1/xyz (desk top and
+  floor, ratios 0.0018 to 0.0021). Their errors are those of the CPU ICP, which has no such
+  threshold (frame 617: 10.69 mm and 9.06 mm), and over the quarter of the frames of fr1/xyz with
+  the smallest ratios (below 0.0061) the RPE (1 frame) RMSE is 3.29 mm and 0.526° for the OpenCL
+  ICP and 3.16 mm and 0.517° for the CPU ICP, about the same ratio of the errors as over all
+  frames. There is no sign of drift along weakly constrained directions; τ stays.
+* Constant velocity. `Settings::constantVelocity` (off) starts the tracking from the motion of
+  the frame before. On fr1/xyz it changes nothing (ATE RMSE 15.263 mm); on fr1/desk the first
+  loss moves from frame 156 to 163, but as a jump: the guess carries the ICP into a wrong
+  alignment that passes the plausibility checks. It stays a setting of the library without an
+  option of the program.
+* Motions outside the basin of the guess. On the synthetic scene of the tests, sideways motions of
+  12 to 18 cm from the guess are reported Ok with the pose of the guess, which the plausibility
+  checks cannot see. The camera of the frame sets moves by at most 32 mm and 2.7° (fr1/xyz) and
+  45 mm and 6.9° (fr1/desk) from one frame to the next. Measured as a displacement of the scene, the
+  rotations matter as well: a rotation of 6.9° moves the scene by about 12 cm at 1 m, the range of
+  the synthetic false Ok. That happened on fr1/desk: frame 155, the largest rotation of either set
+  (6.88°), was returned Ok and fused on the integrated GPU with an error of 39.2 mm and 4.52° (see
+  above), a wrong local minimum that trades rotation for translation, while PoCL rejected it. No
+  check was added, because none of the recorded statistics separates that frame from the frames 133
+  to 154 before it, which were tracked: its rmse (10.1 mm) and smallest eigenvalue ratio (0.0077)
+  lie within theirs (6.6 to 13.5 mm, 0.0049 to 0.028), and its 32684 inliers, the fewest of the run,
+  are 16% below those of frame 152; its inlier ratio, 0.16 of 203801 valid points, is the lowest of
+  the run as well, against 0.196 for frame 152 and the limit of 0.1. A threshold between the two
+  would be fitted to one frame. Discriminators are evaluated on frames 130 to 160 of fr1/desk in a
+  later change.

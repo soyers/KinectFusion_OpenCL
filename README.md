@@ -52,6 +52,7 @@ All presets except `debug` are built in CI and treat compiler warnings as errors
 
 The OpenCL kernels are compiled into the executable, so it does not need the source tree and can be started from any directory.
 Without options, started from the repository root, it reconstructs the downloaded fr1/xyz sequence, tracking the camera with the ICP of the pipeline on the OpenCL device, and shows the measured and the predicted surface in windows.
+The ICP of the pipeline is meant for GPUs: on PoCL, an OpenCL device on the CPU, with 2 threads and under load from other work, it took 0.57 s to track a frame of fr1/xyz in the median, the ICP of OpenCV (`--tracker cpu`) 0.13 s (see [docs/benchmarks.md](docs/benchmarks.md#speed-of-the-two-icps)).
 `--help` lists the options:
 
 | Option | Default | Meaning |
