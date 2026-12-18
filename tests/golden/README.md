@@ -135,6 +135,33 @@ smaller in the rotation and 37 times smaller in the mean absolute depth differen
 of halving the raycast step. In ground truth mode the trajectory is now the ground truth up to the
 rounding of double (ATE `4.1e-13` m instead of `6e-8` m), which `e2e.groundtruth` checks.
 
+### Placement of the volume from the depth
+
+The first frame places the volume on the centroid of its measured points. They are now
+back-projected from the depth of the frame on the host, in double, instead of taken from a vertex
+map computed in float on the device, so the volume moves by the rounding of that map. Largest
+differences per frame from the golden outputs and from the outputs before the change (those of
+the poses in double above), on the same CPU with PoCL 6.0:
+
+| Run | Position | Rotation | Coverage | Mean absolute depth difference |
+|-----|----------|----------|----------|--------------------------------|
+| ground truth, from the golden outputs | `1.9e-7` m | `3.4e-6`° | 0 | `1.9e-6` m (frame 3) |
+| ground truth, from the outputs before | `2.4e-8` m | 0 | 0 | `2.3e-9` m |
+| ICP, from the golden outputs | `2.5e-6` m | `0.0060`° (frame 4) | 0 | `1.5e-5` m (frame 4) |
+| ICP, from the outputs before | `1.6e-6` m | `0.0025`° (frame 4) | `3.3e-6` | `7.5e-6` m (frame 4) |
+| ICP with an untrackable frame, from the outputs before | `1.3e-6` m | `0.00062`° | 0 | `1.8e-6` m |
+
+All differences are within the tolerances, which stay. The CPU ICP amplifies the shift of the
+volume by `2.4e-8` m to differences of up to `1.6e-6` m and `0.0025`°, as it amplifies other
+rounding differences; the rotation of the ICP run now uses 60% of its tolerance of `0.01`°.
+
+On the integrated GPU of the same machine (AMD Radeon Graphics, Mesa rusticl), the differences
+from the outputs before are of the same order: `2.4e-8` m in the position and `2.0e-6` m in the
+mean absolute depth difference (frame 3) in the ground truth run, up to `3.9e-6` m, `0.008`° and
+`1.9e-5` m in the ICP runs. From the golden outputs, the rotation of the ICP run grows there from
+`0.0070`° to `0.0097`° (frame 4), 97% of its tolerance. The tolerances belong to the stack above,
+which CI runs; on this GPU the ICP run still passes, with little margin.
+
 ## The input
 
 The sequence is written by `make_synthetic_tum`, which is built with the toolchain under test, so

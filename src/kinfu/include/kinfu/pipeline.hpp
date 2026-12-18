@@ -83,10 +83,10 @@ public:
     // at the pose T_volume_camera of its camera and predicts the surface from that pose (model()).
     // The pose is T_volume_camera_override if it is given, which must be a finite rigid transformation
     // (see isRigid in pose.hpp). Without it, the first frame places the volume: its camera is oriented
-    // like the volume, which is centred on the centroid of the valid vertices of the frame. The
-    // pipeline does not track the camera, so a later frame without a pose is rejected. A rejected
-    // frame (std::invalid_argument, also for an invalid pose or a frame of another size) changes
-    // nothing.
+    // like the volume, which is centred on the centroid of the points that the valid depths of the
+    // frame measure. The pipeline does not track the camera, so a later frame without a pose is
+    // rejected. A rejected frame (std::invalid_argument, also for an invalid pose or a frame of
+    // another size) changes nothing.
     [[nodiscard]] FrameResult processFrame(const DepthFrameView& frame,
                                            const std::optional<Eigen::Isometry3d>& T_volume_camera_override = {});
 

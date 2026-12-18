@@ -1,9 +1,9 @@
 #include "kinfu/pipeline.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <span>
 #include <stdexcept>
-#include <vector>
 
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/pose.hpp"
@@ -11,16 +11,21 @@
 namespace kinfu {
 namespace {
 
-// The centroid of the valid (not NaN) vertices of a planar vertex map, the origin if none is valid
-Eigen::Vector3d centroidOfValidVertices(std::span<const float> vertices)
+// The centroid of the points in the camera frame that the valid (not NaN) depths of an image of the
+// size of intrinsics measure, the origin if no depth is valid. The points are back-projected in double
+// (see Intrinsics).
+Eigen::Vector3d centroidOfValidDepths(std::span<const float> depth, const Intrinsics& intrinsics)
 {
-    const std::size_t pixels = vertices.size() / 3;
     Eigen::Vector3d sum = Eigen::Vector3d::Zero();
     std::size_t valid = 0;
-    for (std::size_t i = 0; i < pixels; ++i) {
-        const Eigen::Vector3d vertex(vertices[i], vertices[i + pixels], vertices[i + 2 * pixels]);
-        if (!vertex.hasNaN()) {
-            sum += vertex;
+    std::size_t i = 0;
+    for (int v = 0; v < intrinsics.height; ++v) {
+        for (int u = 0; u < intrinsics.width; ++u, ++i) {
+            const double z = depth[i];
+            if (std::isnan(z))
+                continue;
+            sum += z * Eigen::Vector3d((u - double{intrinsics.cx}) / intrinsics.fx,
+                                       (v - double{intrinsics.cy}) / intrinsics.fy, 1.);
             ++valid;
         }
     }
@@ -107,8 +112,10 @@ SurfaceMaps Pipeline::model() const
 
 Eigen::Isometry3d Pipeline::poseCentringTheVolume() const
 {
+    // From the depth that is fused, so that the placement does not depend on how the vertex maps are
+    // computed. Only the first frame is downloaded for it, so its points are back-projected on the host.
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
-    T_volume_camera.translation() = -centroidOfValidVertices(gpu::download<float>(queue_, surface_.vertices()));
+    T_volume_camera.translation() = -centroidOfValidDepths(gpu::download<float>(queue_, input_.depth()), intrinsics_);
     return T_volume_camera;
 }
 
