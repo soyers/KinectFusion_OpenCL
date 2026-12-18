@@ -114,6 +114,27 @@ The generated sequence (see [The input](#the-input)) differs from the reference 
 pose value, the x coordinate of the camera in frame 1, by `1e-7` (`0.7816841` instead of
 `0.7816840`), also a rounding difference of the vectorized Eigen. The images are identical.
 
+### Poses in double precision
+
+The camera poses are composed in double precision and rounded to float only for the kernels;
+before, the motions of the ICP were accumulated, and the poses composed and inverted, in float. The
+kernels therefore see poses that differ by rounding, and the trajectory is written with the poses
+in double. Largest differences per frame from the golden outputs and from the outputs before the
+change (those of the move to Ubuntu 26.04 above), on the same CPU with PoCL 6.0:
+
+| Run | Position | Rotation | Coverage | Mean absolute depth difference |
+|-----|----------|----------|----------|--------------------------------|
+| ground truth, from the golden outputs | `2.1e-7` m | `4.0e-6`° | 0 | `1.9e-6` m (frame 3) |
+| ground truth, from the outputs before | `1.2e-7` m | `2.2e-6`° | 0 | `1.9e-6` m (frame 3) |
+| ICP, from the golden outputs | `2.7e-6` m | `0.0041`° (frame 3) | `3.3e-6` | `2.3e-5` m (frame 4) |
+| ICP, from the outputs before | `1.6e-6` m | `0.0019`° (frame 4) | `3.3e-6` | `2.8e-6` m |
+| ICP with an untrackable frame, from the outputs before | `1.0e-6` m | `0.0010`° | 0 | `1.9e-6` m |
+
+All differences are within the tolerances, which stay. The change of the ICP run is 17 times
+smaller in the rotation and 37 times smaller in the mean absolute depth difference than the effect
+of halving the raycast step. In ground truth mode the trajectory is now the ground truth up to the
+rounding of double (ATE `4.1e-13` m instead of `6e-8` m), which `e2e.groundtruth` checks.
+
 ## The input
 
 The sequence is written by `make_synthetic_tum`, which is built with the toolchain under test, so

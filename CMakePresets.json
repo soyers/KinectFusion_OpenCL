@@ -53,13 +53,25 @@
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "clang++"
       }
+    },
+    {
+      "name": "library",
+      "displayName": "Release of the library and its tests without the program, OpenCV and CLI11, warnings are errors",
+      "inherits": "release",
+      "cacheVariables": {
+        "KINFU_BUILD_APP": "OFF",
+        "CMAKE_DISABLE_FIND_PACKAGE_OpenCV": "ON",
+        "CMAKE_DISABLE_FIND_PACKAGE_CLI11": "ON"
+      },
+      "warnings": { "unusedCli": false }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
     { "name": "debug", "configurePreset": "debug" },
     { "name": "asan-ubsan", "configurePreset": "asan-ubsan" },
-    { "name": "clang-release", "configurePreset": "clang-release" }
+    { "name": "clang-release", "configurePreset": "clang-release" },
+    { "name": "library", "configurePreset": "library" }
   ],
   "testPresets": [
     {
@@ -82,6 +94,7 @@
         "UBSAN_OPTIONS": "print_stacktrace=1"
       }
     },
-    { "name": "clang-release", "inherits": "base", "configurePreset": "clang-release" }
+    { "name": "clang-release", "inherits": "base", "configurePreset": "clang-release" },
+    { "name": "library", "inherits": "base", "configurePreset": "library" }
   ]
 }

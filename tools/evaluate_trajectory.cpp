@@ -19,8 +19,7 @@
 
 #include "trajectory_evaluation.hpp"
 
-namespace
-{
+namespace {
 
 // Maximum time difference of associated poses in seconds, as in the evaluation tools of the benchmark
 const double kMaxTimeDifference = 0.02;
@@ -34,24 +33,21 @@ void print(const std::string& prefix, const trajectory_evaluation::ErrorStatisti
               << prefix << ".max_" << unit << " " << statistics.max << "\n";
 }
 
-}
+} // namespace
 
 int main(int argc, char** argv)
 {
     using namespace trajectory_evaluation;
     const std::string usage = "Usage: " + std::string(argv[0]) + " GROUNDTRUTH ESTIMATE";
-    if (argc == 2 && (std::string(argv[1]) == "-h" || std::string(argv[1]) == "--help"))
-    {
+    if (argc == 2 && (std::string(argv[1]) == "-h" || std::string(argv[1]) == "--help")) {
         std::cout << usage << "\n";
         return EXIT_SUCCESS;
     }
-    if (argc != 3)
-    {
+    if (argc != 3) {
         std::cerr << usage << "\n";
         return EXIT_FAILURE;
     }
-    try
-    {
+    try {
         const std::vector<StampedPose> groundTruth = readTrajectory(argv[1]);
         const std::vector<StampedPose> estimate = readTrajectory(argv[2]);
         const std::vector<Association> associations = associate(groundTruth, estimate, kMaxTimeDifference);
@@ -70,9 +66,7 @@ int main(int argc, char** argv)
         print("rpe.1s.translation", rpeSecond.translation, "m");
         print("rpe.1s.rotation", rpeSecond.rotation, "deg");
         return EXIT_SUCCESS;
-    }
-    catch (const std::exception& e)
-    {
+    } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << '\n';
         return EXIT_FAILURE;
     }

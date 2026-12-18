@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 #Copyright (c) 2016, Sebastian Soyer
-"""Downloads a fr1 sequence of the TUM RGB-D benchmark (default fr1/xyz) into data/ and writes the
-association file rgbd_assoc_poses.txt that is read by KinectFusion_OpenCL.
+"""Downloads a sequence of the TUM RGB-D benchmark (default fr1/xyz) into data/ and writes the
+association file rgbd_assoc_poses.txt that is read by kinect_fusion.
 
-    downloadFreiburg.py [sequence]      e.g. fr1/desk
+    downloadFreiburg.py [sequence]      e.g. fr1/desk, fr2/xyz
 
-KinectFusion_OpenCL uses the intrinsics of the fr1 camera, so the sequences of the fr2 and fr3
-cameras are refused.
+kinect_fusion defaults to the intrinsics of the fr1 camera. The script prints the command line for
+the sequence, with the intrinsics of the fr2 and fr3 cameras as options. The depth images of every
+camera have 5000 units per metre, the default of kinect_fusion.
 
 Every line of the association file has the format
     <pose time> tx ty tz qx qy qz qw <depth time> <depth file> <color time> <color file>
@@ -25,21 +26,43 @@ DATASET_BASE_URL = "https://cvg.cit.tum.de/rgbd/dataset/"
 DEFAULT_SEQUENCE = "fr1/xyz"
 ASSOC_FILENAME = "rgbd_assoc_poses.txt"
 MAX_TIME_DIFFERENCE = 0.02
+# The options of kinect_fusion for the intrinsics of the cameras, by the number of the camera in the
+# name of a sequence. The depth images are registered to the color camera, whose intrinsics are
+# listed at https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats; those of fr1 are the
+# default of kinect_fusion. The same page recommends the ROS defaults (525, 525, 319.5, 239.5) for
+# the registered images of all cameras; the calibrated intrinsics are used as for fr1, whose values
+# the baselines were measured with. TUM scaled the depth images of every sequence by the depth
+# correction of its camera before publishing them, so 5000 units per metre, the default of
+# --depth-scale, applies to all of them.
+CAMERA_OPTIONS = {
+    "1": [],
+    "2": ["--fx", "520.9", "--fy", "521.0", "--cx", "325.1", "--cy", "249.7"],
+    "3": ["--fx", "535.4", "--fy", "539.2", "--cx", "320.1", "--cy", "247.6"],
+}
 
 
-def dataset(sequence):
-    """Returns the dataset name and the archive URL of a fr1 sequence named as in the benchmark,
-    e.g. fr1/desk -> rgbd_dataset_freiburg1_desk."""
+def parse_sequence(sequence):
+    """Returns the number of the camera and the scene of a sequence named as in the benchmark,
+    e.g. fr1/desk -> ("1", "desk")."""
     match = re.fullmatch(r"fr([1-3])/(\w+)", sequence)
     if match is None:
         raise ValueError("Unknown sequence %r, expected a name like fr1/xyz" % sequence)
-    camera, scene = match.groups()
-    if camera != "1":
-        raise ValueError("Unsupported sequence %r: KinectFusion_OpenCL uses the intrinsics of the fr1 camera, "
-                         "sequences of the fr%s camera would be reconstructed with wrong intrinsics. "
-                         "Use a fr1 sequence such as fr1/desk." % (sequence, camera))
+    return match.groups()
+
+
+def dataset(sequence):
+    """Returns the dataset name and the archive URL of a sequence named as in the benchmark,
+    e.g. fr1/desk -> rgbd_dataset_freiburg1_desk."""
+    camera, scene = parse_sequence(sequence)
     name = "rgbd_dataset_freiburg%s_%s" % (camera, scene)
     return name, "%sfreiburg%s/%s.tgz" % (DATASET_BASE_URL, camera, name)
+
+
+def command_line(sequence, dataset_dir):
+    """Returns the arguments of kinect_fusion for the sequence in dataset_dir: the folder and the
+    intrinsics of its camera."""
+    camera, _ = parse_sequence(sequence)
+    return ["--input", dataset_dir] + CAMERA_OPTIONS[camera]
 
 
 def reporthook(blocknum, blocksize, totalsize):
@@ -110,7 +133,7 @@ def main():
     parser = argparse.ArgumentParser(description="Downloads a sequence of the TUM RGB-D benchmark into "
                                                  "data/ and writes its association file " + ASSOC_FILENAME + ".")
     parser.add_argument("sequence", nargs="?", default=DEFAULT_SEQUENCE,
-                        help="fr1 sequence as named in the benchmark, e.g. fr1/desk (default: %(default)s)")
+                        help="sequence as named in the benchmark, e.g. fr1/desk (default: %(default)s)")
     args = parser.parse_args()
     try:
         name, url = dataset(args.sequence)
@@ -122,7 +145,12 @@ def main():
     if not os.path.exists(archive):
         download(url, archive)
     extract(archive, data_dir)
-    write_association(os.path.join(data_dir, name))
+    dataset_dir = os.path.join(data_dir, name)
+    write_association(dataset_dir)
+    print("Reconstruct it with: ./build/release/kinect_fusion " + " ".join(command_line(args.sequence, dataset_dir)))
+    print("By default the volume is a cube of 3 m centred on the surface of the first frame, and depths beyond "
+          "3 m are ignored: scenes that reach farther, such as most fr2 sequences, need larger --volume-size "
+          "and --depth-truncation.")
 
 
 if __name__ == "__main__":

@@ -15,8 +15,14 @@ opencl.device_version OpenCL 3.0 PoCL HSTR: cpu-x86_64-pc-linux-gnu-haswell
 opencl.driver_version 5.0+debian
 parameters.use_icp 0
 parameters.max_frames 0
+parameters.fx 517.3
+parameters.fy 516.5
+parameters.cx 318.6
+parameters.cy 255.3
+parameters.depth_scale 5000
 parameters.volume_res 256
 parameters.volume_size_m 3
+parameters.depth_min_m 0.01
 parameters.depth_truncation_m 3
 parameters.normal_deriv_trunc_m 0.3
 parameters.tsdf_max_trunc_m 0.03

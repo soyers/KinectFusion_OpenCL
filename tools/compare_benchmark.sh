@@ -120,8 +120,10 @@ check_run() {
 check_run "$baseline"
 check_run "$candidate"
 
-# Runs are only comparable on the same frames with the same parameters
-for key in dataset frame_set.cksum $(awk '$1 ~ /^parameters\./ { print $1 }' "$baseline/summary.txt"); do
+# Runs are only comparable on the same frames with the same parameters. A parameter that only one
+# run records is a difference too, so that a parameter that a run does not record is never assumed.
+parameters=$(awk '$1 ~ /^parameters\./ && !seen[$1]++ { print $1 }' "$baseline/summary.txt" "$candidate/summary.txt")
+for key in dataset frame_set.cksum $parameters; do
     if [ "$(summary_value "$baseline" "$key")" != "$(summary_value "$candidate" "$key")" ]; then
         input_error "the runs differ in $key: '$(summary_value "$baseline" "$key")' and '$(summary_value "$candidate" "$key")'"
     fi

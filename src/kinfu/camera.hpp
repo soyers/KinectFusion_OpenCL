@@ -1,0 +1,24 @@
+#pragma once
+
+#include <cstddef>
+
+#include <Eigen/Core>
+
+#include "kinfu/intrinsics.hpp"
+
+namespace kinfu {
+
+// The largest number of pixels of an image: the kernels index the planar maps of 3 values per pixel
+// with 32-bit unsigned integers
+inline constexpr std::size_t kMaxPixels = 0xffffffffu / 3;
+
+// intrinsics, after checking that they describe an image (positive size, at most kMaxPixels pixels,
+// positive and finite focal lengths, finite principal point). Throws std::invalid_argument otherwise.
+const Intrinsics& validated(const Intrinsics& intrinsics);
+
+// The camera matrix K = [[fx, 0, cx], [0, fy, cy], [0, 0, 1]]
+[[nodiscard]] Eigen::Matrix3f cameraMatrix(const Intrinsics& intrinsics);
+
+[[nodiscard]] std::size_t pixelCount(const Intrinsics& intrinsics);
+
+} // namespace kinfu

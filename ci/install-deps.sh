@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the build and test dependencies on Ubuntu 26.04.
+# Installs the build and test dependencies and clang-format for the format check on Ubuntu 26.04.
 # Used by the GitHub Actions workflow and by ci/Dockerfile, so CI and local
 # container runs use the same package set.
 #
@@ -17,15 +17,16 @@ $SUDO apt-get update
 $SUDO apt-get install -y --no-install-recommends \
     build-essential \
     clang \
+    clang-format \
     cmake \
     ninja-build \
-    pkg-config \
     python3 \
-    libboost-program-options-dev \
+    libcli11-dev \
     libeigen3-dev \
     libopencv-dev \
     libgtest-dev \
     ocl-icd-opencl-dev \
-    opencl-headers \
+    opencl-c-headers \
+    opencl-clhpp-headers \
     pocl-opencl-icd \
     clinfo
