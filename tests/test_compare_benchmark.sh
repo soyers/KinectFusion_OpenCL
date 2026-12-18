@@ -237,6 +237,21 @@ copy_run "$work/icp" "$work/extra_parameter"
 echo "parameters.depth_scale 5000" >> "$work/extra_parameter/summary.txt"
 check extra_parameter 2 "" "the runs differ in parameters.depth_scale: '' and '5000'" --rules xyz "$work/icp" "$work/extra_parameter"
 check missing_parameter 2 "" "the runs differ in parameters.depth_scale: '5000' and ''" --rules xyz "$work/extra_parameter" "$work/icp"
+# --ignore-parameter: a parameter that the candidate no longer records, and one that differs
+check ignored_missing_parameter 0 "" "INFO parameter depth_scale ignored: baseline 5000, candidate (not recorded)" \
+    --rules xyz --ignore-parameter depth_scale "$work/extra_parameter" "$work/icp"
+copy_run "$work/icp" "$work/other_volume"
+set_summary "$work/other_volume" parameters.volume_res 512
+check ignored_parameters 0 "" "INFO parameter volume_res ignored: baseline 256, candidate 512" \
+    --rules xyz --ignore-parameter depth_scale --ignore-parameter volume_res "$work/extra_parameter" "$work/other_volume"
+check ignored_parameters_listed 0 "" "INFO parameter depth_scale ignored: baseline 5000, candidate (not recorded)" \
+    --rules xyz --ignore-parameter depth_scale --ignore-parameter volume_res "$work/extra_parameter" "$work/other_volume"
+check ignored_other_parameter 2 "" "the runs differ in parameters.volume_res: '256' and '512'" \
+    --rules xyz --ignore-parameter depth_scale "$work/extra_parameter" "$work/other_volume"
+check ignored_unknown_parameter 2 "" "--ignore-parameter fx: neither run records parameters.fx" \
+    --rules xyz --ignore-parameter fx "$work/icp" "$work/icp_copy"
+check ignored_prefixed_name 2 "" "--ignore-parameter takes the name of a parameter without 'parameters.'" \
+    --rules xyz --ignore-parameter parameters.volume_res "$work/icp" "$work/other_volume"
 copy_run "$work/icp" "$work/missing_pose"
 awk '/^#/ || ++n < 600 { print }' "$work/icp/trajectory.txt" > "$work/missing_pose/trajectory.txt"
 check missing_pose 2 "" "does not have one pose for each of the 600 frames" --rules xyz "$work/icp" "$work/missing_pose"

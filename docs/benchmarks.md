@@ -236,7 +236,7 @@ records the OpenCL platform and driver versions to compare with the baselines.
 `tools/benchmark.sh` on the same frame set with the same parameters:
 
 ```sh
-tools/compare_benchmark.sh --rules xyz|desk|groundtruth [--prefix <n>] [--data-dir <dir>] [--build-dir <dir>] <baseline dir> <candidate dir>
+tools/compare_benchmark.sh --rules xyz|desk|groundtruth [--prefix <n>] [--data-dir <dir>] [--build-dir <dir>] [--ignore-parameter <name>]... <baseline dir> <candidate dir>
 ```
 
 It reads only `trajectory.txt`, `frames.csv` and `summary.txt` of the runs, the model agreement
@@ -247,6 +247,14 @@ that of the `release` preset); the trajectory of the tracked frames and the firs
 are cut out of `trajectory.txt` with the tracking status of `frames.csv`, and the first jump is
 found by bisection over the number of poses evaluated. The exit code is 0 if all rules pass, 1 if
 a rule fails and 2 for invalid arguments or runs that can not be compared.
+
+The runs must have the same frame set (`dataset`, `frame_set.cksum`) and the same parameters
+(`parameters.*`); a parameter that only one of them records is a difference as well, so that a
+value is never assumed for a run. `--ignore-parameter <name>` exempts `parameters.<name>` from
+this check, for example a parameter that a later revision no longer has, and prints its values
+(`INFO parameter <name> ignored: baseline <value>, candidate <value>`, `(not recorded)` for a
+missing one). The option can be given more than once; a name that neither run records is an
+error. The baselines themselves are never edited.
 
 `--prefix <n>` changes the 130 frames of D1. D1 requires no failure and no jump, so the prefix
 must end before the first loss event of the baseline, or the baseline would fail against itself:
