@@ -56,3 +56,10 @@ add_executable(kinfu_tracking_scene_tests test_icp.cpp test_preprocessing.cpp)
 target_link_libraries(kinfu_tracking_scene_tests PRIVATE kinfu_tracking_scene_support GTest::gtest_main)
 gtest_discover_tests(kinfu_tracking_scene_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${longTimeout} LABELS opencl)
+
+# Timing of preprocessing and ICP at 640x480, on the synthetic scene and noise model of the tests
+# (see tracking_benchmark.cpp); the test only runs it once.
+add_executable(kinfu_tracking_benchmark tracking_benchmark.cpp)
+target_link_libraries(kinfu_tracking_benchmark PRIVATE kinfu_tracking_scene_support)
+add_test(NAME benchmark.tracking COMMAND kinfu_tracking_benchmark 1 0)
+set_tests_properties(benchmark.tracking PROPERTIES TIMEOUT ${mediumTimeout} LABELS opencl)
