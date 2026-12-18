@@ -40,6 +40,10 @@ struct IcpStep {
     double minEigenvalueRatio; // lambda_min / lambda_max of the scaled system
 };
 
+// The inliers that a pyramid level with the given number of pixels needs, max(minInliers,
+// minInlierFraction * pixels)
+[[nodiscard]] double requiredInliers(const IcpSolverSettings& settings, std::int64_t pixels);
+
 // Solver and status rules of the ICP, pure host math.
 //
 // The rotation block of A has units of m^2, the translation block is dimensionless. Scaling

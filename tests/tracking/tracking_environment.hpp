@@ -8,11 +8,9 @@
 
 namespace kinfu::test {
 
-// The OpenCL device of the other kernel tests (openclEnvironment, which also holds the programs of
-// the components of the pipeline) with the programs of the tracking, built once per binary with
-// kProgramOptions.
+// Handles of the OpenCL device of the other kernel tests and of the programs of the tracking, those
+// of openclEnvironment, which builds them once per binary with kProgramOptions.
 struct TrackingEnvironment {
-    // Handles of openclEnvironment().device
     cl::Device device;
     cl::Context context;
     cl::CommandQueue queue;    // in order, without profiling

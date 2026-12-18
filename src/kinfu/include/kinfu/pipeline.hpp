@@ -25,14 +25,20 @@ namespace kinfu {
 // stage that did not run took 0 ms.
 struct StageTimings {
     double preprocessing = 0.; // upload and conversion of the frame, its vertex and normal pyramid
+    double icp = 0.;           // tracking of the camera
     double integration = 0.;
     double raycast = 0.;
+    double modelPyramid = 0.; // levels 1.. of the vertex and normal pyramid of the model
 };
 
+// fused == (status == Ok), and icp is set exactly when the pipeline tracked the frame: a first frame
+// that does not place the volume (see Pipeline::processFrame) is NotEnoughCorrespondences without it.
 struct FrameResult {
-    Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity(); // the pose of the camera of the frame
+    // The pose of the camera of the frame, that of the last fused frame if the tracking failed, the
+    // identity before the volume is placed
+    Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
     bool fused = false; // whether the frame was integrated into the volume
-    // Of the tracking of the camera, Ok if the pipeline did not track it
+    // Of the tracking of the camera, Ok for a fused frame that the pipeline did not track
     TrackingStatus status = TrackingStatus::Ok;
     std::optional<IcpStatistics> icp; // of the tracking, if the pipeline tracked the camera
     StageTimings timings;
@@ -48,15 +54,17 @@ struct SurfaceMaps {
     cl::Buffer colors; // RGB in [0, 1]
 };
 
-// KinectFusion: measures the surface in the depth frames of a moving camera, fuses them into a TSDF
-// volume and predicts the surface that the camera sees from the volume. Owns its components and
-// their device buffers. Not thread-safe.
+// KinectFusion: measures the surface in the depth frames of a moving camera, tracks the camera
+// against the surface predicted from the volume, fuses the frames into a TSDF volume and predicts
+// the surface that the camera sees from the volume. Owns its components and their device buffers.
+// Not thread-safe.
 class Pipeline {
 public:
     // The programs of the components (see their buildProgram), built once per device
     struct Programs {
         cl::Program inputFrame;
         cl::Program preprocessing;
+        cl::Program icp;
         cl::Program tsdfVolume;
         cl::Program raycaster;
 
@@ -80,14 +88,23 @@ public:
     Pipeline& operator=(Pipeline&&) = default;
     ~Pipeline() = default;
 
-    // Measures the surface in frame, which has the size of the intrinsics (measurement()), fuses it
-    // into the volume at the pose T_volume_camera of its camera and predicts the surface from that
-    // pose (model()). The pose is T_volume_camera_override if it is given, which must be a finite
-    // rigid transformation (see isRigid in pose.hpp). Without it, the first frame places the volume:
-    // its camera is oriented like the volume, which is centred on the centroid of the points that the
-    // valid depths of the frame measure. The pipeline does not track the camera, so a later frame
-    // without a pose is rejected. A rejected frame (std::invalid_argument, also for an invalid pose or
-    // a frame of another size) changes nothing.
+    // Measures the surface in frame, which has the size of the intrinsics (measurement()), finds the
+    // pose T_volume_camera of its camera, fuses the frame into the volume at that pose and predicts the
+    // surface from it (model()).
+    //
+    // The pose is T_volume_camera_override if it is given, which must be a finite rigid
+    // transformation (see isRigid in pose.hpp). Without it, the first frame places the volume: its
+    // camera is oriented like the volume, which is centred on the centroid of the points that the
+    // valid depths of the frame measure. A frame with fewer valid depths than the ICP needs on level
+    // 0 (see requiredInliers in icp_solver.hpp), too few to track a frame against the model predicted
+    // from it, does not place the volume: it is not fused, its status is NotEnoughCorrespondences,
+    // and the next frame without a pose tries again. Every later frame is tracked: the ICP (see Icp)
+    // estimates the motion of its camera from the camera of the model prediction, starting from no
+    // motion or, with Settings::constantVelocity, from the motion of the frame before if that frame
+    // was tracked. If the tracking fails (status not Ok), the frame is not fused: the pose and the
+    // model prediction of the last fused frame stay, and the tracking of the next frame starts from
+    // no motion. A rejected frame (std::invalid_argument, for an invalid pose or a frame of another
+    // size) changes nothing.
     [[nodiscard]] FrameResult processFrame(const DepthFrameView& frame,
                                            const std::optional<Eigen::Isometry3d>& T_volume_camera_override = {});
 
@@ -95,24 +112,33 @@ public:
     // normal maps of level 0 of its pyramid, which the preprocessing computes from the depth after a
     // bilateral filter (see Preprocessing). Undefined before the first frame.
     [[nodiscard]] SurfaceMaps measurement() const;
-    // The surface predicted from the volume at the pose of the last fused frame. Undefined before the
-    // first frame.
+    // The surface predicted from the volume at the pose of the last fused frame, which the next frame
+    // is tracked against. Undefined before the first fused frame.
     [[nodiscard]] SurfaceMaps model() const;
     [[nodiscard]] const TsdfVolume& volume() const { return volume_; }
 
 private:
-    // The pose of the camera of the measured frame that places the volume as described at processFrame
-    [[nodiscard]] Eigen::Isometry3d poseCentringTheVolume() const;
+    // The pose of the camera of the measured frame that places the volume as described at processFrame,
+    // empty if the frame has too few valid depths
+    [[nodiscard]] std::optional<Eigen::Isometry3d> poseCentringTheVolume() const;
 
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;
     InputFrame input_;
     Preprocessing preprocessing_;
     VertexNormalPyramid current_; // of the last frame
+    Icp icp_;
     TsdfVolume volume_;
     Raycaster raycaster_;
+    VertexNormalPyramid model_; // of the model prediction, with the maps of raycaster_ as level 0
     gpu::Stopwatch stopwatch_;
-    bool hasFusedFrame_ = false;
+    bool constantVelocity_;
+    double minValidDepths_; // of the frame that places the volume, see processFrame
+    // The pose of the last fused frame, which the model is predicted from, empty before the first fused
+    // frame
+    std::optional<Eigen::Isometry3d> T_volume_model_;
+    // The start of the tracking of the next frame, see processFrame
+    Eigen::Isometry3d initialGuess_ = Eigen::Isometry3d::Identity();
 };
 
 } // namespace kinfu

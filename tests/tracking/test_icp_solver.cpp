@@ -237,5 +237,13 @@ TEST(IcpSolver, RejectsImplausibleMotionsAndInlierRatios)
     EXPECT_EQ(solver.checkPlausibility(Eigen::Isometry3d::Identity(), level0), TrackingStatus::Implausible);
 }
 
+TEST(TrackingStatus, IsNamedAsInTheCode)
+{
+    EXPECT_EQ(nameOf(TrackingStatus::Ok), "Ok");
+    EXPECT_EQ(nameOf(TrackingStatus::NotEnoughCorrespondences), "NotEnoughCorrespondences");
+    EXPECT_EQ(nameOf(TrackingStatus::Implausible), "Implausible");
+    EXPECT_EQ(nameOf(TrackingStatus::Diverged), "Diverged");
+}
+
 } // namespace
 } // namespace kinfu::test

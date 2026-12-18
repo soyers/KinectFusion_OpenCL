@@ -28,14 +28,17 @@ IcpSystem IcpSystem::fromSums(const IcpSums& sums)
     return system;
 }
 
+double requiredInliers(const IcpSolverSettings& settings, std::int64_t pixels)
+{
+    return std::max(static_cast<double>(settings.minInliers), settings.minInlierFraction * static_cast<double>(pixels));
+}
+
 IcpSolver::IcpSolver(const IcpSolverSettings& settings) : settings_(settings) {}
 
 IcpStep IcpSolver::solve(const IcpSystem& system, std::int64_t pixels) const
 {
     IcpStep step{TrackingStatus::Ok, Vector6d::Zero(), 0, 0.};
-    const double requiredInliers = std::max(static_cast<double>(settings_.minInliers),
-                                            settings_.minInlierFraction * static_cast<double>(pixels));
-    if (!(system.inliers >= requiredInliers)) {
+    if (!(system.inliers >= requiredInliers(settings_, pixels))) {
         step.status = TrackingStatus::NotEnoughCorrespondences;
         return step;
     }

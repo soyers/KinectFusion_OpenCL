@@ -42,7 +42,7 @@ struct IcpSettings {
     // A level ends early once an update is smaller than both.
     double minRotationUpdate = 1e-6;    // [rad]
     double minTranslationUpdate = 1e-6; // [m]
-    IcpSolverSettings solver;
+    IcpSolverSettings solver{};
 };
 
 } // namespace kinfu
