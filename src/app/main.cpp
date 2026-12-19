@@ -28,6 +28,7 @@
 
 #include "camera_tracker.hpp"
 #include "depth_image.hpp"
+#include "ground_truth_poses.hpp"
 #include "model_agreement.hpp"
 #include "options.hpp"
 #include "planar_image.hpp"
@@ -134,10 +135,12 @@ try {
     const Settings& settings = options.settings;
     Pipeline pipeline(device, intrinsics, settings);
     // The poses of the trackers outside the pipeline
+    std::optional<GroundTruthPoses> groundTruth;
     std::optional<CameraTracker> cameraTracker;
-    if (options.tracker != Tracker::OpenclIcp)
-        cameraTracker.emplace(options.tracker == Tracker::CpuIcp ? PoseSource::CpuIcp : PoseSource::GroundTruth,
-                              intrinsics, settings.depthRange.max, firstFrame.T_world_camera);
+    if (options.tracker == Tracker::GroundTruth)
+        groundTruth.emplace(firstFrame.T_world_camera);
+    else if (options.tracker == Tracker::CpuIcp)
+        cameraTracker.emplace(intrinsics, settings.depthRange.max);
     const bool modelColors = options.tracker == Tracker::CpuIcp;
     std::optional<Viewer> viewer;
     if (!options.headless)
@@ -151,12 +154,13 @@ try {
 
     gpu::Stopwatch frameTime(queue);
     gpu::Stopwatch cpuIcpTime(queue);
-    // The pose of the first camera of the sequence in the volume, for the poses of the trackers outside
-    // the pipeline, set by the frame that places the volume (see Pipeline::processFrame). These
-    // trackers give the pose of every frame that the pipeline sees after that frame, which confirms
-    // the placement: the pipeline never discards it. The pose of the camera of the frame, that of the
-    // last fused frame if the tracking of the frame failed.
+    // The pose of the first camera of the sequence in the volume, for the poses of the CPU ICP, set by
+    // the frame that places the volume (see Pipeline::processFrame). The CPU ICP gives the pose of
+    // every frame that the pipeline sees after that frame, which confirms the placement: the pipeline
+    // never discards it.
     Eigen::Isometry3d T_volume_camera0 = Eigen::Isometry3d::Identity();
+    // The pose of the camera of the frame, that of the last fused frame if the tracking of the frame
+    // failed
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
     HostModel model = emptyModel(intrinsics, modelColors);
     std::size_t trackingFailures = 0;
@@ -177,7 +181,15 @@ try {
         // Empty if the frame was not given to the pipeline because the CPU ICP failed
         std::optional<FrameResult> result;
         double cpuIcpMilliseconds = 0.;
-        if (cameraTracker) {
+        if (groundTruth) {
+            // Until a frame places the volume, the pipeline places it, and the frames after that one
+            // are given their poses (see GroundTruthPoses)
+            const std::optional<Eigen::Isometry3d> pose = groundTruth->T_volume_camera(frame.T_world_camera);
+            result = pipeline.processFrame(frame.view(), pose);
+            if (!pose && result->fused)
+                groundTruth->placeVolume(index, frame.T_world_camera, result->T_volume_camera);
+            depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
+        } else if (cameraTracker) {
             cpuIcpTime.start();
             depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
             const std::optional<Eigen::Isometry3d> T_camera0_camera =
@@ -188,8 +200,7 @@ try {
             } else if (T_camera0_camera) {
                 // Until a frame places the volume, the pipeline places it. The first camera is where the
                 // pose of the frame puts it; the first frame is the first camera, without the rounding
-                // of compose. A later frame reaches this only with the ground truth: the CPU ICP has no
-                // model to track a frame against before the volume is placed.
+                // of compose.
                 result = pipeline.processFrame(frame.view());
                 if (result->fused)
                     T_volume_camera0 = index == 0 ? result->T_volume_camera

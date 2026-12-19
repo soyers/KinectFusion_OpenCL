@@ -82,7 +82,7 @@ if(NOT KINFU_BUILD_APP)
 endif()
 
 # Host only unit tests of the application
-add_executable(kinfu_host_tests test_camera_tracking.cpp test_host.cpp)
+add_executable(kinfu_host_tests test_camera_tracking.cpp test_ground_truth_poses.cpp test_host.cpp)
 target_link_libraries(kinfu_host_tests PRIVATE kinfu_app kinfu_trajectory_evaluation opencv_imgcodecs opencv_imgproc
                                                GTest::gtest_main)
 gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}

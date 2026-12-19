@@ -5,6 +5,7 @@ add_library(kinfu_app STATIC
     camera_tracker.cpp
     cpu_icp.cpp
     depth_image.cpp
+    ground_truth_poses.cpp
     model_agreement.cpp
     options.cpp
     planar_image.cpp
