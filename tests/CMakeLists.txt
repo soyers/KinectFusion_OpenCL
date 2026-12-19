@@ -140,6 +140,18 @@ set_tests_properties(e2e.unknown_device_fails PROPERTIES
     TIMEOUT ${shortTimeout}
     LABELS e2e)
 
+# Without the viewer the program refuses to open windows, and every other test passes --headless
+if(NOT KINFU_WITH_VIEWER)
+    add_test(NAME e2e.viewer_unavailable_fails
+             COMMAND kinect_fusion --input ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum)
+    set_tests_properties(e2e.viewer_unavailable_fails PROPERTIES
+        FIXTURES_REQUIRED synthetic_tum
+        PASS_REGULAR_EXPRESSION "Error: kinect_fusion was built without the viewer \\(KINFU_WITH_VIEWER=OFF\\): run it with --headless"
+        FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}"
+        TIMEOUT ${shortTimeout}
+        LABELS e2e)
+endif()
+
 # Runs the executable on a generated sequence and checks the result with run_e2e.cmake:
 #   add_e2e_test(<name> DATASET <dataset> TRACKER gt|opencl MAX_ATE <ATE RMSE limit in m>
 #                MAX_RPE_TRANSLATION <RPE (1 frame) translation RMSE limit in m>

@@ -8,7 +8,6 @@ add_library(kinfu_app STATIC
     planar_image.cpp
     tum_dataset.cpp
     tum_trajectory.cpp
-    viewer.cpp
     volume_slices.cpp
 )
 target_include_directories(kinfu_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -21,9 +20,17 @@ target_link_libraries(kinfu_app
         opencv_core
     PRIVATE
         CLI11::CLI11
-        opencv_highgui
         opencv_imgcodecs
 )
+
+# The windows need highgui. Without them the Viewer refuses to be constructed, so that the program
+# still runs with --headless.
+if(KINFU_WITH_VIEWER)
+    target_sources(kinfu_app PRIVATE viewer.cpp)
+    target_link_libraries(kinfu_app PRIVATE opencv_highgui)
+else()
+    target_sources(kinfu_app PRIVATE viewer_unavailable.cpp)
+endif()
 
 add_executable(kinect_fusion main.cpp)
 target_link_libraries(kinect_fusion PRIVATE kinfu_app)

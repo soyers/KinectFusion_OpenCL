@@ -12,7 +12,7 @@ The library `kinfu` measures the surface in the depth images of a moving camera,
 - A C++20 compiler (GCC or Clang), CMake 3.25 or newer and Ninja
 - OpenCL 1.2: the C headers, the [Khronos C++ bindings](https://github.com/KhronosGroup/OpenCL-CLHPP) (`CL/opencl.hpp`), the ICD loader and a driver (any GPU driver, or [PoCL](https://portablecl.org) for CPUs)
 - Eigen 3.4
-- For the program: [OpenCV](https://github.com/opencv/opencv) 4 (tested with 4.10, the version of Ubuntu 26.04) with the modules `core`, `imgcodecs` and `highgui`, and [CLI11](https://github.com/CLIUtils/CLI11) 2.x
+- For the program: [OpenCV](https://github.com/opencv/opencv) 4 (tested with 4.10, the version of Ubuntu 26.04) with the modules `core`, `imgcodecs` and, for its windows, `highgui`, and [CLI11](https://github.com/CLIUtils/CLI11) 2.x
 - For the tests: GoogleTest and Python 3, and the OpenCV module `imgproc`; clang-format 21 for the format check
 
 On Ubuntu 26.04 everything is installed by [ci/install-deps.sh](ci/install-deps.sh); its package `libopencv-dev` brings all modules of OpenCV, more than the program uses.
@@ -42,16 +42,18 @@ The build configurations are CMake presets ([CMakePresets.json](CMakePresets.jso
 | `asan-ubsan`    | Debug build with AddressSanitizer and UndefinedBehaviorSanitizer                       |
 | `clang-release` | Release build with Clang                                                               |
 | `library`       | Release build of the library and its tests only, without the program, OpenCV and CLI11 |
+| `no-viewer`     | Release build of the program without its windows (`-DKINFU_WITH_VIEWER=OFF`)           |
 
 All presets except `debug` are built in CI and treat compiler warnings as errors (`-DKINFU_WARNINGS_AS_ERRORS=OFF` turns this off).
 `-DKINFU_BUILD_TESTS=OFF` leaves out the tests, `-DKINFU_BUILD_APP=OFF` the program and the tests that need it or OpenCV, like the `library` preset: the library and its other tests need neither OpenCV nor CLI11.
+`-DKINFU_WITH_VIEWER=OFF` leaves out the windows of the program, like the `no-viewer` preset: OpenCV needs no `highgui` module then, and the program refuses to run without `--headless`.
 
 ## Run
 
     ./build/release/kinect_fusion [options]
 
 The OpenCL kernels are compiled into the executable, so it does not need the source tree and can be started from any directory.
-Without options, started from the repository root, it reconstructs the downloaded fr1/xyz sequence, tracking the camera with the ICP of the pipeline on the OpenCL device, and shows the measured and the predicted surface in windows.
+Without options, started from the repository root, it reconstructs the downloaded fr1/xyz sequence, tracking the camera with the ICP of the pipeline on the OpenCL device, and shows the measured and the predicted surface in windows unless `--headless` is given.
 The ICP of the pipeline is meant for GPUs: on PoCL, an OpenCL device on the CPU, with 2 threads and under load from other work, it took 0.57 s to track a frame of fr1/xyz in the median (see [docs/benchmarks.md](docs/benchmarks.md#speed-of-the-two-icps)).
 `--help` lists the options:
 
@@ -117,7 +119,7 @@ The methodology, the parameters, the acceptance rules and how to reproduce a run
 - [ci](ci): the dependencies, the CI image and the scripts of the [CI workflow](.github/workflows/ci.yml).
 
 ## Contributing
-`main` is protected: changes are merged through pull requests only, and the `Build and test` check of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged. It passes only if the jobs `gcc-release`, `clang-release` and `asan-ubsan` (one per CI preset) and `format` all succeed.
+`main` is protected: changes are merged through pull requests only, and the `Build and test` check of the [CI workflow](.github/workflows/ci.yml) must pass before a pull request can be merged. It passes only if the jobs `gcc-release`, `clang-release`, `asan-ubsan` and `gcc-no-viewer` (one per CI preset) and `format` all succeed.
 
 The C++ code and the OpenCL kernels follow [.clang-format](.clang-format) (clang-format 21, installed by [ci/install-deps.sh](ci/install-deps.sh)), with lines of at most 120 columns of ASCII text: format a file with `clang-format -i <file>`. [ci/check-format.sh](ci/check-format.sh) checks all sources, as the `format` job does. Other versions of clang-format format differently; where clang-format 21 is not the default, name it with `CLANG_FORMAT=clang-format-21 ci/check-format.sh`, or run the check in the image of the build container: `docker run --rm -v "$PWD":/src -w /src kinfu-ci:26.04 ci/check-format.sh`.
 

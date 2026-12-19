@@ -92,22 +92,23 @@ try {
     const std::size_t frameCount =
         options.maxFrames > 0 ? std::min(options.maxFrames, dataset.size()) : dataset.size();
 
-    const gpu::Device device = openclDevice(options.openclDevice);
-    printDevice(device);
-    const cl::CommandQueue& queue = device.queue();
-
     // The first frame tells the image size, and its ground truth pose is the origin of the others
     const TumFrame firstFrame = dataset.frame(0);
     const Intrinsics intrinsics = options.camera.intrinsics(firstFrame.depth.cols, firstFrame.depth.rows);
+    // Before the device is opened: a build without the viewer refuses the windows at once
+    std::optional<Viewer> viewer;
+    if (!options.headless)
+        viewer.emplace(intrinsics);
+
+    const gpu::Device device = openclDevice(options.openclDevice);
+    printDevice(device);
+    const cl::CommandQueue& queue = device.queue();
     const Settings& settings = options.settings;
     Pipeline pipeline(device, intrinsics, settings);
     // The poses that the ground truth gives the pipeline, which tracks the camera itself otherwise
     std::optional<GroundTruthPoses> groundTruth;
     if (options.tracker == Tracker::GroundTruth)
         groundTruth.emplace(firstFrame.T_world_camera);
-    std::optional<Viewer> viewer;
-    if (!options.headless)
-        viewer.emplace(intrinsics);
 
     // The estimated camera poses of the frames in the placed volume, identified by the timestamps of
     // their depth images
