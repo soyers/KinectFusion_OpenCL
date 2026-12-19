@@ -44,6 +44,9 @@ public:
     void integrate(const cl::Buffer& depth, const cl::Buffer& colors, const Intrinsics& intrinsics,
                    const Eigen::Isometry3d& T_volume_camera);
 
+    // Makes the volume empty again: every voxel unobserved, as after the constructor
+    void clear();
+
     [[nodiscard]] const TsdfSettings& settings() const { return settings_; }
     [[nodiscard]] const cl::Buffer& values() const { return values_; }
     [[nodiscard]] const cl::Buffer& weights() const { return weights_; }

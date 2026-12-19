@@ -5,13 +5,18 @@
 // camera (like in the real TUM sequences), so the program must use poses relative to frame 0.
 //
 //   make_synthetic_tum <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]
-//                                             [--depth-scale <units per metre>]]
+//                                             [--depth-scale <units per metre>] [--empty-frame <i>]
+//                                             [--sparse-frame <i>]]
 //
 // --untrackable-frame replaces frame i by a view from 0.6 m further back, a jump that the tracker
 // can not follow: cv::rgbd::ICPOdometry accepts at most 0.15 m between two frames, and no depth
 // agrees with the model prediction within its 0.07 m.
 // --resized-frame renders frame i with half the image size (and half the focal lengths).
 // --depth-scale writes the depth in other units than the 5000 per metre of the TUM sequences.
+// --empty-frame writes frame i without a valid depth.
+// --sparse-frame keeps only the depths of frame i in a centred square of 111 x 111 pixels, 4% of
+// the image: enough to place the volume (see Pipeline::processFrame), too few for tracking the next
+// complete frame against the model predicted from them.
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -30,6 +35,8 @@ int main(int argc, char* argv[])
     int untrackableFrame = -1;
     int resizedFrame = -1;
     float depthScale = 5000.f;
+    int emptyFrame = -1;
+    int sparseFrame = -1;
     bool valid = argc == 2 || (argc >= 3 && argc % 2 == 1);
     for (int i = 3; valid && i + 1 < argc; i += 2) {
         const std::string option = argv[i];
@@ -39,15 +46,22 @@ int main(int argc, char* argv[])
             resizedFrame = std::atoi(argv[i + 1]);
         else if (option == "--depth-scale")
             depthScale = std::strtof(argv[i + 1], nullptr);
+        else if (option == "--empty-frame")
+            emptyFrame = std::atoi(argv[i + 1]);
+        else if (option == "--sparse-frame")
+            sparseFrame = std::atoi(argv[i + 1]);
         else
             valid = false;
     }
-    // Frame 0 is never tracked, it defines the origin and the image size
-    const auto validFrame = [frames](int frame) { return frame == -1 || (frame >= 1 && frame < frames); };
-    if (!valid || !validFrame(untrackableFrame) || !validFrame(resizedFrame) || !(depthScale > 0.f)) {
+    // Frame 0 is never tracked, it defines the origin and the image size, but its depth can be missing
+    const auto validFrame = [frames](int frame, int first) {
+        return frame == -1 || (frame >= first && frame < frames);
+    };
+    if (!valid || !validFrame(untrackableFrame, 1) || !validFrame(resizedFrame, 1) || !validFrame(emptyFrame, 0) ||
+        !validFrame(sparseFrame, 0) || !(depthScale > 0.f)) {
         std::cerr << "usage: " << argv[0]
                   << " <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]"
-                     " [--depth-scale <units per metre>]]"
+                     " [--depth-scale <units per metre>] [--empty-frame <i>] [--sparse-frame <i>]]"
                   << std::endl;
         return 2;
     }
@@ -76,11 +90,16 @@ int main(int argc, char* argv[])
         const synthetic::Rendering r = synthetic::render(scene, frameIntrinsics, poses[i], 4.f);
 
         // TUM depth: 16 bit, depthScale (in TUM 5000) units per meter, 0 = no measurement
+        const int sparseSide = 111;
+        const cv::Rect sparseWindow((r.depth.cols - sparseSide) / 2, (r.depth.rows - sparseSide) / 2, sparseSide,
+                                    sparseSide);
         cv::Mat depth16(r.depth.size(), CV_16UC1);
         for (int v = 0; v < r.depth.rows; ++v)
             for (int u = 0; u < r.depth.cols; ++u) {
                 const float d = r.depth.at<float>(v, u);
-                depth16.at<uint16_t>(v, u) = std::isnan(d) ? 0 : cv::saturate_cast<uint16_t>(d * depthScale + 0.5f);
+                const bool measured =
+                    !std::isnan(d) && i != emptyFrame && (i != sparseFrame || sparseWindow.contains(cv::Point(u, v)));
+                depth16.at<uint16_t>(v, u) = measured ? cv::saturate_cast<uint16_t>(d * depthScale + 0.5f) : 0;
             }
         cv::Mat color8;
         r.color.convertTo(color8, CV_8UC3, 255.0);

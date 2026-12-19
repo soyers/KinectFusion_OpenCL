@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kinfu/depth_range.hpp"
+#include "kinfu/icp_settings.hpp"
 
 namespace kinfu {
 
@@ -16,8 +17,14 @@ struct TsdfSettings {
 // The parameters of the reconstruction. The defaults suit the Kinect of the TUM RGB-D benchmark.
 struct Settings {
     TsdfSettings volume{};
-    DepthRange depthRange{};                 // of the measured depths that are used
-    float normalDerivativeTruncation = 0.3f; // [m], see SurfaceMeasurement
+    DepthRange depthRange{}; // of the measured depths that are used
+    IcpSettings icp{};       // of the tracking of the camera
+    // Whether the tracking of a frame starts from the motion of the camera in the frame before
+    // (constant velocity) instead of from no motion, see Pipeline::processFrame. Off by default: on
+    // fr1/desk it led the ICP into a wrong alignment that passed its checks (docs/benchmarks.md).
+    // Along the directions that the degeneracy threshold of the solver freezes (see
+    // IcpSolverSettings), the motion of the frame before is carried forward unchanged.
+    bool constantVelocity = false;
 };
 
 } // namespace kinfu

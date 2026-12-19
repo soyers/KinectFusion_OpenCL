@@ -14,9 +14,11 @@ file(MAKE_DIRECTORY ${OUTPUT_DIR}/bin ${OUTPUT_DIR}/work)
 file(COPY ${EXE} DESTINATION ${OUTPUT_DIR}/bin)
 cmake_path(GET EXE FILENAME name)
 
+# With the ground truth poses, so that frame 1 is fused whatever a tracker makes of the coarse volume
 set(volumeRes 32)
 execute_process(
-    COMMAND ${OUTPUT_DIR}/bin/${name} --headless --input ${DATASET} --max-frames 2 --volume-res ${volumeRes}
+    COMMAND ${OUTPUT_DIR}/bin/${name} --headless --input ${DATASET} --tracker gt --max-frames 2
+            --volume-res ${volumeRes}
     WORKING_DIRECTORY ${OUTPUT_DIR}/work
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output

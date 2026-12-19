@@ -40,12 +40,15 @@ target_include_directories(kinfu_kernel_tests PRIVATE $<TARGET_PROPERTY:kinfu,SO
 # The device functions of the kernels and the test kernels that evaluate them
 kinfu_embed_kernels(kinfu_kernel_tests NAMESPACE kinfu::test::kernels BASE_DIR ${PROJECT_SOURCE_DIR} SOURCES
     ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/common.cl
-    ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/normal_map.cl
     ${PROJECT_SOURCE_DIR}/src/kinfu/kernels/raycast_volume.cl
     kernel_helpers.cl
 )
 gtest_discover_tests(kinfu_kernel_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${mediumTimeout} LABELS opencl)
+
+# Tests of the OpenCL tracking core and of the noise model of the synthetic scene, see
+# tracking/CMakeLists.txt; the tests that render the scene need OpenCV
+add_subdirectory(tracking)
 
 # The golden comparison has to detect differences, not only accept equal outputs. The test expects
 # compare_golden to exit with 1, which is also the exit code of a sanitizer report, so it fails on
@@ -110,6 +113,11 @@ add_test(NAME e2e.generate_millimetre_dataset
          COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_millimetres 6 --depth-scale 1000)
 set_tests_properties(e2e.generate_millimetre_dataset PROPERTIES
     FIXTURES_SETUP synthetic_tum_millimetres TIMEOUT ${longTimeout} LABELS e2e)
+add_test(NAME e2e.generate_sparse_start_dataset
+         COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_sparse_start 6 --empty-frame 0
+                 --sparse-frame 1)
+set_tests_properties(e2e.generate_sparse_start_dataset PROPERTIES
+    FIXTURES_SETUP synthetic_tum_sparse_start TIMEOUT ${longTimeout} LABELS e2e)
 
 add_test(NAME e2e.help COMMAND kinect_fusion --help)
 set_tests_properties(e2e.help PROPERTIES
@@ -135,15 +143,18 @@ set_tests_properties(e2e.unknown_device_fails PROPERTIES
     LABELS e2e)
 
 # Runs the executable on a generated sequence and checks the result with run_e2e.cmake:
-#   add_e2e_test(<name> DATASET <dataset> USE_ICP 0|1 MAX_ATE <ATE RMSE limit in m>
+#   add_e2e_test(<name> DATASET <dataset> TRACKER gt|cpu|opencl MAX_ATE <ATE RMSE limit in m>
 #                MAX_RPE_TRANSLATION <RPE (1 frame) translation RMSE limit in m>
 #                MAX_RPE_ROTATION <RPE (1 frame) rotation RMSE limit in degrees>
-#                [TRACKING_FAILURES <frames whose tracking must fail>...] [OPTIONS <options>...] [GOLDEN])
+#                [TRACKING_FAILURES <frames whose tracking must fail>...]
+#                [DISCARDED_PLACEMENTS <frames after which the placement of the volume is discarded>...]
+#                [FIRST_POSE <the first frame in the trajectory>] [OPTIONS <options>...] [GOLDEN])
 # OPTIONS are passed to the executable in addition to those of run_e2e.cmake. GOLDEN compares the
 # outputs with the golden outputs in golden/<name>.
 function(add_e2e_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "GOLDEN" "DATASET;USE_ICP;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION"
-                          "TRACKING_FAILURES;OPTIONS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "GOLDEN"
+                          "DATASET;TRACKER;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION;FIRST_POSE"
+                          "TRACKING_FAILURES;DISCARDED_PLACEMENTS;OPTIONS")
     set(golden "")
     if(arg_GOLDEN)
         set(golden -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden> -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden/${name})
@@ -153,7 +164,7 @@ function(add_e2e_test name)
             -DEXE=$<TARGET_FILE:kinect_fusion>
             -DEVALUATE=$<TARGET_FILE:kinfu_evaluate_trajectory>
             -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/${arg_DATASET}
-            -DUSE_ICP=${arg_USE_ICP}
+            -DTRACKER=${arg_TRACKER}
             -DVOLUME_RES=192
             -DVOLUME_SIZE=3
             -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/e2e_${name}
@@ -163,6 +174,8 @@ function(add_e2e_test name)
             -DMAX_RPE_TRANSLATION=${arg_MAX_RPE_TRANSLATION}
             -DMAX_RPE_ROTATION=${arg_MAX_RPE_ROTATION}
             "-DTRACKING_FAILURES=${arg_TRACKING_FAILURES}"
+            "-DDISCARDED_PLACEMENTS=${arg_DISCARDED_PLACEMENTS}"
+            "-DFIRST_POSE=${arg_FIRST_POSE}"
             "-DOPTIONS=${arg_OPTIONS}"
             ${golden}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
@@ -174,29 +187,56 @@ endfunction()
 # poses rounded to float on their way would give an ATE of about 6e-8 m. The ICP tracks the
 # noise-free sequence with an ATE of 7.4e-5 m and an RPE of 8.8e-5 m and 0.063 degrees (7.4e-5 m,
 # 9.7e-5 m and 0.060 degrees on the sequence with an untrackable frame).
-add_e2e_test(groundtruth DATASET synthetic_tum USE_ICP 0 MAX_ATE 1e-9 MAX_RPE_TRANSLATION 1e-9 MAX_RPE_ROTATION 1e-7 GOLDEN)
-add_e2e_test(icp DATASET synthetic_tum USE_ICP 1 MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 GOLDEN)
+add_e2e_test(groundtruth DATASET synthetic_tum TRACKER gt MAX_ATE 1e-9 MAX_RPE_TRANSLATION 1e-9 MAX_RPE_ROTATION 1e-7
+             GOLDEN)
+add_e2e_test(icp DATASET synthetic_tum TRACKER cpu MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 GOLDEN)
 # A frame whose tracking fails must not be fused, the following frames are tracked as before
-add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable USE_ICP 1
+add_e2e_test(icp_tracking_failure DATASET synthetic_tum_untrackable TRACKER cpu
              MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 TRACKING_FAILURES 3)
 # The depth scale reaches the upload of the frames and the depth that the model agreement and the
 # ICP read: with another one, the scene would be scaled and the model would not agree with the
 # ground truth poses. On the sequence with depths in millimetres the ICP tracks with an ATE of
 # 5.6e-5 m and an RPE of 8.8e-5 m and 0.054 degrees.
-add_e2e_test(groundtruth_depth_scale DATASET synthetic_tum_millimetres USE_ICP 0
+add_e2e_test(groundtruth_depth_scale DATASET synthetic_tum_millimetres TRACKER gt
              MAX_ATE 1e-9 MAX_RPE_TRANSLATION 1e-9 MAX_RPE_ROTATION 1e-7 OPTIONS --depth-scale 1000)
-add_e2e_test(icp_depth_scale DATASET synthetic_tum_millimetres USE_ICP 1
+add_e2e_test(icp_depth_scale DATASET synthetic_tum_millimetres TRACKER cpu
              MAX_ATE 5e-4 MAX_RPE_TRANSLATION 5e-4 MAX_RPE_ROTATION 0.3 OPTIONS --depth-scale 1000)
 
+# The same with the ICP of the pipeline. It tracks the noise-free sequence with an ATE of 3.5e-5 m
+# and an RPE of 5.7e-5 m and 0.013 degrees, the sequence with an untrackable frame, for which it
+# finds no correspondences, with 3.8e-5 m, 6.4e-5 m and 0.015 degrees, and the sequence with depths
+# in millimetres with 2.7e-5 m, 2.9e-5 m and 0.008 degrees (PoCL). The limits are about three times
+# the largest of these errors. The golden outputs of the first two pin the tracking much closer
+# (see golden/README.md).
+set(openclLimits MAX_ATE 1.2e-4 MAX_RPE_TRANSLATION 2e-4 MAX_RPE_ROTATION 0.045)
+add_e2e_test(opencl DATASET synthetic_tum TRACKER opencl ${openclLimits} GOLDEN)
+add_e2e_test(opencl_tracking_failure DATASET synthetic_tum_untrackable TRACKER opencl ${openclLimits} TRACKING_FAILURES 3
+             GOLDEN)
+add_e2e_test(opencl_depth_scale DATASET synthetic_tum_millimetres TRACKER opencl ${openclLimits}
+             OPTIONS --depth-scale 1000)
+
+# A sequence that starts with an empty frame and a frame whose valid depths fill only 4% of the
+# image. Frame 1 places the volume (see Pipeline::processFrame). With the ground truth, the poses of
+# the later frames are given in that volume, which confirms the placement, and the trajectory starts
+# with frame 1. The ICP of the pipeline cannot track the complete frame 2 against the model predicted
+# from frame 1 (Implausible on PoCL with 4763 inliers among 302764 valid points, a sixth of the
+# inlier ratio of 0.1 that it needs). Frame 2 has enough valid depths to place the volume itself, so
+# its failure discards the placement; frame 3 places the volume again and frame 4 confirms it, and the
+# trajectory starts with frame 3.
+add_e2e_test(groundtruth_sparse_start DATASET synthetic_tum_sparse_start TRACKER gt
+             MAX_ATE 1e-9 MAX_RPE_TRANSLATION 1e-9 MAX_RPE_ROTATION 1e-7 TRACKING_FAILURES 0 FIRST_POSE 1)
+add_e2e_test(opencl_sparse_start DATASET synthetic_tum_sparse_start TRACKER opencl ${openclLimits}
+             TRACKING_FAILURES 0 2 DISCARDED_PLACEMENTS 2 FIRST_POSE 3)
+
 # The pipeline is set up for the image size of the first frame. A frame of another size stops the
-# run in both modes; the ICP of OpenCV must not count it as a tracking failure.
+# run with every tracker; the ICPs must not count it as a tracking failure.
 string(CONCAT resizedFrameError "Error: Frame 3 has 320 x 240 pixels, the first frame 640 x 480: "
               "all frames of a sequence must have the same size")
-foreach(useIcp 0 1)
-    add_test(NAME e2e.resized_frame_fails_use_icp_${useIcp}
+foreach(tracker gt cpu opencl)
+    add_test(NAME e2e.resized_frame_fails_tracker_${tracker}
              COMMAND kinect_fusion --headless --input ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_resized
-                     --use-icp ${useIcp} --volume-res 32)
-    set_tests_properties(e2e.resized_frame_fails_use_icp_${useIcp} PROPERTIES
+                     --tracker ${tracker} --volume-res 32)
+    set_tests_properties(e2e.resized_frame_fails_tracker_${tracker} PROPERTIES
         FIXTURES_REQUIRED synthetic_tum_resized
         PASS_REGULAR_EXPRESSION "${resizedFrameError}"
         FAIL_REGULAR_EXPRESSION "${SANITIZER_REPORT}"
@@ -231,19 +271,28 @@ add_test(NAME golden.dataset_detects_differences
 set_tests_properties(golden.dataset_detects_differences PROPERTIES
     FIXTURES_REQUIRED synthetic_tum_untrackable TIMEOUT ${shortTimeout} LABELS e2e)
 
-# The benchmark script on a sequence that is long enough for the timing statistics, which skip
-# the first 10 frames. The odd number of remaining frames lets the test recompute the median.
+# The benchmark script with both ICPs on a sequence that is long enough for the timing statistics,
+# which skip the first 10 frames. The odd number of remaining frames lets the test recompute the
+# median. The limits of the ATE are those of the end-to-end tests of the ICPs.
 add_test(NAME benchmark.generate_dataset COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13 13)
 set_tests_properties(benchmark.generate_dataset PROPERTIES
     FIXTURES_SETUP synthetic_tum_13 TIMEOUT ${longTimeout} LABELS e2e)
-add_test(NAME benchmark.synthetic
-    COMMAND ${CMAKE_COMMAND}
-        -DBENCHMARK=${PROJECT_SOURCE_DIR}/tools/benchmark.sh
-        -DBUILD_DIR=${PROJECT_BINARY_DIR}
-        "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
-        -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13
-        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/benchmark_synthetic
-        -DFRAMES=13
-        -DMAX_ATE=5e-4
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/run_benchmark.cmake)
-set_tests_properties(benchmark.synthetic PROPERTIES FIXTURES_REQUIRED synthetic_tum_13 TIMEOUT ${longTimeout} LABELS e2e)
+foreach(run synthetic:cpu:5e-4 synthetic_opencl:opencl:1.2e-4)
+    string(REPLACE ":" ";" run ${run})
+    list(GET run 0 name)
+    list(GET run 1 tracker)
+    list(GET run 2 maxAte)
+    add_test(NAME benchmark.${name}
+        COMMAND ${CMAKE_COMMAND}
+            -DBENCHMARK=${PROJECT_SOURCE_DIR}/tools/benchmark.sh
+            -DBUILD_DIR=${PROJECT_BINARY_DIR}
+            "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
+            -DDATASET=${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13
+            -DTRACKER=${tracker}
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/benchmark_${name}
+            -DFRAMES=13
+            -DMAX_ATE=${maxAte}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_benchmark.cmake)
+    set_tests_properties(benchmark.${name} PROPERTIES
+        FIXTURES_REQUIRED synthetic_tum_13 TIMEOUT ${longTimeout} LABELS e2e)
+endforeach()

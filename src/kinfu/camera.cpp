@@ -21,6 +21,14 @@ const Intrinsics& validated(const Intrinsics& intrinsics)
     return intrinsics;
 }
 
+const Intrinsics& validatedForPyramid(const Intrinsics& intrinsics)
+{
+    const Intrinsics coarsest = validated(intrinsics).level(kPyramidLevels - 1);
+    if (coarsest.width < 1 || coarsest.height < 1)
+        throw std::invalid_argument("Intrinsics: the image is too small for the pyramid of the tracking");
+    return intrinsics;
+}
+
 Eigen::Matrix3f cameraMatrix(const Intrinsics& intrinsics)
 {
     Eigen::Matrix3f k;

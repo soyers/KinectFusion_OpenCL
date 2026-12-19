@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include "gpu/launch.hpp"
 #include "gpu/program.hpp"
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/device.hpp"
@@ -233,6 +234,36 @@ TEST(Stopwatch, MeasuresWallClockTime)
     const double elapsed = stopwatch.elapsedMilliseconds();
     EXPECT_GE(elapsed, 50.);
     EXPECT_LT(elapsed, 5000.);
+}
+
+// Kernels launched over a grid run in work-groups of gpu::kWorkGroupWidth x gpu::kWorkGroupHeight.
+// One that requires a work-group size (reqd_work_group_size, e.g. for a tile in local memory) must
+// require that one: launched in another, it would fail with CL_INVALID_WORK_GROUP_SIZE.
+TEST(WorkGroup, KernelsThatRequireASizeMustRequireThatOfTheGrid)
+{
+    const gpu::Device device = testDevice();
+    const std::string source = "__kernel void plain(__global float* out) { out[get_global_id(0)] = 1.f; }\n"
+                               "__kernel __attribute__((reqd_work_group_size(16, 8, 1)))\n"
+                               "void grid(__global float* out) { out[get_global_id(0)] = 1.f; }\n"
+                               "__kernel __attribute__((reqd_work_group_size(8, 8, 1)))\n"
+                               "void narrower(__global float* out) { out[get_global_id(0)] = 1.f; }\n"
+                               "__kernel __attribute__((reqd_work_group_size(128, 1, 1)))\n"
+                               "void flat(__global float* out) { out[get_global_id(0)] = 1.f; }\n";
+    static_assert(gpu::kWorkGroupWidth == 16 && gpu::kWorkGroupHeight == 8);
+    const cl::Program program = gpu::buildProgram(device.context(), device.device(), "work-groups", {source}, "");
+    EXPECT_NO_THROW(gpu::checkWorkGroup(cl::Kernel(program, "plain"), device.device()));
+    EXPECT_NO_THROW(gpu::checkWorkGroup(cl::Kernel(program, "grid"), device.device()));
+    for (const char* name : {"narrower", "flat"}) {
+        try {
+            gpu::checkWorkGroup(cl::Kernel(program, name), device.device());
+            ADD_FAILURE() << "the work-group size required by " << name << " was accepted";
+        } catch (const gpu::Error& error) {
+            EXPECT_EQ(error.code(), CL_INVALID_WORK_GROUP_SIZE);
+            EXPECT_NE(std::string(error.what()).find(std::string("the kernel ") + name + " requires work-groups of"),
+                      std::string::npos)
+                << error.what();
+        }
+    }
 }
 
 TEST(GpuError, NamesTheErrorCodes)

@@ -12,8 +12,8 @@
 #include "kinfu/gpu/device.hpp"
 #include "kinfu/input_frame.hpp"
 #include "kinfu/pipeline.hpp"
+#include "kinfu/preprocessing.hpp"
 #include "kinfu/raycaster.hpp"
-#include "kinfu/surface_measurement.hpp"
 #include "kinfu/tsdf_volume.hpp"
 
 namespace kinfu::test {
@@ -59,10 +59,9 @@ inline InputFrame makeInputFrame(const Intrinsics& intrinsics, const DepthRange&
     return {testContext(), testQueue(), openclEnvironment().programs.inputFrame, intrinsics, depthRange};
 }
 
-inline SurfaceMeasurement makeSurfaceMeasurement(const Intrinsics& intrinsics, float derivativeTruncation)
+inline Preprocessing makePreprocessing(const Intrinsics& intrinsics)
 {
-    return {testContext(), testQueue(), openclEnvironment().programs.surfaceMeasurement, intrinsics,
-            derivativeTruncation};
+    return {testContext(), testQueue(), openclEnvironment().programs.preprocessing, intrinsics};
 }
 
 inline TsdfVolume makeTsdfVolume(const TsdfSettings& settings)
@@ -86,7 +85,7 @@ inline float percentile(const std::vector<float>& values, float p)
         return std::nanf("");
     std::vector<float> sorted(values);
     std::sort(sorted.begin(), sorted.end());
-    size_t idx = static_cast<size_t>(p * (sorted.size() - 1) + 0.5f);
+    size_t idx = static_cast<size_t>(p * static_cast<float>(sorted.size() - 1) + 0.5f);
     return sorted[std::min(idx, sorted.size() - 1)];
 }
 

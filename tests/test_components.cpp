@@ -18,6 +18,9 @@
 #include "camera.hpp"
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/error.hpp"
+#include "kinfu/icp.hpp"
+#include "kinfu/preprocessing.hpp"
+#include "kinfu/vertex_normal_pyramid.hpp"
 #include "test_common.hpp"
 
 namespace kinfu::test {
@@ -83,9 +86,11 @@ constexpr bool movableButNotCopyable = std::is_move_constructible_v<Component> &
 TEST(Components, CanBeMovedButNotCopied)
 {
     static_assert(movableButNotCopyable<InputFrame>);
-    static_assert(movableButNotCopyable<SurfaceMeasurement>);
     static_assert(movableButNotCopyable<TsdfVolume>);
     static_assert(movableButNotCopyable<Raycaster>);
+    static_assert(movableButNotCopyable<VertexNormalPyramid>);
+    static_assert(movableButNotCopyable<Preprocessing>);
+    static_assert(movableButNotCopyable<Icp>);
     static_assert(movableButNotCopyable<Pipeline>);
 }
 
@@ -100,11 +105,11 @@ TEST(Components, NeedTheProgramsOfTheirKernels)
         EXPECT_EQ(std::string(error.what()).rfind("setting up the TSDF volume: clCreateKernel failed", 0), 0u)
             << error.what();
     }
-    EXPECT_THROW(Raycaster(testContext(), testQueue(), openclEnvironment().programs.surfaceMeasurement,
+    EXPECT_THROW(Raycaster(testContext(), testQueue(), openclEnvironment().programs.preprocessing,
                            camera(10.f, 4.f, 3.f, 8, 6)),
                  gpu::Error);
-    EXPECT_THROW(SurfaceMeasurement(testContext(), testQueue(), openclEnvironment().programs.tsdfVolume,
-                                    camera(10.f, 4.f, 3.f, 8, 6), 0.3f),
+    EXPECT_THROW(Preprocessing(testContext(), testQueue(), openclEnvironment().programs.tsdfVolume,
+                               camera(10.f, 4.f, 3.f, 8, 6)),
                  gpu::Error);
     EXPECT_THROW(InputFrame(testContext(), testQueue(), openclEnvironment().programs.raycaster,
                             camera(10.f, 4.f, 3.f, 8, 6), DepthRange{}),
@@ -120,10 +125,8 @@ TEST(Components, RejectInvalidSettings)
     EXPECT_THROW(makeInputFrame(valid, {.min = -0.1f}), std::invalid_argument);
     EXPECT_THROW(makeInputFrame(valid, {.min = 3.f, .max = 3.f}), std::invalid_argument);
     EXPECT_THROW(makeInputFrame(valid, {.max = kInfinity}), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(camera(0.f, 4.f, 3.f, 8, 6), 0.3f), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(valid, kNaN), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(valid, 0.f), std::invalid_argument);
-    EXPECT_THROW(makeSurfaceMeasurement(valid, kInfinity), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(camera(0.f, 4.f, 3.f, 8, 6), {}), std::invalid_argument);
+    EXPECT_THROW(makePreprocessing(camera(0.f, 4.f, 3.f, 8, 6)), std::invalid_argument);
     EXPECT_THROW(makeRaycaster(camera(10.f, 4.f, 3.f, 8, -6)), std::invalid_argument);
     // An infinite focal length or principal point would make every pixel ray NaN
     EXPECT_EQ(messageOf<std::invalid_argument>([] { (void)makeRaycaster(camera(kInfinity, 4.f, 3.f, 8, 6)); }),
@@ -137,7 +140,7 @@ TEST(Components, RejectInvalidSettings)
     // The kernels index the planar maps, 3 values per pixel, with 32-bit integers
     EXPECT_EQ(messageOf<std::invalid_argument>([] { (void)makeRaycaster(camera(10.f, 4.f, 3.f, 1431655766, 1)); }),
               "Intrinsics: the image must not have more than 1431655765 pixels");
-    EXPECT_THROW(makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, 65536, 65536), 0.3f), std::invalid_argument);
+    EXPECT_THROW(makeInputFrame(camera(10.f, 4.f, 3.f, 65536, 65536), {}), std::invalid_argument);
     EXPECT_NO_THROW(validated(camera(10.f, 4.f, 3.f, 1431655765, 1)));
 
     // The kernels index the voxels with 32-bit integers
@@ -171,9 +174,10 @@ TEST(Components, RejectImagesOfAnotherSize)
     EXPECT_THROW(input.upload({raw, kInfinity, bgr, 8, 6}), std::invalid_argument);
     EXPECT_NO_THROW(input.upload({raw, 5000.f, bgr, 8, 6}));
 
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(intrinsics, 0.3f);
-    const std::string message = messageOf<std::invalid_argument>([&] { measurement.compute(small); });
-    EXPECT_EQ(message, "the depth image has 160 bytes instead of 192");
+    Preprocessing preprocessing = makePreprocessing(intrinsics);
+    VertexNormalPyramid pyramid(testContext(), intrinsics);
+    const std::string message = messageOf<std::invalid_argument>([&] { preprocessing.computeCurrent(small, pyramid); });
+    EXPECT_EQ(message, "the depth of the current frame has 160 bytes instead of 192");
 
     TsdfVolume volume = makeTsdfVolume({8, 2.f, 0.1f, 0.1f, 128.f});
     EXPECT_THROW(volume.integrate(small, colors, intrinsics, Eigen::Isometry3d::Identity()), std::invalid_argument);
@@ -216,6 +220,35 @@ TEST(InputFrame, ConvertsRawDepthToMetresAndInvalidatesLikeIsValidDepth)
     }
 }
 
+// At the scale of the TUM sequences, whose reciprocal is not exact in float, every raw value in a
+// frame of their size, which takes many work-groups: the same arithmetic as on the host, also at
+// the bounds of the depth range.
+TEST(InputFrame, ConvertsEveryRawValueAtTheScaleOfTheTumSequences)
+{
+    const int w = 640, h = 480;
+    const float depthScale = 5000.f;
+    const DepthRange depthRange{0.01f, 10.f};
+    std::vector<std::uint16_t> raw(w * h);
+    for (size_t i = 0; i < raw.size(); ++i)
+        raw[i] = static_cast<std::uint16_t>(i % 65536); // up to 13.1 m
+
+    InputFrame input = makeInputFrame(camera(525.f, 319.5f, 239.5f, w, h), depthRange);
+    input.upload({raw, depthScale, {}, w, h});
+    const std::vector<float> depth = downloaded(input.depth());
+
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const float metres = static_cast<float>(raw[i]) * (1.f / depthScale);
+        if (depthRange.contains(metres))
+            EXPECT_EQ(depth[i], metres) << i;
+        else
+            EXPECT_TRUE(std::isnan(depth[i])) << i;
+    }
+    EXPECT_TRUE(std::isnan(depth[0])) << "no measurement";
+    EXPECT_FLOAT_EQ(depth[51], 0.0102f);
+    EXPECT_FLOAT_EQ(depth[50000], 10.f) << "the maximum is valid";
+    EXPECT_TRUE(std::isnan(depth[50001]));
+}
+
 TEST(InputFrame, ConvertsBgrToPlanarRgb)
 {
     // Every byte value in every channel
@@ -250,84 +283,6 @@ TEST(InputFrame, AFrameWithoutColorsIsBlack)
     input.upload({raw, 5000.f, {}, w, h});
     const std::vector<float> colors = downloaded(input.colors());
     EXPECT_TRUE(std::ranges::all_of(colors, [](float c) { return c == 0.f; }));
-}
-
-TEST(SurfaceMeasurement, BackprojectsDepth)
-{
-    const int w = 8, h = 6;
-    std::vector<float> depthValues(w * h, 1.5f);
-    depthValues[0] = kNaN;   // invalid
-
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, w, h), 0.3f);
-    measurement.compute(bufferOf(depthValues));
-    const std::vector<float> vertices = downloaded(measurement.vertices());
-
-    const Vec3 invalid = at(vertices, 0, w * h);
-    EXPECT_TRUE(std::isnan(invalid.x) && std::isnan(invalid.y) && std::isnan(invalid.z));
-    for (int y = 0; y < h; ++y) {
-        for (int x = (y == 0 ? 1 : 0); x < w; ++x) {
-            const Vec3 v = at(vertices, x + w * y, w * h);
-            EXPECT_NEAR(v.x, (x - 4.f) / 10.f * 1.5f, 1e-5f);
-            EXPECT_NEAR(v.y, (y - 3.f) / 10.f * 1.5f, 1e-5f);
-            EXPECT_NEAR(v.z, 1.5f, 1e-6f);
-        }
-    }
-}
-
-TEST(SurfaceMeasurement, NormalsOfPlanes)
-{
-    const int w = 16, h = 12;
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(camera(20.f, 8.f, 6.f, w, h), 0.3f);
-
-    // Plane z = a * x + c in camera coordinates, its normal is (-a, 0, 1) (pointing away from the camera)
-    for (float a : {0.f, 0.5f, -0.8f}) {
-        const float c = 2.f;
-        std::vector<float> values(w * h);
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-                values[x + w * y] = c / (1.f - a * (x - 8.f) / 20.f);
-        measurement.compute(bufferOf(values));
-        const std::vector<float> normals = downloaded(measurement.normals());
-
-        const float len = std::sqrt(a * a + 1.f);
-        for (int i = 0; i < w * h; ++i) {
-            const Vec3 n = at(normals, i, w * h);
-            EXPECT_NEAR(n.x, -a / len, 1e-3f) << "a=" << a << " pixel " << i;
-            EXPECT_NEAR(n.y, 0.f, 1e-3f) << "a=" << a << " pixel " << i;
-            EXPECT_NEAR(n.z, 1.f / len, 1e-3f) << "a=" << a << " pixel " << i;
-        }
-    }
-}
-
-TEST(SurfaceMeasurement, NormalsAreNaNWhereTheNeighbourhoodIsInvalidOrDegenerate)
-{
-    // A fronto-parallel plane with one invalid depth: the normals of the pixel and of its four
-    // neighbours are undefined, the others point away from the camera
-    const int w = 8, h = 6, invalid = 3 + w * 2;
-    std::vector<float> depth(w * h, 1.5f);
-    depth[invalid] = kNaN;
-    SurfaceMeasurement measurement = makeSurfaceMeasurement(camera(10.f, 4.f, 3.f, w, h), 0.3f);
-    measurement.compute(bufferOf(depth));
-    std::vector<float> normals = downloaded(measurement.normals());
-    for (int i = 0; i < w * h; ++i) {
-        const Vec3 n = at(normals, i, w * h);
-        if (i == invalid || i == invalid - 1 || i == invalid + 1 || i == invalid - w || i == invalid + w) {
-            EXPECT_TRUE(std::isnan(n.x) && std::isnan(n.y) && std::isnan(n.z)) << "pixel " << i;
-        } else {
-            EXPECT_EQ(n.x, 0.f) << "pixel " << i;
-            EXPECT_EQ(n.y, 0.f) << "pixel " << i;
-            EXPECT_NEAR(n.z, 1.f, 1e-6f) << "pixel " << i;
-        }
-    }
-
-    // In an image one pixel wide or high, the differences along it are zero and so is their cross
-    // product, which normalize() would return as a normal of zero length
-    for (const auto& [width, height] : {std::pair{1, 6}, std::pair{8, 1}}) {
-        SurfaceMeasurement line = makeSurfaceMeasurement(camera(10.f, 0.f, 0.f, width, height), 0.3f);
-        line.compute(bufferOf(std::vector<float>(width * height, 1.5f)));
-        normals = downloaded(line.normals());
-        EXPECT_TRUE(std::ranges::all_of(normals, [](float c) { return std::isnan(c); })) << width << " x " << height;
-    }
 }
 
 namespace {
@@ -378,6 +333,18 @@ TEST(TsdfVolume, StartsUnobserved)
     EXPECT_TRUE(std::ranges::all_of(values, [](float v) { return std::isnan(v); }));
     EXPECT_TRUE(std::ranges::all_of(weights, [](float w) { return w == 0.f; }));
     EXPECT_TRUE(std::ranges::all_of(colors, [](float c) { return c == 0.f; }));
+}
+
+TEST(TsdfVolume, ClearMakesEveryVoxelUnobservedAgain)
+{
+    TsdfVolume volume = makeTsdfVolume({32, 2.f, 0.1f, 0.1f, 128.f});
+    PlaneSetup(0.5f).integrate(volume);
+    ASSERT_TRUE(std::ranges::any_of(downloaded(volume.weights()), [](float w) { return w > 0.f; }));
+
+    volume.clear();
+    EXPECT_TRUE(std::ranges::all_of(downloaded(volume.values()), [](float v) { return std::isnan(v); }));
+    EXPECT_TRUE(std::ranges::all_of(downloaded(volume.weights()), [](float w) { return w == 0.f; }));
+    EXPECT_TRUE(std::ranges::all_of(downloaded(volume.colors()), [](float c) { return c == 0.f; }));
 }
 
 TEST(TsdfVolume, IntegrationOfPlaneMatchesDefinition)

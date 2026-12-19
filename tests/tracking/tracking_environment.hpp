@@ -1,0 +1,27 @@
+#pragma once
+
+#include <CL/opencl.hpp>
+
+#include "host_maps.hpp"
+#include "kinfu/vertex_normal_pyramid.hpp"
+#include "test_common.hpp"
+
+namespace kinfu::test {
+
+// Handles of the OpenCL device of the other kernel tests and of the programs of the tracking, those
+// of openclEnvironment, which builds them once per binary with kProgramOptions.
+struct TrackingEnvironment {
+    cl::Device device;
+    cl::Context context;
+    cl::CommandQueue queue;    // in order, without profiling
+    cl::Program preprocessing; // Preprocessing::buildProgram
+    cl::Program icp;           // Icp::buildProgram, with the largest work-group size the device supports
+};
+
+// Prints the work-group size of the ICP reduction once.
+const TrackingEnvironment& trackingEnvironment();
+
+void upload(const cl::CommandQueue& queue, const VertexNormalPyramid::Level& level, const HostMaps& maps);
+[[nodiscard]] HostMaps download(const cl::CommandQueue& queue, const VertexNormalPyramid::Level& level);
+
+} // namespace kinfu::test

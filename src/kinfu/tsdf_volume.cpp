@@ -62,15 +62,24 @@ try : queue_(std::move(queue)),
       colors_(gpu::createBuffer(context, CL_MEM_READ_WRITE, 3 * sizeof(float) * voxelCount(settings),
                                 "the TSDF colors")) {
     gpu::checkWorkGroup(integrate_.getKernel(), queue_.getInfo<CL_QUEUE_DEVICE>());
+    clear();
+} catch (const cl::Error& error) {
+    gpu::rethrow("setting up the TSDF volume", error);
+}
+
+void TsdfVolume::clear()
+{
     // Voxels that were never observed have no defined distance. NaN makes every trilinear
     // interpolation that touches them invalid, so the raycaster does not extract surfaces from a
     // mixture of observed and unobserved voxels (e.g. at the border of the camera frustum).
     const std::size_t bytes = sizeof(float) * voxelCount(settings_);
-    queue_.enqueueFillBuffer(values_, std::numeric_limits<float>::quiet_NaN(), 0, bytes);
-    queue_.enqueueFillBuffer(weights_, 0.f, 0, bytes);
-    queue_.enqueueFillBuffer(colors_, 0.f, 0, 3 * bytes);
-} catch (const cl::Error& error) {
-    gpu::rethrow("setting up the TSDF volume", error);
+    try {
+        queue_.enqueueFillBuffer(values_, std::numeric_limits<float>::quiet_NaN(), 0, bytes);
+        queue_.enqueueFillBuffer(weights_, 0.f, 0, bytes);
+        queue_.enqueueFillBuffer(colors_, 0.f, 0, 3 * bytes);
+    } catch (const cl::Error& error) {
+        gpu::rethrow("clearing the TSDF volume", error);
+    }
 }
 
 void TsdfVolume::integrate(const cl::Buffer& depth, const cl::Buffer& colors, const Intrinsics& intrinsics,

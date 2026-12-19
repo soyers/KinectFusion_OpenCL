@@ -154,6 +154,31 @@ check() {
 copy_run "$work/icp" "$work/icp_copy"
 set_summary "$work/icp_copy" revision candidate
 check xyz_identical 0 "" "RESULT PASS" --rules xyz "$work/icp" "$work/icp_copy"
+# The tracker of a run: recorded by tools/benchmark.sh, the ICP of OpenCV for the earlier runs that
+# record parameters.use_icp only
+check tracker_of_earlier_runs 0 "" "baseline $work/icp (revision baseline, tracker cpu, 600 frames)" \
+    --rules xyz "$work/icp" "$work/icp_copy"
+# A run of the OpenCL ICP, with the columns that tools/benchmark.sh writes since the pipeline tracks
+# the camera after those of the baselines: the first frame is not tracked
+copy_run "$work/icp" "$work/opencl"
+echo "tracker opencl" >> "$work/opencl/summary.txt"
+awk -F, -v OFS=, '
+    NR == 1 {
+        print $0, "preprocessing_ms,model_pyramid_ms,tracking_ms,status,iterations_l0,iterations_l1,iterations_l2" \
+                  ",inliers,valid_points,rmse_m,min_eigenvalue_ratio,constrained_directions,converged"
+        next
+    }
+    $1 == 0 { $6 = ""; print $0, "4,1,,,,,,,,,,,"; next }
+    { $6 = 5; print $0, "4,1,10,Ok,4,2,3,1000,1200,0.001,0.01,6,1" }' "$work/opencl/frames.csv" > "$work/opencl/frames.tmp"
+mv "$work/opencl/frames.tmp" "$work/opencl/frames.csv"
+check tracker_recorded 0 "" "candidate $work/opencl (revision baseline, tracker opencl, 600 frames)" \
+    --rules xyz "$work/icp" "$work/opencl"
+copy_run "$work/opencl" "$work/opencl_failure"
+fail_frame "$work/opencl_failure" 300
+awk -F, -v OFS=, '$1 == 300 { $10 = ""; $11 = 9; $12 = "NotEnoughCorrespondences" } { print }' \
+    "$work/opencl_failure/frames.csv" > "$work/opencl_failure/frames.tmp"
+mv "$work/opencl_failure/frames.tmp" "$work/opencl_failure/frames.csv"
+check opencl_failure 1 "failures" "1 tracking failures" --rules xyz "$work/icp" "$work/opencl_failure"
 # One pose 7 cm off: its two pairs exceed 5 cm, the RMSE and the p99 of the 599 pairs stay within 1.1 x
 copy_run "$work/icp" "$work/jump"
 move_poses "$work/jump" 300 300 0.07
@@ -216,6 +241,8 @@ check desk_prefix_reaches_failure 2 "" "--prefix 200 reaches the first loss even
 # groundtruth rules: the baseline prints the model agreement with 5 decimals, the candidate with
 # 8 significant digits
 check groundtruth_identical 0 "" "RESULT PASS" --rules groundtruth "$work/groundtruth" "$work/groundtruth_8_digits"
+check tracker_of_earlier_ground_truth_runs 0 "" "tracker gt, 600 frames" \
+    --rules groundtruth "$work/groundtruth" "$work/groundtruth_8_digits"
 copy_run "$work/groundtruth_8_digits" "$work/coverage"
 change_agreement "$work/coverage" 7 3 -0.0015
 check groundtruth_coverage 1 "agreement.coverage" "(frame 7)" --rules groundtruth "$work/groundtruth" "$work/coverage"
@@ -237,6 +264,21 @@ copy_run "$work/icp" "$work/extra_parameter"
 echo "parameters.depth_scale 5000" >> "$work/extra_parameter/summary.txt"
 check extra_parameter 2 "" "the runs differ in parameters.depth_scale: '' and '5000'" --rules xyz "$work/icp" "$work/extra_parameter"
 check missing_parameter 2 "" "the runs differ in parameters.depth_scale: '5000' and ''" --rules xyz "$work/extra_parameter" "$work/icp"
+# --ignore-parameter: a parameter that the candidate no longer records, and one that differs
+check ignored_missing_parameter 0 "" "INFO parameter depth_scale ignored: baseline 5000, candidate (not recorded)" \
+    --rules xyz --ignore-parameter depth_scale "$work/extra_parameter" "$work/icp"
+copy_run "$work/icp" "$work/other_volume"
+set_summary "$work/other_volume" parameters.volume_res 512
+check ignored_parameters 0 "" "INFO parameter volume_res ignored: baseline 256, candidate 512" \
+    --rules xyz --ignore-parameter depth_scale --ignore-parameter volume_res "$work/extra_parameter" "$work/other_volume"
+check ignored_parameters_listed 0 "" "INFO parameter depth_scale ignored: baseline 5000, candidate (not recorded)" \
+    --rules xyz --ignore-parameter depth_scale --ignore-parameter volume_res "$work/extra_parameter" "$work/other_volume"
+check ignored_other_parameter 2 "" "the runs differ in parameters.volume_res: '256' and '512'" \
+    --rules xyz --ignore-parameter depth_scale "$work/extra_parameter" "$work/other_volume"
+check ignored_unknown_parameter 2 "" "--ignore-parameter fx: neither run records parameters.fx" \
+    --rules xyz --ignore-parameter fx "$work/icp" "$work/icp_copy"
+check ignored_prefixed_name 2 "" "--ignore-parameter takes the name of a parameter without 'parameters.'" \
+    --rules xyz --ignore-parameter parameters.volume_res "$work/icp" "$work/other_volume"
 copy_run "$work/icp" "$work/missing_pose"
 awk '/^#/ || ++n < 600 { print }' "$work/icp/trajectory.txt" > "$work/missing_pose/trajectory.txt"
 check missing_pose 2 "" "does not have one pose for each of the 600 frames" --rules xyz "$work/icp" "$work/missing_pose"

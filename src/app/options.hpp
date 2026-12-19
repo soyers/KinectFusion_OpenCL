@@ -7,10 +7,16 @@
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/settings.hpp"
 
-#include "camera_tracker.hpp"
 #include "tum_dataset.hpp"
 
 namespace kinfu::app {
+
+// Where the poses of the cameras come from
+enum class Tracker {
+    GroundTruth, // the poses of the sequence
+    CpuIcp,      // the ICP of OpenCV, see CpuIcp
+    OpenclIcp    // the ICP of the pipeline on the OpenCL device, see Pipeline::processFrame
+};
 
 // The camera of the sequence, by default the camera of the fr1 sequences of the TUM RGB-D benchmark.
 // The size of the images comes from the sequence.
@@ -30,7 +36,7 @@ struct Options {
     std::string input = "data/rgbd_dataset_freiburg1_xyz"; // folder of the sequence
     std::string associationFile = "rgbd_assoc_poses.txt";  // relative to input or absolute
     Camera camera;
-    Tracker tracker = Tracker::CpuIcp;
+    Tracker tracker = Tracker::OpenclIcp;
     Settings settings;
     bool headless = false;            // no windows
     std::size_t maxFrames = 0;        // the number of frames to process, 0: all

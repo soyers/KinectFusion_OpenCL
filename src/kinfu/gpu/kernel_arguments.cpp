@@ -27,4 +27,9 @@ cl_float16 toFloat16(const Eigen::Matrix3f& matrix)
     return rowByRow(embedded);
 }
 
+cl_float4 toFloat4(const Intrinsics& intrinsics)
+{
+    return {{intrinsics.fx, intrinsics.fy, intrinsics.cx, intrinsics.cy}};
+}
+
 } // namespace kinfu::gpu

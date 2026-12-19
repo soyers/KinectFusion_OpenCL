@@ -44,14 +44,15 @@ The build configurations are CMake presets ([CMakePresets.json](CMakePresets.jso
 | `library`       | Release build of the library and its tests only, without the program, OpenCV and CLI11 |
 
 All presets except `debug` are built in CI and treat compiler warnings as errors (`-DKINFU_WARNINGS_AS_ERRORS=OFF` turns this off).
-`-DKINFU_BUILD_TESTS=OFF` leaves out the tests, `-DKINFU_BUILD_APP=OFF` the program and the tests that need it, like the `library` preset: the library and its tests need neither OpenCV nor CLI11.
+`-DKINFU_BUILD_TESTS=OFF` leaves out the tests, `-DKINFU_BUILD_APP=OFF` the program and the tests that need it or OpenCV, like the `library` preset: the library and its other tests need neither OpenCV nor CLI11.
 
 ## Run
 
     ./build/release/kinect_fusion [options]
 
 The OpenCL kernels are compiled into the executable, so it does not need the source tree and can be started from any directory.
-Without options, started from the repository root, it reconstructs the downloaded fr1/xyz sequence, tracking the camera with the ICP of OpenCV, and shows the measured and the predicted surface in windows.
+Without options, started from the repository root, it reconstructs the downloaded fr1/xyz sequence, tracking the camera with the ICP of the pipeline on the OpenCL device, and shows the measured and the predicted surface in windows.
+The ICP of the pipeline is meant for GPUs: on PoCL, an OpenCL device on the CPU, with 2 threads and under load from other work, it took 0.57 s to track a frame of fr1/xyz in the median, the ICP of OpenCV (`--tracker cpu`) 0.13 s (see [docs/benchmarks.md](docs/benchmarks.md#speed-of-the-two-icps)).
 `--help` lists the options:
 
 | Option | Default | Meaning |
@@ -60,25 +61,30 @@ Without options, started from the repository root, it reconstructs the downloade
 | `-f`, `--filename <file>` | `rgbd_assoc_poses.txt` | association file, relative to the folder of the sequence or absolute |
 | `--fx`, `--fy`, `--cx`, `--cy` | 517.3, 516.5, 318.6, 255.3 (the fr1 camera) | intrinsics of the depth camera in pixels, with the centre of the first pixel at 0 |
 | `--depth-scale` | 5000 | units of the depth images per metre |
-| `--tracker gt\|cpu` | `cpu` | where the camera poses come from: `cpu` tracks the camera with the ICP of OpenCV, `gt` uses the ground truth poses of the sequence |
+| `--tracker gt\|cpu\|opencl` | `opencl` | where the camera poses come from: `opencl` tracks the camera with the ICP of the pipeline on the OpenCL device, `cpu` with the ICP of OpenCV, `gt` uses the ground truth poses of the sequence |
 | `--use-icp 0\|1` | | the older name of `--tracker gt\|cpu` |
 | `--depth-min`, `--depth-truncation` | 0.01, 3 | measured depths outside of (depth-min, depth-truncation] in metres are invalid; independently of them, voxels less than 1 cm in front of the camera are not fused |
 | `--volume-res` | 256 | voxels along each side of the volume, at most 1024 and as many as the device can allocate: the colors take 12 res^3 bytes in one buffer, which allows 563 with the 2 GiB of the integrated GPU of a Ryzen 5 7430U and 894 with PoCL on a machine with 32 GB (the program reports a larger resolution as an error) |
-| `--volume-size` | 3 | side of the cubic volume in metres; the first frame places its centre on the centroid of the measured points |
+| `--volume-size` | 3 | side of the cubic volume in metres; the frame that places the volume (see below) puts its centre on the centroid of the measured points |
 | `--tsdf-max-trunc`, `--tsdf-min-trunc` | 0.03, 0.03 | truncation of the signed distances behind and in front of the surface in metres |
 | `--tsdf-max-weight` | 128 | largest accumulated weight of a voxel |
-| `--normal-deriv-trunc` | 0.3 | limit in metres of each component of the vertex differences that the normals are computed from |
 | `--headless` | | do not open any windows |
 | `--max-frames <n>` | 0 (all) | stop after n frames |
 | `--slices-dir <dir>` | `slices` | where the TSDF slices are written at the end, relative to the working directory; an empty string disables them |
-| `--trajectory <file>` | | write the estimated camera pose of every frame in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`) |
+| `--trajectory <file>` | | write the estimated camera pose of every frame in the volume (see below) in the [TUM format](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) (`timestamp tx ty tz qx qy qz qw`) |
 | `--opencl-device <name>` | | run on the OpenCL device whose name contains `<name>` |
 
 Without `--opencl-device`, the device is chosen by the environment variable `KINFU_OPENCL_DEVICE` in the same way, otherwise the first GPU is used, otherwise the first OpenCL device.
 A given name that no device name contains is an error, the program does not fall back to another device.
 
 For every frame the program reports how well the raycasted model explains the measured depth (`Model agreement: coverage=... mean_abs_depth_diff=...`) and the time of the frame and of its stages.
+With `--tracker opencl` it also reports the outcome of the tracking (`ICP: status=... iterations_l0=... inliers=... rmse=...`: the status, the iterations on each pyramid level and the statistics of the last iteration, see `IcpStatistics` in [icp.hpp](src/kinfu/include/kinfu/icp.hpp)).
 A frame whose tracking fails keeps the pose of the previous frame and is not fused into the model (`Model agreement: skipped (tracking failed)`); the number of such frames is reported at the end.
+The first frame with enough valid depths places the volume (with `--tracker cpu` only the first frame of the sequence can: the ICP of OpenCV cannot track a frame before).
+With `--tracker opencl` that placement is provisional until a later frame is tracked in it: if a frame that has enough valid depths to place the volume cannot be tracked in it, for whatever reason (the placing frame measured too little of the scene, the camera moved too far), the placement is discarded (`Volume placement discarded: ...`), and the next frame with enough valid depths places the volume again.
+A frame with fewer valid depths (a dropout) could not be tracked in any volume, so its failure leaves the placement: the frame is not fused, and the next frame is tracked in the volume of the frame that placed it.
+Where every frame has enough valid depths to place the volume but none can be tracked in the volume that the frame before it placed, placements and discards alternate to the end of the sequence.
+The trajectory has no line for the frames before the volume is placed, nor for those of a discarded placement; where placements and discards alternate, it has at most the line of the last frame, if that frame placed the volume.
 
 ## Tests
     ctest --preset release
@@ -101,12 +107,12 @@ The methodology, the parameters, the acceptance rules and how to reproduce a run
 
 ## Source layout
 - [src/kinfu](src/kinfu): the reconstruction library `kinfu` on an OpenCL device. It depends on OpenCL (through the Khronos C++ bindings) and Eigen only, and builds with its tests without the program (`library` preset); its public headers are in [include/kinfu](src/kinfu/include/kinfu).
-  - `kinfu::Pipeline` ([pipeline.hpp](src/kinfu/include/kinfu/pipeline.hpp)) runs the reconstruction: for each frame it measures the surface, fuses the frame into the volume at the pose of its camera and predicts the model from that pose. The pose of a frame is given to `processFrame`; without one, the first frame places the volume. Its input, a `DepthFrameView` of the raw images ([depth_frame.hpp](src/kinfu/include/kinfu/depth_frame.hpp)), and its parameters, the `Settings` ([settings.hpp](src/kinfu/include/kinfu/settings.hpp)), are plain types that do not need the OpenCL headers.
-  - Its components own their kernels and device buffers: `InputFrame` (upload of the raw 16-bit depth and 8-bit color images, converted on the device), `SurfaceMeasurement` (vertex and normal maps), `TsdfVolume` (TSDF integration) and `Raycaster` (model prediction).
+  - `kinfu::Pipeline` ([pipeline.hpp](src/kinfu/include/kinfu/pipeline.hpp)) runs the reconstruction: for each frame it measures the surface, tracks the camera against the model predicted from the last fused frame, fuses the frame into the volume at the pose of its camera and predicts the model from that pose. A frame whose tracking fails is not fused, the pose and the model of the last fused frame stay. The pose of a frame can be given to `processFrame` instead; without one, the first frame with enough valid depths places the volume, provisionally until a later frame is fused into it (`placement()`). Its input, a `DepthFrameView` of the raw images ([depth_frame.hpp](src/kinfu/include/kinfu/depth_frame.hpp)), and its parameters, the `Settings` ([settings.hpp](src/kinfu/include/kinfu/settings.hpp)), are plain types that do not need the OpenCL headers.
+  - Its components own their kernels and device buffers: `InputFrame` (upload of the raw 16-bit depth and 8-bit color images, converted on the device), `Preprocessing` (bilateral filter and vertex and normal pyramids of the frames and of the model), `Icp` (point-to-plane ICP, coarse to fine over the pyramids: the normal equations are summed on the device and solved on the host), `TsdfVolume` (TSDF integration) and `Raycaster` (model prediction).
   - The poses are kept in double precision on the host ([pose.hpp](src/kinfu/include/kinfu/pose.hpp)) and rounded to float only for the kernels.
   - The OpenCL layer in [src/kinfu/gpu](src/kinfu/gpu) selects the device (`gpu::Device`), builds the programs and reports OpenCL errors as exceptions that say what failed.
   - The kernels in [src/kinfu/kernels](src/kinfu/kernels) are compiled into the library by [cmake/EmbedKernels.cmake](cmake/EmbedKernels.cmake); every program is built as OpenCL C 1.2 with [common.cl](src/kinfu/kernels/common.cl) in front.
-- [src/app](src/app): the program `kinect_fusion` with everything that needs OpenCV or CLI11: the options, reading TUM RGB-D sequences, the source of the camera poses (the ground truth or the ICP of OpenCV), the windows, the trajectory and the TSDF slices.
+- [src/app](src/app): the program `kinect_fusion` with everything that needs OpenCV or CLI11: the options, reading TUM RGB-D sequences, the sources of the camera poses outside the pipeline (the ground truth and the ICP of OpenCV), the windows, the trajectory and the TSDF slices.
 - [tools](tools): trajectory evaluation and benchmark scripts.
 - [tests](tests): the test suite, see [Tests](#tests).
 - [ci](ci): the dependencies, the CI image and the scripts of the [CI workflow](.github/workflows/ci.yml).

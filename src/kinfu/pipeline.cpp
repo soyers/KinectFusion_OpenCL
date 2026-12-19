@@ -1,9 +1,11 @@
 #include "kinfu/pipeline.hpp"
 
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
-#include <vector>
 
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/pose.hpp"
@@ -11,22 +13,32 @@
 namespace kinfu {
 namespace {
 
-// The centroid of the valid (not NaN) vertices of a planar vertex map, the origin if none is valid
-Eigen::Vector3d centroidOfValidVertices(std::span<const float> vertices)
+// The points in the camera frame that the valid (not NaN) depths of an image measure
+struct ValidPoints {
+    std::size_t count;
+    Eigen::Vector3d centroid; // the origin if there are none
+};
+
+// The valid points of a depth image of the size of intrinsics, back-projected in double (see
+// Intrinsics)
+ValidPoints validPointsOf(std::span<const float> depth, const Intrinsics& intrinsics)
 {
-    const std::size_t pixels = vertices.size() / 3;
     Eigen::Vector3d sum = Eigen::Vector3d::Zero();
     std::size_t valid = 0;
-    for (std::size_t i = 0; i < pixels; ++i) {
-        const Eigen::Vector3d vertex(vertices[i], vertices[i + pixels], vertices[i + 2 * pixels]);
-        if (!vertex.hasNaN()) {
-            sum += vertex;
+    std::size_t i = 0;
+    for (int v = 0; v < intrinsics.height; ++v) {
+        for (int u = 0; u < intrinsics.width; ++u, ++i) {
+            const double z = depth[i];
+            if (std::isnan(z))
+                continue;
+            sum += z * Eigen::Vector3d((u - double{intrinsics.cx}) / intrinsics.fx,
+                                       (v - double{intrinsics.cy}) / intrinsics.fy, 1.);
             ++valid;
         }
     }
     if (valid == 0)
-        return Eigen::Vector3d::Zero();
-    return sum / static_cast<double>(valid);
+        return {0, Eigen::Vector3d::Zero()};
+    return {valid, sum / static_cast<double>(valid)};
 }
 
 // intrinsics, after checking that the raycast of a frame is bounded (Raycaster::checkSteps), before the
@@ -42,10 +54,11 @@ const Intrinsics& withBoundedRaycast(const Intrinsics& intrinsics, const Setting
 Pipeline::Programs Pipeline::Programs::build(const cl::Context& context, const cl::Device& device,
                                              std::string_view extraOptions)
 {
-    return {InputFrame::buildProgram(context, device, extraOptions),
-            SurfaceMeasurement::buildProgram(context, device, extraOptions),
-            TsdfVolume::buildProgram(context, device, extraOptions),
-            Raycaster::buildProgram(context, device, extraOptions)};
+    return {.inputFrame = InputFrame::buildProgram(context, device, extraOptions),
+            .preprocessing = Preprocessing::buildProgram(context, device, extraOptions),
+            .icp = Icp::buildProgram(context, device, extraOptions),
+            .tsdfVolume = TsdfVolume::buildProgram(context, device, extraOptions),
+            .raycaster = Raycaster::buildProgram(context, device, extraOptions)};
 }
 
 Pipeline::Pipeline(const gpu::Device& device, const Intrinsics& intrinsics, const Settings& settings)
@@ -58,19 +71,21 @@ Pipeline::Pipeline(const gpu::Device& device, const Programs& programs, const In
     : queue_(device.queue()),
       intrinsics_(withBoundedRaycast(intrinsics, settings)),
       input_(device.context(), queue_, programs.inputFrame, intrinsics, settings.depthRange),
-      surface_(device.context(), queue_, programs.surfaceMeasurement, intrinsics, settings.normalDerivativeTruncation),
+      preprocessing_(device.context(), queue_, programs.preprocessing, intrinsics),
+      current_(device.context(), intrinsics),
+      icp_(device.context(), queue_, programs.icp, intrinsics, settings.icp),
       volume_(device.context(), queue_, programs.tsdfVolume, settings.volume),
       raycaster_(device.context(), queue_, programs.raycaster, intrinsics),
-      stopwatch_(queue_)
+      model_(device.context(), intrinsics, raycaster_.vertices(), raycaster_.normals()),
+      stopwatch_(queue_),
+      constantVelocity_(settings.constantVelocity),
+      minValidDepths_(requiredInliers(settings.icp.solver, std::int64_t{intrinsics.width} * intrinsics.height))
 {
 }
 
 FrameResult Pipeline::processFrame(const DepthFrameView& frame,
                                    const std::optional<Eigen::Isometry3d>& T_volume_camera_override)
 {
-    if (hasFusedFrame_ && !T_volume_camera_override)
-        throw std::invalid_argument("Pipeline: every frame after the first needs its pose, the pipeline does not "
-                                    "track the camera");
     // The kernels transform with the pose and its inverse, which Isometry3d::inverse() computes with the
     // transposed rotation: for any other matrix the integration and the raycast would disagree
     if (T_volume_camera_override && !isRigid(*T_volume_camera_override))
@@ -78,26 +93,80 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
     StageTimings timings;
     stopwatch_.start();
     input_.upload(frame);
-    surface_.compute(input_.depth());
-    timings.surfaceMeasurement = stopwatch_.elapsedMilliseconds();
+    preprocessing_.computeCurrent(input_.depth(), current_);
+    timings.preprocessing = stopwatch_.elapsedMilliseconds();
 
-    const Eigen::Isometry3d T_volume_camera =
-        T_volume_camera_override ? *T_volume_camera_override : poseCentringTheVolume();
+    Eigen::Isometry3d T_volume_camera;
+    std::optional<IcpStatistics> icpStatistics;
+    // Of the volume once the frame is fused
+    VolumePlacement fusedPlacement = VolumePlacement::Confirmed;
+    if (T_volume_camera_override) {
+        T_volume_camera = *T_volume_camera_override;
+        // The motion of the camera since the frame before is not measured
+        initialGuess_ = Eigen::Isometry3d::Identity();
+    } else if (placement_ == VolumePlacement::None) {
+        const std::optional<Eigen::Isometry3d> placed = poseCentringTheVolume();
+        if (!placed)
+            return {.T_volume_camera = Eigen::Isometry3d::Identity(),
+                    .fused = false,
+                    .status = TrackingStatus::NotEnoughCorrespondences,
+                    .icp = std::nullopt,
+                    .timings = timings};
+        T_volume_camera = *placed;
+        fusedPlacement = VolumePlacement::Provisional;
+    } else {
+        stopwatch_.start();
+        const IcpResult tracked = icp_.track(current_, model_, initialGuess_);
+        timings.icp = stopwatch_.elapsedMilliseconds();
+        if (tracked.status != TrackingStatus::Ok) {
+            // The motion of the camera in this frame is unknown
+            initialGuess_ = Eigen::Isometry3d::Identity();
+            // A provisional placement is discarded if the failing frame has enough valid depths to place
+            // the volume itself: the frame that placed it may have measured too little for any frame to
+            // be tracked in it (see processFrame). The volume is placed again like before the first
+            // frame. A frame with fewer valid depths could not be tracked in any volume, so its failure
+            // says nothing about the placement, which stays.
+            if (placement_ == VolumePlacement::Provisional && poseCentringTheVolume().has_value()) {
+                volume_.clear();
+                T_volume_model_ = Eigen::Isometry3d::Identity();
+                placement_ = VolumePlacement::None;
+            }
+            return {.T_volume_camera = T_volume_model_,
+                    .fused = false,
+                    .status = tracked.status,
+                    .icp = tracked.statistics,
+                    .timings = timings};
+        }
+        // Rigid: the ICP keeps the motion rigid, and compose re-orthonormalizes the product
+        T_volume_camera = compose(T_volume_model_, tracked.T_prev_camera);
+        if (constantVelocity_)
+            initialGuess_ = tracked.T_prev_camera;
+        icpStatistics = tracked.statistics;
+    }
 
     stopwatch_.start();
     volume_.integrate(input_.depth(), input_.colors(), intrinsics_, T_volume_camera);
     timings.integration = stopwatch_.elapsedMilliseconds();
-    hasFusedFrame_ = true;
 
     stopwatch_.start();
     raycaster_.raycast(volume_, T_volume_camera);
     timings.raycast = stopwatch_.elapsedMilliseconds();
-    return {T_volume_camera, true, TrackingStatus::Ok, std::nullopt, timings};
+    T_volume_model_ = T_volume_camera;
+    placement_ = fusedPlacement;
+
+    stopwatch_.start();
+    preprocessing_.computeModel(model_);
+    timings.modelPyramid = stopwatch_.elapsedMilliseconds();
+    return {.T_volume_camera = T_volume_camera,
+            .fused = true,
+            .status = TrackingStatus::Ok,
+            .icp = icpStatistics,
+            .timings = timings};
 }
 
 SurfaceMaps Pipeline::measurement() const
 {
-    return {input_.depth(), surface_.vertices(), surface_.normals(), input_.colors()};
+    return {input_.depth(), current_.level(0).vertices, current_.level(0).normals, input_.colors()};
 }
 
 SurfaceMaps Pipeline::model() const
@@ -105,10 +174,16 @@ SurfaceMaps Pipeline::model() const
     return {raycaster_.depth(), raycaster_.vertices(), raycaster_.normals(), raycaster_.colors()};
 }
 
-Eigen::Isometry3d Pipeline::poseCentringTheVolume() const
+std::optional<Eigen::Isometry3d> Pipeline::poseCentringTheVolume() const
 {
+    // From the depth that is fused, so that the placement does not depend on how the vertex maps are
+    // computed. Only the frames until the volume is placed, and the frames that fail while the placement
+    // is provisional, are downloaded for it, so their points are back-projected on the host.
+    const ValidPoints points = validPointsOf(gpu::download<float>(queue_, input_.depth()), intrinsics_);
+    if (static_cast<double>(points.count) < minValidDepths_)
+        return std::nullopt;
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
-    T_volume_camera.translation() = -centroidOfValidVertices(gpu::download<float>(queue_, surface_.vertices()));
+    T_volume_camera.translation() = -points.centroid;
     return T_volume_camera;
 }
 

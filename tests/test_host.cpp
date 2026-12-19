@@ -313,8 +313,8 @@ TEST(TumTrajectoryWriter, WritesPosesThatAreReadBackExactly)
     second.translation() << -1.25, 1.0 / 3.0, 2.5;
 
     TumTrajectoryWriter writer(path);
-    writer.write("1305031102.175304", first);
-    writer.write("1305031102.211214", second);
+    writer.write("1305031102.175304", first, VolumePlacement::Confirmed);
+    writer.write("1305031102.211214", second, VolumePlacement::Confirmed);
     writer.close();
 
     const std::vector<trajectory_evaluation::StampedPose> poses = trajectory_evaluation::readTrajectory(path.string());
@@ -327,6 +327,38 @@ TEST(TumTrajectoryWriter, WritesPosesThatAreReadBackExactly)
     EXPECT_EQ(poses[1].pose.translation(), second.translation());
     // Through a quaternion
     EXPECT_LT((poses[1].pose.linear() - second.linear()).cwiseAbs().maxCoeff(), 1e-15);
+}
+
+// The lines of the frames in a provisional placement are held until it is confirmed or the sequence
+// ends, and dropped if it is discarded; a frame after which no volume is placed has no line
+TEST(TumTrajectoryWriter, WritesThePosesOfTheFramesInAPlacedVolume)
+{
+    using enum VolumePlacement;
+    // The frames that have a line in the trajectory of a sequence whose frame i is followed by
+    // placements[i]; the pose of frame i is a translation by i along x, its timestamp i
+    const auto framesWithALine = [](const std::vector<VolumePlacement>& placements) {
+        const fs::path path = fs::temp_directory_path() / ("kinfu_placements_" + std::to_string(::getpid()) + ".txt");
+        TumTrajectoryWriter writer(path);
+        for (std::size_t frame = 0; frame < placements.size(); ++frame) {
+            const Eigen::Isometry3d pose(Eigen::Translation3d(static_cast<double>(frame), 0., 0.));
+            writer.write(std::to_string(frame), pose, placements[frame]);
+        }
+        writer.close();
+        std::vector<double> frames;
+        for (const trajectory_evaluation::StampedPose& pose : trajectory_evaluation::readTrajectory(path.string())) {
+            EXPECT_EQ(pose.pose.translation().x(), pose.timestamp);
+            frames.push_back(pose.timestamp);
+        }
+        fs::remove(path);
+        return frames;
+    };
+    // Frame 1 places the volume, frame 2 discards the placement, frame 3 places it again and frame 4
+    // confirms it
+    EXPECT_EQ(framesWithALine({None, Provisional, None, Provisional, Confirmed, Confirmed}),
+              (std::vector<double>{3., 4., 5.}));
+    // A provisional placement until the end
+    EXPECT_EQ(framesWithALine({None, Provisional, Provisional}), (std::vector<double>{1., 2.}));
+    EXPECT_EQ(framesWithALine({None, None}), std::vector<double>{});
 }
 
 TEST(TumTrajectoryWriter, FailsIfTheFileCannotBeCreated)
@@ -375,7 +407,7 @@ TEST(Options, Defaults)
     EXPECT_EQ(o.camera.cx, 318.6f);
     EXPECT_EQ(o.camera.cy, 255.3f);
     EXPECT_EQ(o.camera.depthScale, 5000.f);
-    EXPECT_EQ(o.tracker, Tracker::CpuIcp);
+    EXPECT_EQ(o.tracker, Tracker::OpenclIcp);
     EXPECT_EQ(o.settings.volume.resolution, 256);
     EXPECT_EQ(o.settings.volume.size, 3.f);
     EXPECT_EQ(o.settings.volume.maxTruncation, 0.03f);
@@ -383,7 +415,6 @@ TEST(Options, Defaults)
     EXPECT_EQ(o.settings.volume.maxWeight, 128.f);
     EXPECT_EQ(o.settings.depthRange.min, 0.01f);
     EXPECT_EQ(o.settings.depthRange.max, 3.f);
-    EXPECT_EQ(o.settings.normalDerivativeTruncation, 0.3f);
     EXPECT_FALSE(o.headless);
     EXPECT_EQ(o.maxFrames, 0u);
     EXPECT_EQ(o.slicesDir, "slices");
@@ -418,15 +449,14 @@ TEST(Options, ParsesOptions)
 {
     const Options o = parseOptions(
         {"--input", "/data/seq", "--filename", "other.txt", "--volume-res", "64", "--volume-size", "2.5",
-         "--depth-truncation", "4", "--normal-deriv-trunc", "0.2", "--tsdf-max-trunc", "0.05", "--tsdf-min-trunc",
-         "0.04", "--tsdf-max-weight", "64", "--tracker", "gt", "--headless", "--max-frames", "5", "--slices-dir", "",
-         "--trajectory", "/out/trajectory.txt", "--opencl-device", "Ryzen"});
+         "--depth-truncation", "4", "--tsdf-max-trunc", "0.05", "--tsdf-min-trunc", "0.04", "--tsdf-max-weight", "64",
+         "--tracker", "gt", "--headless", "--max-frames", "5", "--slices-dir", "", "--trajectory",
+         "/out/trajectory.txt", "--opencl-device", "Ryzen"});
     EXPECT_EQ(o.input, "/data/seq");
     EXPECT_EQ(o.associationFile, "other.txt");
     EXPECT_EQ(o.settings.volume.resolution, 64);
     EXPECT_EQ(o.settings.volume.size, 2.5f);
     EXPECT_EQ(o.settings.depthRange.max, 4.f);
-    EXPECT_EQ(o.settings.normalDerivativeTruncation, 0.2f);
     EXPECT_EQ(o.settings.volume.maxTruncation, 0.05f);
     EXPECT_EQ(o.settings.volume.minTruncation, 0.04f);
     EXPECT_EQ(o.settings.volume.maxWeight, 64.f);
@@ -440,11 +470,19 @@ TEST(Options, ParsesOptions)
     EXPECT_EQ(parseOptions({"-i", "/data/seq", "-f", "other.txt"}).associationFile, "other.txt");
 }
 
+TEST(Options, TrackerSelectsTheSourceOfThePoses)
+{
+    EXPECT_EQ(parseOptions({"--tracker", "gt"}).tracker, Tracker::GroundTruth);
+    EXPECT_EQ(parseOptions({"--tracker", "cpu"}).tracker, Tracker::CpuIcp);
+    EXPECT_EQ(parseOptions({"--tracker", "opencl"}).tracker, Tracker::OpenclIcp);
+    const std::string description = describe(parseOptions({"--tracker", "opencl"}));
+    EXPECT_NE(description.find("tracker: opencl\n"), std::string::npos) << description;
+}
+
 TEST(Options, UseIcpSelectsTheTracker)
 {
     EXPECT_EQ(parseOptions({"--use-icp", "0"}).tracker, Tracker::GroundTruth);
     EXPECT_EQ(parseOptions({"--use-icp", "1"}).tracker, Tracker::CpuIcp);
-    EXPECT_EQ(parseOptions({"--tracker", "cpu"}).tracker, Tracker::CpuIcp);
     EXPECT_NE(parseError({"--use-icp", "0", "--tracker", "gt"}).find("excludes"), std::string::npos);
 }
 
@@ -455,9 +493,8 @@ TEST(Options, HelpListsTheOptions)
     const std::string& help = std::get<HelpRequest>(result).text;
     for (const char* option :
          {"--input", "--filename", "--fx", "--fy", "--cx", "--cy", "--depth-scale", "--tracker", "--use-icp",
-          "--volume-res", "--volume-size", "--depth-min", "--depth-truncation", "--normal-deriv-trunc",
-          "--tsdf-max-trunc", "--tsdf-min-trunc", "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir",
-          "--trajectory", "--opencl-device"})
+          "--volume-res", "--volume-size", "--depth-min", "--depth-truncation", "--tsdf-max-trunc", "--tsdf-min-trunc",
+          "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir", "--trajectory", "--opencl-device"})
         EXPECT_NE(help.find(option), std::string::npos) << option;
 }
 
@@ -476,13 +513,12 @@ TEST(Options, RejectsInvalidValuesNamingTheOption)
     EXPECT_EQ(parseError({"--depth-truncation", "nan"}), "--depth-truncation must be a finite number");
     EXPECT_EQ(parseError({"--depth-truncation", "inf"}), "--depth-truncation must be a finite number");
     EXPECT_EQ(parseError({"--depth-min", "3"}), "--depth-truncation must be larger than --depth-min");
-    EXPECT_EQ(parseError({"--normal-deriv-trunc", "0"}), "--normal-deriv-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-max-trunc", "0"}), "--tsdf-max-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-min-trunc", "0"}), "--tsdf-min-trunc must be positive");
     EXPECT_EQ(parseError({"--tsdf-max-weight", "0"}), "--tsdf-max-weight must be positive");
     // Positive, but not a value that the reconstruction can use
-    for (const char* option : {"--fx", "--fy", "--depth-scale", "--volume-size", "--normal-deriv-trunc",
-                               "--tsdf-max-trunc", "--tsdf-min-trunc", "--tsdf-max-weight"})
+    for (const char* option : {"--fx", "--fy", "--depth-scale", "--volume-size", "--tsdf-max-trunc",
+                               "--tsdf-min-trunc", "--tsdf-max-weight"})
         EXPECT_EQ(parseError({option, "inf"}), std::string(option) + " must be a finite number");
     for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
              {"--unknown-option"}, {"--tracker", "orb"}, {"--max-frames", "-1"}, {"--volume-res", "many"}})
@@ -496,8 +532,8 @@ TEST(Options, DescribesEveryOption)
     EXPECT_NE(description.find("trajectory: t.txt\n"), std::string::npos) << description;
     for (const char* option :
          {"input", "filename", "fx", "fy", "cx", "cy", "depth-scale", "volume-res", "volume-size", "depth-min",
-          "depth-truncation", "normal-deriv-trunc", "tsdf-max-trunc", "tsdf-min-trunc", "tsdf-max-weight", "headless",
-          "max-frames", "slices-dir", "opencl-device"})
+          "depth-truncation", "tsdf-max-trunc", "tsdf-min-trunc", "tsdf-max-weight", "headless", "max-frames",
+          "slices-dir", "opencl-device"})
         EXPECT_NE(description.find(std::string(option) + ": "), std::string::npos) << option;
 }
 

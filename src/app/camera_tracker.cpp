@@ -8,9 +8,9 @@
 
 namespace kinfu::app {
 
-CameraTracker::CameraTracker(Tracker tracker, const Intrinsics& intrinsics, float depthMax,
+CameraTracker::CameraTracker(PoseSource source, const Intrinsics& intrinsics, float depthMax,
                              const Eigen::Isometry3d& T_world_camera0)
-    : tracker_(tracker), icp_(intrinsics, depthMax), T_camera0_world_(T_world_camera0.inverse())
+    : source_(source), icp_(intrinsics, depthMax), T_camera0_world_(T_world_camera0.inverse())
 {
 }
 
@@ -21,7 +21,7 @@ std::optional<Eigen::Isometry3d> CameraTracker::track(const TumFrame& frame, con
         hasTracked_ = true;
         return T_camera0_camera_;
     }
-    if (tracker_ == Tracker::GroundTruth) {
+    if (source_ == PoseSource::GroundTruth) {
         T_camera0_camera_ = compose(T_camera0_world_, frame.T_world_camera);
         return T_camera0_camera_;
     }

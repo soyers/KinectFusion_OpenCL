@@ -80,7 +80,7 @@ TEST(CameraTracker, FollowsTheGroundTruthRelativeToTheFirstCamera)
     const TumFrame first = frameOf(rendering, pose0);
     const TumFrame second = frameOf(rendering, pose1);
 
-    CameraTracker tracker(Tracker::GroundTruth, intrinsicsOf(camera), 3.f, first.T_world_camera);
+    CameraTracker tracker(PoseSource::GroundTruth, intrinsicsOf(camera), 3.f, first.T_world_camera);
     const std::optional<Eigen::Isometry3d> T_camera0_camera0 = tracker.track(first, rendering.depth, {}, {});
     ASSERT_TRUE(T_camera0_camera0.has_value());
     EXPECT_EQ(T_camera0_camera0->matrix(), Eigen::Matrix4d::Identity());
@@ -104,7 +104,7 @@ TEST(CameraTracker, KeepsThePoseOfTheLastTrackedFrameWhenTheIcpFails)
     const synthetic::Rendering moved = synthetic::render(scene, camera, pose0 * motion);
     const cv::Mat invalid(camera.height, camera.width, CV_32FC1, cv::Scalar(std::numeric_limits<float>::quiet_NaN()));
 
-    CameraTracker tracker(Tracker::CpuIcp, intrinsicsOf(camera), 3.f, Eigen::Isometry3d::Identity());
+    CameraTracker tracker(PoseSource::CpuIcp, intrinsicsOf(camera), 3.f, Eigen::Isometry3d::Identity());
     ASSERT_TRUE(tracker.track(frameOf(model, pose0), model.depth, {}, {}).has_value());
     EXPECT_FALSE(tracker.track(frameOf(moved, pose0), invalid, model.color, model.depth).has_value());
 
