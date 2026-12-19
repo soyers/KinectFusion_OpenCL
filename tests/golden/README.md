@@ -29,8 +29,10 @@ artifact `test-results-<job>`, together with the outputs of the end-to-end runs
 
 The number of frames, the timestamps and the frames whose tracking failed
 (`Model agreement: skipped (tracking failed)`) must match exactly. The test
-`golden.detects_differences` checks that `compare_golden` fails for differences in the trajectory
-and in the model agreement, using the golden outputs of the two runs.
+`golden.detects_differences` checks that `compare_golden` fails for a difference in each of the four
+quantities, in the trajectory and in the model agreement, and accepts half of each tolerance. It
+writes the golden outputs and the outputs under test itself (two frames, its own tolerances), so
+that neither the golden outputs of the runs above nor their tolerances can break it.
 
 ## What the golden outputs guard
 

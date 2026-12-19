@@ -50,15 +50,14 @@ gtest_discover_tests(kinfu_kernel_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOU
 # tracking/CMakeLists.txt; the tests that render the scene need OpenCV
 add_subdirectory(tracking)
 
-# The golden comparison has to detect differences, not only accept equal outputs. The test expects
-# compare_golden to exit with 1, which is also the exit code of a sanitizer report, so it fails on
-# the report itself.
+# The golden comparison has to detect differences, not only accept equal outputs. The test runs it on
+# outputs of its own, not on golden outputs of the end-to-end tests, and expects it to exit with 1,
+# which is also the exit code of a sanitizer report, so it fails on the report itself.
 add_executable(compare_golden compare_golden.cpp)
 target_link_libraries(compare_golden PRIVATE kinfu_trajectory_evaluation)
 add_test(NAME golden.detects_differences
     COMMAND ${CMAKE_COMMAND}
         -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden>
-        -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden
         -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/golden_detects_differences
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_compare_golden.cmake)
 set_tests_properties(golden.detects_differences PROPERTIES
