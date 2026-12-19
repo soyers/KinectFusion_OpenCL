@@ -1,6 +1,6 @@
 #pragma once
 
-#include <opencv2/core.hpp>
+#include <span>
 
 namespace kinfu::app {
 
@@ -10,9 +10,10 @@ struct ModelAgreement {
     double meanAbsDepthDiff; // mean absolute difference between predicted and measured depth in metres
 };
 
-// measuredDepth and predictedDepth are CV_32FC1 images of the same size in metres, NaN where the
-// measured depth is invalid (see metricDepth) or the model predicts no surface. Both values are 0 if
-// nothing can be compared.
-ModelAgreement modelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth);
+// measuredDepth and predictedDepth are depth images of the same size in metres, row by row (the depth
+// of Pipeline::measurement and of Pipeline::model), NaN where the measured depth is invalid or the
+// model predicts no surface. Both values are 0 if nothing can be compared. Throws
+// std::invalid_argument if the images have different numbers of pixels.
+ModelAgreement modelAgreement(std::span<const float> measuredDepth, std::span<const float> predictedDepth);
 
 } // namespace kinfu::app

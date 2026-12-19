@@ -1,9 +1,11 @@
 #include "viewer.hpp"
 
 #include <cmath>
+#include <span>
 #include <string>
 #include <vector>
 
+#include <opencv2/core.hpp>
 #include <opencv2/highgui.hpp>
 
 #include "kinfu/gpu/buffer.hpp"
@@ -43,14 +45,22 @@ void show3DData(const cl::CommandQueue& queue, const cl::Buffer& planes, const I
     displayImage(image, winname, x, y);
 }
 
+// Shows a depth image of the pipeline [m] on the device, NaN where there is no surface
+void showDepth(const cl::CommandQueue& queue, const cl::Buffer& depth, const Intrinsics& intrinsics,
+               const std::string& winname, int x, int y)
+{
+    cv::Mat image(intrinsics.height, intrinsics.width, CV_32FC1);
+    gpu::download(queue, depth, std::span<float>(image.ptr<float>(), image.total()));
+    displayImage(image, winname, x, y);
+}
+
 } // namespace
 
 Viewer::Viewer(const Intrinsics& intrinsics) : intrinsics_(intrinsics)
 {
 }
 
-void Viewer::show(const cl::CommandQueue& queue, const Pipeline& pipeline, const cv::Mat& measuredDepth,
-                  const cv::Mat& predictedDepth) const
+void Viewer::show(const cl::CommandQueue& queue, const Pipeline& pipeline) const
 {
     const int w = intrinsics_.width;
     const int h = intrinsics_.height;
@@ -58,8 +68,8 @@ void Viewer::show(const cl::CommandQueue& queue, const Pipeline& pipeline, const
     show3DData(queue, pipeline.model().normals, intrinsics_, "RaycastNormals", kLeft, kTop + h);
     show3DData(queue, pipeline.model().colors, intrinsics_, "Raycast Colors", kLeft + w, kTop);
     show3DData(queue, pipeline.model().vertices, intrinsics_, "Raycast Vertices", kLeft + 2 * w, kTop);
-    displayImage(predictedDepth, "Raycast Depth", kLeft + w, kTop + h);
-    displayImage(measuredDepth, "Depth", kLeft + 2 * w, kTop + h);
+    showDepth(queue, pipeline.model().depth, intrinsics_, "Raycast Depth", kLeft + w, kTop + h);
+    showDepth(queue, pipeline.measurement().depth, intrinsics_, "Depth", kLeft + 2 * w, kTop + h);
     cv::waitKey(kFramePeriodMilliseconds);
 }
 

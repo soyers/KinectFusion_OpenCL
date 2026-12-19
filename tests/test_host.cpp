@@ -17,7 +17,8 @@
 #include <gtest/gtest.h>
 #include <opencv2/imgcodecs.hpp>
 
-#include "depth_image.hpp"
+#include "kinfu/depth_range.hpp"
+
 #include "model_agreement.hpp"
 #include "options.hpp"
 #include "planar_image.hpp"
@@ -54,43 +55,24 @@ TEST(DepthRange, ContainsTheDepthsAboveItsMinimumUpToItsMaximum)
     EXPECT_FALSE(near.contains(1.f));
 }
 
-TEST(DepthImage, MetricDepthIsNaNWhereTheDepthIsInvalid)
-{
-    // 1 / 1024 m per unit, so that the depths are exact: no measurement, less than 1 cm, 1.5 m, 3 m
-    // (the maximum) and just beyond
-    const cv::Mat raw = (cv::Mat_<std::uint16_t>(1, 5) << 0, 10, 1536, 3072, 3073);
-    const cv::Mat depth = metricDepth(raw, 1024.f, {.max = 3.f});
-    ASSERT_EQ(depth.type(), CV_32FC1);
-    ASSERT_EQ(depth.size(), raw.size());
-    EXPECT_TRUE(std::isnan(depth.at<float>(0, 0)));
-    EXPECT_TRUE(std::isnan(depth.at<float>(0, 1)));
-    EXPECT_EQ(depth.at<float>(0, 2), 1.5f);
-    EXPECT_EQ(depth.at<float>(0, 3), 3.f);
-    EXPECT_TRUE(std::isnan(depth.at<float>(0, 4)));
-
-    EXPECT_TRUE(std::isnan(metricDepth(raw, 1024.f, {.min = 1.5f, .max = 3.f}).at<float>(0, 2)));
-
-    EXPECT_THROW((void)metricDepth(cv::Mat(2, 2, CV_32FC1), 1024.f, {}), std::invalid_argument);
-}
-
 // ------------------------------------------------------------------ model agreement
 
 TEST(ModelAgreement, ComparesTheValidMeasurementsWithThePrediction)
 {
     // Invalid measurements (NaN) are ignored, measurements without a prediction only reduce the
     // coverage
-    const cv::Mat measured = (cv::Mat_<float>(2, 3) << 1.f, 2.f, kNaN, kNaN, kNaN, 2.5f);
-    const cv::Mat predicted = (cv::Mat_<float>(2, 3) << 1.5f, kNaN, 1.f, kNaN, 1.f, 2.25f);
+    const std::vector<float> measured{1.f, 2.f, kNaN, kNaN, kNaN, 2.5f};
+    const std::vector<float> predicted{1.5f, kNaN, 1.f, kNaN, 1.f, 2.25f};
     const ModelAgreement agreement = modelAgreement(measured, predicted);
     EXPECT_DOUBLE_EQ(agreement.coverage, 2.0 / 3.0);
     EXPECT_DOUBLE_EQ(agreement.meanAbsDepthDiff, (0.5 + 0.25) / 2.0);
 
-    const cv::Mat unobserved(2, 3, CV_32FC1, cv::Scalar(kNaN));
+    const std::vector<float> unobserved(6, kNaN);
     const ModelAgreement none = modelAgreement(measured, unobserved);
     EXPECT_EQ(none.coverage, 0.0);
     EXPECT_EQ(none.meanAbsDepthDiff, 0.0);
 
-    EXPECT_THROW(modelAgreement(measured, cv::Mat(3, 2, CV_32FC1)), std::invalid_argument);
+    EXPECT_THROW(modelAgreement(measured, std::vector<float>(5, 1.f)), std::invalid_argument);
 }
 
 // ------------------------------------------------------------------ planar images

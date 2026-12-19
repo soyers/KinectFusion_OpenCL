@@ -14,7 +14,6 @@
 #include <gtest/gtest.h>
 #include <opencv2/imgproc.hpp>
 
-#include "depth_image.hpp"
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/pipeline.hpp"
 #include "kinfu/pose.hpp"
@@ -829,24 +828,27 @@ TEST(Pipeline, ConstantVelocityStartsFromNoMotionAfterAGivenPose)
     EXPECT_TRUE(sameResult(result, reference.processFrame(next.view())));
 }
 
-// The application converts the depth on the host for the model agreement. It
-// must be the depth that the pipeline fuses.
-TEST(MetricDepth, IsTheDepthOfThePipeline)
+// The application compares the depth of the measurement with the model and shows it. It is the raw depth
+// of the frame in metres, bit for bit, and NaN where it is not in the depth range.
+TEST(Pipeline, MeasuresTheRawDepthInMetres)
 {
     // Every raw depth once, in the units of the TUM sequences and in millimetres
     const Intrinsics intrinsics{200.f, 200.f, 127.5f, 127.5f, 256, 256};
     const DepthRange depthRange{0.5f, 4.f};
     for (const float depthScale : {kDepthScale, 1000.f}) {
         SensorFrame frame{cv::Mat(256, 256, CV_16UC1), cv::Mat(), depthScale};
-        for (int i = 0; i < 65536; ++i)
+        std::vector<float> expected(65536);
+        for (int i = 0; i < 65536; ++i) {
             frame.depth.at<std::uint16_t>(i / 256, i % 256) = static_cast<std::uint16_t>(i);
+            const float metres = static_cast<float>(i) * (1.f / depthScale);
+            expected[static_cast<std::size_t>(i)] =
+                depthRange.contains(metres) ? metres : std::numeric_limits<float>::quiet_NaN();
+        }
         Pipeline pipeline =
             makePipeline(intrinsics, Settings{.volume = {.resolution = 32}, .depthRange = depthRange});
         (void)pipeline.processFrame(frame.view());
 
-        const cv::Mat hostDepth = app::metricDepth(frame.depth, depthScale, depthRange);
-        const std::vector<float> deviceDepth = gpu::download<float>(testQueue(), pipeline.measurement().depth);
-        EXPECT_TRUE(sameValues(std::vector<float>(hostDepth.begin<float>(), hostDepth.end<float>()), deviceDepth))
+        EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), pipeline.measurement().depth), expected))
             << depthScale;
     }
 }

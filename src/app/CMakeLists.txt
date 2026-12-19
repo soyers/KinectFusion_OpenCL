@@ -2,7 +2,6 @@
 # the ICP of the pipeline or following the ground truth poses, and shows or writes the results. Its
 # components are a library of their own, so that the tests can use them.
 add_library(kinfu_app STATIC
-    depth_image.cpp
     ground_truth_poses.cpp
     model_agreement.cpp
     options.cpp

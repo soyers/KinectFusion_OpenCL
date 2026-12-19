@@ -121,8 +121,8 @@ Evaluation of RGB-D SLAM Systems" (IROS 2012). The definitions are documented in
   the model pyramid, without the preprocessing and the model pyramid, which the pipeline needs
   for the tracking only; `tracking` is the time of the tracking of a frame (see
   [Speed](#speed)). In the baselines, which were recorded with the CPU ICP, `icp` is not only
-  the ICP: it also includes the conversion of the raw depth image into metres on the host
-  (`metricDepth`) and the conversion of the color image to gray (`cv::cvtColor`). Every statistic
+  the ICP: it also includes the conversion of the raw depth image into metres on the host and the
+  conversion of the color image to gray (`cv::cvtColor`). Every statistic
   covers the frames that have the time: a frame that was not fused has no times of the fusion,
   and only the tracked frames have an ICP time. With the ground truth poses, no frame has one
   and the statistics of `icp` and `tracking` are `nan`.

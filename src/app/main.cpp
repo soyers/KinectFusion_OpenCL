@@ -8,7 +8,6 @@
 #include <iomanip>
 #include <iostream>
 #include <optional>
-#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -16,7 +15,6 @@
 #include <vector>
 
 #include <Eigen/Geometry>
-#include <opencv2/core.hpp>
 
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/device.hpp"
@@ -24,7 +22,6 @@
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/pipeline.hpp"
 
-#include "depth_image.hpp"
 #include "ground_truth_poses.hpp"
 #include "model_agreement.hpp"
 #include "options.hpp"
@@ -52,24 +49,12 @@ void printDevice(const gpu::Device& device)
               << "OpenCL driver version: " << device.device().getInfo<CL_DRIVER_VERSION>() << std::endl;
 }
 
-// The model predicted from the pose of the last fused frame, on the host: the input of the model
-// agreement
-struct HostModel {
-    cv::Mat depth; // CV_32FC1 [m], NaN where the model has no surface
-};
-
-HostModel download(const cl::CommandQueue& queue, const SurfaceMaps& model, const Intrinsics& intrinsics)
-{
-    HostModel host{cv::Mat(intrinsics.height, intrinsics.width, CV_32FC1)};
-    gpu::download(queue, model.depth, std::span<float>(host.depth.ptr<float>(), host.depth.total()));
-    return host;
-}
-
 // Prints how well the model predicted from the pose of a frame explains the depth measured in it, with
 // 8 significant digits, so that comparisons of runs are not limited by the printed precision
-void printModelAgreement(const cv::Mat& measuredDepth, const cv::Mat& predictedDepth)
+void printModelAgreement(const cl::CommandQueue& queue, const Pipeline& pipeline)
 {
-    const ModelAgreement agreement = modelAgreement(measuredDepth, predictedDepth);
+    const ModelAgreement agreement = modelAgreement(gpu::download<float>(queue, pipeline.measurement().depth),
+                                                    gpu::download<float>(queue, pipeline.model().depth));
     std::ostringstream line;
     line << std::setprecision(8) << "Model agreement: coverage=" << agreement.coverage
          << " mean_abs_depth_diff=" << agreement.meanAbsDepthDiff;
@@ -134,7 +119,6 @@ try {
     // The pose of the camera of the frame, that of the last fused frame if the tracking of the frame
     // failed
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
-    HostModel model;
     std::size_t trackingFailures = 0;
     for (std::size_t index = 0; index < frameCount; ++index) {
         frameTime.start();
@@ -157,8 +141,6 @@ try {
         const FrameResult result = pipeline.processFrame(frame.view(), givenPose);
         if (groundTruth && !givenPose && result.fused)
             groundTruth->placeVolume(index, frame.T_world_camera, result.T_volume_camera);
-        // The depth in metres, for the model agreement and the viewer
-        const cv::Mat depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
 
         // A frame whose tracking failed is not fused: at a wrong pose it would corrupt the model. The
         // pose and the model of the last fused frame stay, the model is still valid for tracking the
@@ -168,8 +150,7 @@ try {
         const bool fused = result.fused;
         const VolumePlacement placement = pipeline.placement();
         if (fused) {
-            model = download(queue, pipeline.model(), intrinsics);
-            printModelAgreement(depth, model.depth);
+            printModelAgreement(queue, pipeline);
         } else {
             ++trackingFailures;
             std::cout << "Model agreement: skipped (tracking failed)" << std::endl;
@@ -179,7 +160,7 @@ try {
 
         // The pipeline predicts the model while the volume is placed
         if (viewer && placement != VolumePlacement::None)
-            viewer->show(queue, pipeline, depth, model.depth);
+            viewer->show(queue, pipeline);
 
         std::cout << "Frame: " << index << (fused ? " integrated" : " not integrated (tracking failed)") << '\n';
         if (placementBefore == VolumePlacement::Provisional && placement == VolumePlacement::None)
