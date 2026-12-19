@@ -829,7 +829,7 @@ TEST(Pipeline, ConstantVelocityStartsFromNoMotionAfterAGivenPose)
     EXPECT_TRUE(sameResult(result, reference.processFrame(next.view())));
 }
 
-// The application converts the depth on the host for the ICP of OpenCV and the model agreement. It
+// The application converts the depth on the host for the model agreement. It
 // must be the depth that the pipeline fuses.
 TEST(MetricDepth, IsTheDepthOfThePipeline)
 {

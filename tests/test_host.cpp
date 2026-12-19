@@ -473,17 +473,9 @@ TEST(Options, ParsesOptions)
 TEST(Options, TrackerSelectsTheSourceOfThePoses)
 {
     EXPECT_EQ(parseOptions({"--tracker", "gt"}).tracker, Tracker::GroundTruth);
-    EXPECT_EQ(parseOptions({"--tracker", "cpu"}).tracker, Tracker::CpuIcp);
     EXPECT_EQ(parseOptions({"--tracker", "opencl"}).tracker, Tracker::OpenclIcp);
     const std::string description = describe(parseOptions({"--tracker", "opencl"}));
     EXPECT_NE(description.find("tracker: opencl\n"), std::string::npos) << description;
-}
-
-TEST(Options, UseIcpSelectsTheTracker)
-{
-    EXPECT_EQ(parseOptions({"--use-icp", "0"}).tracker, Tracker::GroundTruth);
-    EXPECT_EQ(parseOptions({"--use-icp", "1"}).tracker, Tracker::CpuIcp);
-    EXPECT_NE(parseError({"--use-icp", "0", "--tracker", "gt"}).find("excludes"), std::string::npos);
 }
 
 TEST(Options, HelpListsTheOptions)
@@ -492,7 +484,7 @@ TEST(Options, HelpListsTheOptions)
     ASSERT_TRUE(std::holds_alternative<HelpRequest>(result));
     const std::string& help = std::get<HelpRequest>(result).text;
     for (const char* option :
-         {"--input", "--filename", "--fx", "--fy", "--cx", "--cy", "--depth-scale", "--tracker", "--use-icp",
+         {"--input", "--filename", "--fx", "--fy", "--cx", "--cy", "--depth-scale", "--tracker",
           "--volume-res", "--volume-size", "--depth-min", "--depth-truncation", "--tsdf-max-trunc", "--tsdf-min-trunc",
           "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir", "--trajectory", "--opencl-device"})
         EXPECT_NE(help.find(option), std::string::npos) << option;
@@ -520,8 +512,14 @@ TEST(Options, RejectsInvalidValuesNamingTheOption)
     for (const char* option : {"--fx", "--fy", "--depth-scale", "--volume-size", "--tsdf-max-trunc",
                                "--tsdf-min-trunc", "--tsdf-max-weight"})
         EXPECT_EQ(parseError({option, "inf"}), std::string(option) + " must be a finite number");
+    // Unknown options and values; the tracker cpu, the ICP of OpenCV, existed in earlier revisions
     for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
-             {"--unknown-option"}, {"--tracker", "orb"}, {"--max-frames", "-1"}, {"--volume-res", "many"}})
+             {"--unknown-option"},
+             {"--tracker", "orb"},
+             {"--tracker", "cpu"},
+             {"--max-frames", "-1"},
+             {"--volume-res", "many"},
+         })
         EXPECT_NE(parseError(args).find("--help lists the options"), std::string::npos) << args.front();
 }
 

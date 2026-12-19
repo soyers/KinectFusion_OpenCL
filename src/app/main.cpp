@@ -1,13 +1,12 @@
 // kinect_fusion: reconstructs a sequence of the TUM RGB-D benchmark with the kinfu library. The camera
-// follows the ground truth poses of the sequence or is tracked by the ICP of the pipeline or by the ICP
-// of OpenCV. For every frame the program reports how well the model explains the measured depth, the
-// tracking and the stage timings.
+// follows the ground truth poses of the sequence or is tracked by the ICP of the pipeline. For every
+// frame the program reports how well the model explains the measured depth, the tracking and the stage
+// timings.
 #include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <iomanip>
 #include <iostream>
-#include <limits>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -24,14 +23,11 @@
 #include "kinfu/gpu/stopwatch.hpp"
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/pipeline.hpp"
-#include "kinfu/pose.hpp"
 
-#include "camera_tracker.hpp"
 #include "depth_image.hpp"
 #include "ground_truth_poses.hpp"
 #include "model_agreement.hpp"
 #include "options.hpp"
-#include "planar_image.hpp"
 #include "tum_dataset.hpp"
 #include "tum_trajectory.hpp"
 #include "viewer.hpp"
@@ -57,29 +53,15 @@ void printDevice(const gpu::Device& device)
 }
 
 // The model predicted from the pose of the last fused frame, on the host: the input of the model
-// agreement and, with its colors, of the CPU ICP
+// agreement
 struct HostModel {
-    cv::Mat depth;  // CV_32FC1 [m], NaN where the model has no surface
-    cv::Mat colors; // CV_32FC3, BGR in [0, 1]; empty unless the CPU ICP reads them
+    cv::Mat depth; // CV_32FC1 [m], NaN where the model has no surface
 };
 
-// The model before the first fused frame, without a surface
-HostModel emptyModel(const Intrinsics& intrinsics, bool withColors)
+HostModel download(const cl::CommandQueue& queue, const SurfaceMaps& model, const Intrinsics& intrinsics)
 {
-    return {cv::Mat(intrinsics.height, intrinsics.width, CV_32FC1,
-                    cv::Scalar(std::numeric_limits<float>::quiet_NaN())),
-            withColors ? cv::Mat(intrinsics.height, intrinsics.width, CV_32FC3, cv::Scalar::all(0.)) : cv::Mat()};
-}
-
-HostModel download(const cl::CommandQueue& queue, const SurfaceMaps& model, const Intrinsics& intrinsics,
-                   bool withColors)
-{
-    HostModel host{cv::Mat(intrinsics.height, intrinsics.width, CV_32FC1), cv::Mat()};
+    HostModel host{cv::Mat(intrinsics.height, intrinsics.width, CV_32FC1)};
     gpu::download(queue, model.depth, std::span<float>(host.depth.ptr<float>(), host.depth.total()));
-    if (withColors) {
-        host.colors = cv::Mat(intrinsics.height, intrinsics.width, CV_32FC3);
-        interleave(host.colors, gpu::download<float>(queue, model.colors));
-    }
     return host;
 }
 
@@ -134,14 +116,10 @@ try {
     const Intrinsics intrinsics = options.camera.intrinsics(firstFrame.depth.cols, firstFrame.depth.rows);
     const Settings& settings = options.settings;
     Pipeline pipeline(device, intrinsics, settings);
-    // The poses of the trackers outside the pipeline
+    // The poses that the ground truth gives the pipeline, which tracks the camera itself otherwise
     std::optional<GroundTruthPoses> groundTruth;
-    std::optional<CameraTracker> cameraTracker;
     if (options.tracker == Tracker::GroundTruth)
         groundTruth.emplace(firstFrame.T_world_camera);
-    else if (options.tracker == Tracker::CpuIcp)
-        cameraTracker.emplace(intrinsics, settings.depthRange.max);
-    const bool modelColors = options.tracker == Tracker::CpuIcp;
     std::optional<Viewer> viewer;
     if (!options.headless)
         viewer.emplace(intrinsics);
@@ -153,22 +131,16 @@ try {
         trajectory.emplace(options.trajectory);
 
     gpu::Stopwatch frameTime(queue);
-    gpu::Stopwatch cpuIcpTime(queue);
-    // The pose of the first camera of the sequence in the volume, for the poses of the CPU ICP, set by
-    // the frame that places the volume (see Pipeline::processFrame). The CPU ICP gives the pose of
-    // every frame that the pipeline sees after that frame, which confirms the placement: the pipeline
-    // never discards it.
-    Eigen::Isometry3d T_volume_camera0 = Eigen::Isometry3d::Identity();
     // The pose of the camera of the frame, that of the last fused frame if the tracking of the frame
     // failed
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
-    HostModel model = emptyModel(intrinsics, modelColors);
+    HostModel model;
     std::size_t trackingFailures = 0;
     for (std::size_t index = 0; index < frameCount; ++index) {
         frameTime.start();
         const TumFrame frame = dataset.frame(index);
-        // Checked before the tracker sees the frame: the ICP of OpenCV would report another size as a
-        // tracking failure
+        // The pipeline is set up for the size of the first frame. A frame of another size ends the run, with
+        // a message that names the frame, before the pipeline sees it
         if (frame.depth.cols != intrinsics.width || frame.depth.rows != intrinsics.height)
             throw std::runtime_error("Frame " + std::to_string(index) + " has " + std::to_string(frame.depth.cols) +
                                      " x " + std::to_string(frame.depth.rows) + " pixels, the first frame " +
@@ -176,53 +148,27 @@ try {
                                      ": all frames of a sequence must have the same size");
 
         const VolumePlacement placementBefore = pipeline.placement();
-        // The depth in metres, for the CPU ICP, the model agreement and the viewer
-        cv::Mat depth;
-        // Empty if the frame was not given to the pipeline because the CPU ICP failed
-        std::optional<FrameResult> result;
-        double cpuIcpMilliseconds = 0.;
-        if (groundTruth) {
-            // Until a frame places the volume, the pipeline places it, and the frames after that one
-            // are given their poses (see GroundTruthPoses)
-            const std::optional<Eigen::Isometry3d> pose = groundTruth->T_volume_camera(frame.T_world_camera);
-            result = pipeline.processFrame(frame.view(), pose);
-            if (!pose && result->fused)
-                groundTruth->placeVolume(index, frame.T_world_camera, result->T_volume_camera);
-            depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
-        } else if (cameraTracker) {
-            cpuIcpTime.start();
-            depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
-            const std::optional<Eigen::Isometry3d> T_camera0_camera =
-                cameraTracker->track(frame, depth, model.colors, model.depth);
-            cpuIcpMilliseconds = cpuIcpTime.elapsedMilliseconds();
-            if (T_camera0_camera && placementBefore != VolumePlacement::None) {
-                result = pipeline.processFrame(frame.view(), compose(T_volume_camera0, *T_camera0_camera));
-            } else if (T_camera0_camera) {
-                // Until a frame places the volume, the pipeline places it. The first camera is where the
-                // pose of the frame puts it; the first frame is the first camera, without the rounding
-                // of compose.
-                result = pipeline.processFrame(frame.view());
-                if (result->fused)
-                    T_volume_camera0 = index == 0 ? result->T_volume_camera
-                                                  : compose(result->T_volume_camera, T_camera0_camera->inverse());
-            }
-        } else {
-            // Until the volume is placed, a frame with enough valid depths places it, the others are
-            // tracked
-            result = pipeline.processFrame(frame.view());
-            depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
-        }
+        // With the ground truth, the pipeline is given the pose of every frame after the one that places the
+        // volume. Without a pose it places the volume with a frame with enough valid depths and tracks the
+        // frames after that one.
+        std::optional<Eigen::Isometry3d> givenPose;
+        if (groundTruth)
+            givenPose = groundTruth->T_volume_camera(frame.T_world_camera);
+        const FrameResult result = pipeline.processFrame(frame.view(), givenPose);
+        if (groundTruth && !givenPose && result.fused)
+            groundTruth->placeVolume(index, frame.T_world_camera, result.T_volume_camera);
+        // The depth in metres, for the model agreement and the viewer
+        const cv::Mat depth = metricDepth(frame.depth, frame.depthScale, settings.depthRange);
 
         // A frame whose tracking failed is not fused: at a wrong pose it would corrupt the model. The
         // pose and the model of the last fused frame stay, the model is still valid for tracking the
         // next frame, unless the pipeline discarded a provisional placement. The pipeline returns the
-        // held pose; a frame that it did not see keeps the pose.
-        if (result)
-            T_volume_camera = result->T_volume_camera;
-        const bool fused = result && result->fused;
+        // held pose.
+        T_volume_camera = result.T_volume_camera;
+        const bool fused = result.fused;
         const VolumePlacement placement = pipeline.placement();
         if (fused) {
-            model = download(queue, pipeline.model(), intrinsics, modelColors);
+            model = download(queue, pipeline.model(), intrinsics);
             printModelAgreement(depth, model.depth);
         } else {
             ++trackingFailures;
@@ -240,20 +186,17 @@ try {
             std::cout << "Volume placement discarded: the frame, which has enough valid depths to place the volume, "
                          "was not tracked in the volume that an earlier frame placed; the next frame with enough "
                          "valid depths places it again\n";
-        if (result && result->icp)
-            printTracking(result->status, *result->icp);
+        if (result.icp)
+            printTracking(result.status, *result.icp);
         std::cout << "Frame time: " << frameTime.elapsedMilliseconds() << "ms" << '\n';
-        if (options.tracker == Tracker::CpuIcp)
-            std::cout << "ICP time: " << cpuIcpMilliseconds << "ms" << '\n';
-        if (result && result->icp)
-            std::cout << "ICP time: " << result->timings.icp << "ms" << '\n';
-        if (result)
-            std::cout << "Preprocessing time: " << result->timings.preprocessing << "ms" << '\n';
+        if (result.icp)
+            std::cout << "ICP time: " << result.timings.icp << "ms" << '\n';
+        std::cout << "Preprocessing time: " << result.timings.preprocessing << "ms" << '\n';
         // A frame that was not fused was neither integrated nor raycast
         if (fused)
-            std::cout << "TSDF integration time: " << result->timings.integration << "ms" << '\n'
-                      << "Raycast time: " << result->timings.raycast << "ms" << '\n'
-                      << "Model pyramid time: " << result->timings.modelPyramid << "ms" << '\n';
+            std::cout << "TSDF integration time: " << result.timings.integration << "ms" << '\n'
+                      << "Raycast time: " << result.timings.raycast << "ms" << '\n'
+                      << "Model pyramid time: " << result.timings.modelPyramid << "ms" << '\n';
         std::cout << std::flush;
     }
     std::cout << "Tracking failures: " << trackingFailures << " of " << frameCount << " frames" << std::endl;

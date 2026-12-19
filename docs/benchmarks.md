@@ -205,6 +205,16 @@ Ryzen 5 7430U), limited to 2 CPUs with 2 PoCL threads.
 [benchmarks/baseline](benchmarks/baseline) holds the trajectory, the per-frame CSV and the
 summary of every run; `revision` in `summary.txt` names the source revision of a run.
 
+The CPU ICP does not exist any more: `kinect_fusion` has no `--tracker cpu` and `tools/benchmark.sh`
+no `--tracker cpu` and no `--use-icp`. The baselines of its runs stay, as the reference that the
+OpenCL ICP is judged against, and so does `parameters.use_icp` in the summaries, which
+`tools/benchmark.sh` still writes (1 for `--tracker opencl`, 0 for `--tracker gt`) because
+`tools/compare_benchmark.sh` compares the parameters of two runs. To record a CPU ICP run again,
+build the last revision that has it, commit b8469849d9edf5e5eff2f62163079ef7e10ea85f (the tag
+`last-cpu-icp` names it), with the image of `ci/Dockerfile`: `libopencv-dev` of Ubuntu 26.04
+brings the `rgbd` module of opencv_contrib that this revision links. The tag `baseline-cpu-icp`
+is the last revision for Ubuntu 24.04, the system of the baselines below.
+
 The runs come from two revisions:
 
 * fr1/xyz with ICP and in ground truth mode, fr1/desk with ICP: revision 879ee1c, the first
