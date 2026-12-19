@@ -270,13 +270,14 @@ add_test(NAME golden.dataset_detects_differences
 set_tests_properties(golden.dataset_detects_differences PROPERTIES
     FIXTURES_REQUIRED synthetic_tum_untrackable TIMEOUT ${shortTimeout} LABELS e2e)
 
-# The benchmark script with both ICPs on a sequence that is long enough for the timing statistics,
-# which skip the first 10 frames. The odd number of remaining frames lets the test recompute the
-# median. The limits of the ATE are those of the end-to-end tests of the ICPs.
+# The benchmark script with the ground truth poses and with the ICP of the pipeline on a sequence that is
+# long enough for the timing statistics, which skip the first 10 frames. The odd number of remaining
+# frames lets the test recompute the median. The limits of the ATE are those of the end-to-end tests of
+# the trackers.
 add_test(NAME benchmark.generate_dataset COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_13 13)
 set_tests_properties(benchmark.generate_dataset PROPERTIES
     FIXTURES_SETUP synthetic_tum_13 TIMEOUT ${longTimeout} LABELS e2e)
-foreach(run synthetic:cpu:5e-4 synthetic_opencl:opencl:1.2e-4)
+foreach(run synthetic_groundtruth:gt:1e-9 synthetic_opencl:opencl:1.2e-4)
     string(REPLACE ":" ";" run ${run})
     list(GET run 0 name)
     list(GET run 1 tracker)

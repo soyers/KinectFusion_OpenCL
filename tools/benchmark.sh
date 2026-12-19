@@ -11,11 +11,10 @@
 # Options:
 #   --build-dir <dir>   build directory of the executable and the evaluation tool
 #                       (default: build/release, that of the release preset)
-#   --tracker gt|cpu|opencl
+#   --tracker gt|opencl
 #                       source of the camera poses, as for kinect_fusion: opencl tracks the
-#                       camera with the ICP of the pipeline, cpu with the ICP of OpenCV, gt uses
-#                       the ground truth poses (default: opencl)
-#   --use-icp 0|1       the older name of --tracker gt|cpu
+#                       camera with the ICP of the pipeline, gt uses the ground truth poses
+#                       (default: opencl)
 #   --max-frames <n>    process only the first n frames, for smoke runs
 #   --revision <rev>    revision of the source tree, recorded in the summary
 #                       (default: $KINFU_REVISION, e.g. KINFU_REVISION=$(git describe --always --dirty))
@@ -50,7 +49,6 @@ WARMUP_FRAMES=10
 
 build_dir=build/release
 tracker=
-use_icp=
 max_frames=0
 revision="${KINFU_REVISION:-unknown}"
 baseline=no
@@ -58,7 +56,6 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --build-dir) need_value "$@"; build_dir=$2; shift 2 ;;
         --tracker) need_value "$@"; tracker=$2; shift 2 ;;
-        --use-icp) need_value "$@"; use_icp=$2; shift 2 ;;
         --max-frames) need_value "$@"; max_frames=$2; shift 2 ;;
         --revision) need_value "$@"; revision=$2; shift 2 ;;
         --baseline) baseline=yes; shift ;;
@@ -72,18 +69,13 @@ dataset=$1
 frame_set=$2
 output=$3
 
-if [ -n "$use_icp" ]; then
-    [ -z "$tracker" ] || invalid "--use-icp is the older name of --tracker, give only one of them"
-    case "$use_icp" in
-        0) tracker=gt ;;
-        1) tracker=cpu ;;
-        *) invalid "--use-icp must be 0 or 1" ;;
-    esac
-fi
+# parameters.use_icp of summary.txt, 1 for a run of an ICP and 0 for the ground truth, is older than
+# --tracker. The committed baselines have it and no tracker, and compare_benchmark.sh compares runs
+# by it, so it stays.
 case "${tracker:=opencl}" in
     gt) use_icp=0 ;;
-    cpu|opencl) use_icp=1 ;;
-    *) invalid "--tracker must be gt, cpu or opencl" ;;
+    opencl) use_icp=1 ;;
+    *) invalid "--tracker must be gt or opencl" ;;
 esac
 case "$max_frames" in
     ''|*[!0-9]*) invalid "--max-frames must be a number" ;;
@@ -153,13 +145,12 @@ loadavg_end=$(cut -d ' ' -f 1-3 /proc/loadavg 2> /dev/null || :)
 
 # One line per frame. The model agreement is printed before the "Frame:" line, the tracking by the
 # pipeline and the timings after it. The columns of the tracking are empty for the frames that the
-# pipeline did not track: with the trackers gt and cpu and for the first frame. A frame that was not
+# pipeline did not track: with the ground truth poses and for the first frame. A frame that was not
 # fused has no times of the fusion stages (tsdf_integration_ms, raycast_ms, model_pyramid_ms).
-# tracking_ms is the time of the tracking of a frame: icp_ms of the CPU ICP, which includes the
-# conversion of its inputs, and for the OpenCL ICP the sum of preprocessing_ms, icp_ms and
+# tracking_ms is the time of the tracking of a frame: the sum of preprocessing_ms, icp_ms and
 # model_pyramid_ms, the stages that only the tracking needs; empty for the frames without icp_ms.
 # The columns up to raycast_ms are those of the earlier runs, in the same order.
-awk -v tracker="$tracker" '
+awk '
     BEGIN {
         printf "frame,tracked,coverage,mean_abs_depth_diff_m,frame_ms,icp_ms,tsdf_integration_ms,raycast_ms"
         printf ",preprocessing_ms,model_pyramid_ms,tracking_ms,status,iterations_l0,iterations_l1,iterations_l2"
@@ -172,8 +163,6 @@ awk -v tracker="$tracker" '
     function trackingTime() {
         if (icpTime == "")
             return ""
-        if (tracker != "opencl")
-            return icpTime
         return preprocessingTime + icpTime + modelPyramidTime
     }
     function flush(    i, row) {

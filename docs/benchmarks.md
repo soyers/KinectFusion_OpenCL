@@ -51,12 +51,16 @@ did not affect the tracking of the baselines: the CPU ICP computes its own norma
 images, and the measured normals were only shown.
 
 `--tracker` selects the source of the camera poses like for the executable: the ICP of the
-pipeline on the OpenCL device (`opencl`, the default), the ICP of OpenCV (`cpu`) or the ground
-truth poses (`gt`); `--use-icp 1` and `--use-icp 0`, the older names of `cpu` and `gt`, still
-work. The ground truth mode measures the reconstruction and its runtime without tracking errors.
-`summary.txt` records the tracker as `tracker`, not as a parameter, because runs of different
-trackers on the same parameters are compared with each other, and `parameters.use_icp` as 1 for
-both ICPs and 0 for the ground truth, as in the baselines.
+pipeline on the OpenCL device (`opencl`, the default) or the ground truth poses (`gt`). The ground
+truth mode measures the reconstruction and its runtime without tracking errors. The baselines
+were recorded with the ICP of OpenCV, which `tools/benchmark.sh` no longer runs (see
+[Baselines](#baselines)). `summary.txt` records the tracker as `tracker`, not as a parameter,
+because runs of different trackers on the same parameters are compared with each other.
+
+`parameters.use_icp` is a frozen compatibility key: 1 for a run of an ICP (the OpenCL ICP, and the
+CPU ICP in the committed baselines), 0 for the ground truth. It is older than `tracker`. The
+baselines have it and no `tracker`, and `tools/compare_benchmark.sh` checks that the runs it
+compares agree in it, so `tools/benchmark.sh` still writes it. Do not remove it.
 
 ## Outputs
 
@@ -78,8 +82,8 @@ pyramid levels 0 (full resolution) to 2, and of the last reduction the `inliers`
 must be inliers), the point-to-plane `rmse_m` of the inliers, the `min_eigenvalue_ratio` and the
 `constrained_directions` of the normal equations and whether level 0 `converged` before its last
 iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns
-are empty for the frames that the pipeline did not track: with the trackers `cpu` and `gt`, and
-the frames that place the volume or have too few valid depths to place it. A frame that was not
+are empty for the frames that the pipeline did not track: with the tracker `gt`, and the frames
+that place the volume or have too few valid depths to place it. A frame that was not
 fused has no times of the fusion (`tsdf_integration_ms`, `raycast_ms`, `model_pyramid_ms`), with
 every tracker.
 
@@ -113,15 +117,15 @@ Evaluation of RGB-D SLAM Systems" (IROS 2012). The definitions are documented in
   measured after all OpenCL work of the stage has finished. `frame` covers the whole frame
   from reading the images to the model agreement, `tsdf_integration` and `raycast` the kernels,
   `preprocessing` the upload and conversion of the frame and its vertex and normal pyramid, and
-  `model_pyramid` the pyramid of the raycast model. With the CPU ICP, `icp` is not only the
-  ICP: it also includes the conversion of the raw depth image into metres on the host
-  (`metricDepth`) and the conversion of the color image to gray (`cv::cvtColor`). With the ICP of
-  the pipeline, `icp` is the tracking of the frame against the model pyramid, without the
-  preprocessing and the model pyramid, which the pipeline needs for the tracking only.
-  `tracking` is the time of the tracking of a frame with either ICP (see [Speed](#speed)).
-  Every statistic covers the frames that have the time: a frame that was not fused has no
-  times of the fusion, and only the tracked frames have an ICP time with the ICP of the
-  pipeline.
+  `model_pyramid` the pyramid of the raycast model. `icp` is the tracking of the frame against
+  the model pyramid, without the preprocessing and the model pyramid, which the pipeline needs
+  for the tracking only; `tracking` is the time of the tracking of a frame (see
+  [Speed](#speed)). In the baselines, which were recorded with the CPU ICP, `icp` is not only
+  the ICP: it also includes the conversion of the raw depth image into metres on the host
+  (`metricDepth`) and the conversion of the color image to gray (`cv::cvtColor`). Every statistic
+  covers the frames that have the time: a frame that was not fused has no times of the fusion,
+  and only the tracked frames have an ICP time. With the ground truth poses, no frame has one
+  and the statistics of `icp` and `tracking` are `nan`.
   The first 10 frames are excluded, they include the program setup; the p95 uses the nearest
   rank method. The load of the host before and after the run (`host.loadavg_start`,
   `host.loadavg_end`, the averages over 1, 5 and 15 minutes of `/proc/loadavg`) shows whether
@@ -183,16 +187,15 @@ loss:
 ### Speed
 
 The timings of the baselines were measured with PoCL on 2 CPUs. They are no reference for an
-OpenCL tracker on a GPU, for example for the gate that an OpenCL ICP on the integrated GPU must be
-faster than the CPU ICP on the same host. Two trackers are compared in speed by measuring both
-interleaved in one session on the same host, for example alternating runs on the same frame set,
-so that the load and the clock of the host affect both alike. The time of the CPU ICP is
-`timing.icp`, which includes the conversion of the depth image and `cv::cvtColor` (see
-[Metrics](#metrics)); the time of another tracker has to include everything it needs per
-frame as well: for the ICP of the pipeline the `preprocessing_ms`, `icp_ms` and
-`model_pyramid_ms` of `frames.csv`. `tracking_ms` and `timing.tracking` are that time for
-either ICP: `icp_ms` for the CPU ICP and the sum of the three for the ICP of the pipeline, of
-the frames that it tracked.
+OpenCL tracker on a GPU, for example for the gate that the OpenCL ICP on the integrated GPU had to
+meet against the CPU ICP on the same host. Two revisions or trackers are compared in speed by
+measuring both interleaved in one session on the same host, for example alternating runs on the
+same frame set, so that the load and the clock of the host affect both alike. The time of the
+tracking has to include everything the tracker needs per frame: for the ICP of the pipeline the
+`preprocessing_ms`, `icp_ms` and `model_pyramid_ms` of `frames.csv`. `tracking_ms` and
+`timing.tracking` are their sum, of the frames that the pipeline tracked. The CPU ICP of the
+baselines was timed by `timing.icp`, which includes the conversion of the depth image and
+`cv::cvtColor` (see [Metrics](#metrics)).
 
 ## Baselines
 
@@ -363,10 +366,8 @@ passed in:
 ```sh
 export KINFU_REVISION=$(git describe --always --dirty)
 tools/benchmark.sh --tracker opencl data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_opencl
-tools/benchmark.sh --tracker cpu data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp
 tools/benchmark.sh --tracker gt data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_groundtruth
 tools/benchmark.sh --tracker opencl data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_opencl
-tools/benchmark.sh --tracker cpu data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_icp
 tools/benchmark.sh --tracker gt data/rgbd_dataset_freiburg1_desk docs/benchmarks/associations/fr1_desk.txt build/benchmarks/fr1_desk_groundtruth
 ```
 
@@ -386,7 +387,7 @@ image limited to 2 CPUs, with as many PoCL threads, gives a reproducible environ
 docker build -t kinfu-ci:26.04 --target base -f ci/Dockerfile ci
 docker run --rm --cpus=2 -e POCL_CPU_MAX_CU_NUM=2 -e KINFU_REVISION -v "$PWD":/src -w /src kinfu-ci:26.04 sh -c '
     cmake --preset release && cmake --build --preset release &&
-    tools/benchmark.sh --tracker cpu data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_icp'
+    tools/benchmark.sh --tracker opencl data/rgbd_dataset_freiburg1_xyz docs/benchmarks/associations/fr1_xyz.txt build/benchmarks/fr1_xyz_opencl'
 ```
 
 The container builds into `build/release` as well. CMake refuses to reuse a build directory that

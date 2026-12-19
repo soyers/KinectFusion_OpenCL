@@ -1,8 +1,13 @@
-# Runs tools/benchmark.sh with an ICP on a generated sequence and checks its outputs, and that it
+# Runs tools/benchmark.sh with a tracker on a generated sequence and checks its outputs, and that it
 # refuses to record a baseline with an unknown revision or one marked dirty, a partial frame set or
-# a build type other than Release, and options without a value.
+# a build type other than Release, a tracker that does not exist, and options without a value.
 #   cmake -DBENCHMARK=<benchmark.sh> -DBUILD_DIR=... -DBUILD_TYPE=<build type of BUILD_DIR> -DDATASET=...
-#         -DTRACKER=cpu|opencl -DOUTPUT_DIR=... -DFRAMES=... -DMAX_ATE=... -P run_benchmark.cmake
+#         -DTRACKER=gt|opencl -DOUTPUT_DIR=... -DFRAMES=... -DMAX_ATE=... -P run_benchmark.cmake
+
+# A script does not inherit the policies of the project. Without them CMake 3 drops the empty elements of
+# a list (CMP0007), here the columns without a value in frames.csv, and the ones after them move up.
+cmake_minimum_required(VERSION 3.25)
+
 foreach(var BENCHMARK BUILD_DIR BUILD_TYPE DATASET TRACKER OUTPUT_DIR FRAMES MAX_ATE)
     if(NOT DEFINED ${var})
         message(FATAL_ERROR "${var} is not set")
@@ -45,7 +50,12 @@ expect(revision test-revision)
 expect(baseline no)
 expect(build.type "${BUILD_TYPE}")
 expect(tracker ${TRACKER})
-expect(parameters.use_icp 1)
+# The key of the baselines (see docs/benchmarks.md): 1 for the ICP of the pipeline, 0 for the ground truth
+if(TRACKER STREQUAL "opencl")
+    expect(parameters.use_icp 1)
+else()
+    expect(parameters.use_icp 0)
+endif()
 expect(frames.processed ${FRAMES})
 expect(frames.tracking_failures 0)
 expect(poses.associated ${FRAMES})
@@ -89,21 +99,23 @@ math(EXPR expectedLines "${FRAMES} + 1")
 if(NOT lineCount EQUAL expectedLines)
     message(FATAL_ERROR "frames.csv has ${lineCount} lines, expected ${expectedLines}")
 endif()
-# The pipeline tracks every frame but the first, which places the volume. The ICP of OpenCV is timed
-# for every frame, but reports nothing else. The columns: frame, tracked, coverage,
+# The pipeline tracks every frame but the first, which places the volume, unless the poses are given,
+# as the ground truth poses are: then it tracks none. The columns: frame, tracked, coverage,
 # mean_abs_depth_diff_m, the times of the frame, the ICP, the integration, the raycast, the
 # preprocessing, the model pyramid and the tracking, then the outcome of the ICP of the pipeline.
+# A frame that it did not track has none of the times of the tracking and no outcome.
 set(number "[0-9.e+-]+")
 set(time "[0-9.]+")
 set(fused "1,${number},${number}")
 set(noTracking ",,,,,,,,,")
+set(untrackedFrame "${fused},${time},,${time},${time},${time},${time},,${noTracking}$")
 if(TRACKER STREQUAL "opencl")
-    set(firstFramePattern "^0,${fused},${time},,${time},${time},${time},${time},,${noTracking}$")
+    set(firstFramePattern "^0,${untrackedFrame}")
     set(framePattern "^[0-9]+,${fused},${time},${time},${time},${time},${time},${time},${time},")
     string(APPEND framePattern "Ok,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,${number},${number},[0-6],[01]$")
 else()
-    set(firstFramePattern "^0,${fused},${time},${time},${time},${time},${time},${time},${time},${noTracking}$")
-    set(framePattern "^[0-9]+,${fused},${time},${time},${time},${time},${time},${time},${time},${noTracking}$")
+    set(firstFramePattern "^0,${untrackedFrame}")
+    set(framePattern "^[0-9]+,${untrackedFrame}")
 endif()
 list(GET frames 1 firstFrame)
 if(NOT firstFrame MATCHES "${firstFramePattern}")
@@ -115,11 +127,11 @@ foreach(row IN LISTS laterFrames)
         message(FATAL_ERROR "Unexpected line of frames.csv: ${row}")
     endif()
 endforeach()
-# The tracking time of the CPU ICP is its ICP time. That of the OpenCL ICP is the sum of the
-# preprocessing, the ICP and the model pyramid, printed with 6 significant digits like each part, so
-# it differs from the sum of the printed parts by at most half a unit of its last digit, less than
-# 1e-5 of it. The ICP of the pipeline counts its inliers among the valid points of the frame. CMake
-# has no floating-point arithmetic: awk checks the lines, in the C locale like benchmark.sh.
+# The tracking time is the sum of the preprocessing, the ICP and the model pyramid, printed with 6
+# significant digits like each part, so it differs from the sum of the printed parts by at most half a
+# unit of its last digit, less than 1e-5 of it. The ICP of the pipeline counts its inliers among the
+# valid points of the frame. CMake has no floating-point arithmetic: awk checks the lines, in the C
+# locale like benchmark.sh. The ground truth rows have no tracking, which their pattern checks.
 execute_process(
     COMMAND ${CMAKE_COMMAND} -E env LC_ALL=C awk -F, -v tracker=${TRACKER} [=[
         NR > 2 && tracker == "opencl" {
@@ -129,7 +141,6 @@ execute_process(
             if (!($16 > 0 && $17 >= $16))
                 print "Unexpected inliers or valid points in the line of frames.csv: " $0
         }
-        NR > 2 && tracker != "opencl" && $11 != $6 { print "Unexpected tracking time in the line of frames.csv: " $0 }
     ]=] ${OUTPUT_DIR}/frames.csv
     RESULT_VARIABLE result
     OUTPUT_VARIABLE problems)
@@ -141,6 +152,8 @@ endif()
 
 # The timing statistics, recomputed from frames.csv. For an odd number of timed frames the median
 # and the p95 (nearest rank) are the times of single frames, which the summary contains unchanged.
+# A stage without a time in any timed frame, the ICP and the tracking of the ground truth poses, has
+# the statistic nan.
 math(EXPR odd "${timedFrames} % 2")
 if(NOT odd)
     message(FATAL_ERROR "The number of timed frames must be odd, ${timedFrames} is not")
@@ -178,8 +191,13 @@ foreach(stage frame:4 icp:5 tsdf_integration:6 raycast:7 preprocessing:8 model_p
             list(APPEND times ${time})
         endif()
     endforeach()
-    expect_rank(timing.${name}.median_ms "${times}" ${medianRank})
-    expect_rank(timing.${name}.p95_ms "${times}" ${p95Rank})
+    if(times STREQUAL "")
+        expect(timing.${name}.median_ms nan)
+        expect(timing.${name}.p95_ms nan)
+    else()
+        expect_rank(timing.${name}.median_ms "${times}" ${medianRank})
+        expect_rank(timing.${name}.p95_ms "${times}" ${p95Rank})
+    endif()
 endforeach()
 
 # Baselines need the revision of a clean source tree, the whole frame set and a Release build. They
@@ -202,15 +220,15 @@ expect_refused(${BUILD_DIR} "--max-frames" --revision abc1234 --max-frames 3)
 file(WRITE ${OUTPUT_DIR}/debug_build/CMakeCache.txt "CMAKE_BUILD_TYPE:STRING=Debug\n")
 expect_refused(${OUTPUT_DIR}/debug_build "the build type 'Debug'" --revision abc1234)
 
-# --use-icp is the older name of --tracker gt|cpu, not an additional option
+# The ICP of OpenCV, the tracker cpu of earlier revisions, does not exist any more
 execute_process(
-    COMMAND sh ${BENCHMARK} --build-dir ${BUILD_DIR} --use-icp 1 --tracker cpu
-            ${DATASET} ${DATASET}/rgbd_assoc_poses.txt ${OUTPUT_DIR}/both
+    COMMAND sh ${BENCHMARK} --build-dir ${BUILD_DIR} --tracker cpu
+            ${DATASET} ${DATASET}/rgbd_assoc_poses.txt ${OUTPUT_DIR}/cpu
     RESULT_VARIABLE result
     OUTPUT_QUIET
     ERROR_VARIABLE errors)
-if(NOT result EQUAL 2 OR NOT errors MATCHES "--use-icp is the older name of --tracker" OR EXISTS ${OUTPUT_DIR}/both)
-    message(FATAL_ERROR "--use-icp together with --tracker was not refused (${result}): ${errors}")
+if(NOT result EQUAL 2 OR NOT errors MATCHES "--tracker must be gt or opencl" OR EXISTS ${OUTPUT_DIR}/cpu)
+    message(FATAL_ERROR "--tracker cpu was not refused (${result}): ${errors}")
 endif()
 
 # An empty value is refused like a missing one, rather than taken for the default tracker
