@@ -802,3 +802,106 @@ Gauss-Newton iteration (not part of the repository).
   the run as well, against 0.196 for frame 152 and the limit of 0.1. A threshold between the two
   would be fitted to one frame. Discriminators are evaluated on frames 130 to 160 of fr1/desk in a
   later change.
+
+### 2026-12-22: Removal of the CPU ICP, commit c15b3c3
+
+The removal of the CPU ICP, of `--tracker cpu` and `--use-icp` and of the code that existed only for
+them must not change an output of the OpenCL ICP or of the ground truth mode. These runs therefore
+compare the program with the one before the removal, built in the same image, in addition to judging
+it against the [baselines](#baselines). The program before the removal is commit
+b8469849d9edf5e5eff2f62163079ef7e10ea85f (the tag `last-cpu-icp`, which its outputs name in
+`revision`); the program after it is commit c15b3c3e367422d9c11c98e1581593209729790b, the last one
+before the commit that adds this section and changes only `docs/`. Both were built from clean
+exports with the `release` preset (the `clang-release` and `asan-ubsan` presets on PoCL as well) in
+the images of `ci/Dockerfile`, limited to 2 CPUs, on the machine of the baselines, on two OpenCL
+devices: PoCL 6.0 with LLVM 18.1.8, and the integrated GPU, AMD Radeon Graphics (renoir) with Mesa
+26.2.4 (rusticl, radeonsi) and Linux 7.0.0, selected as in the section above. On the integrated GPU
+both programs ran in one session; the outputs of the program before the removal on PoCL are of
+2026-12-19. The integrated GPU also drives the display of the machine, which ran other work: the
+load average (1 minute) at the start of the benchmark runs below was 7.0 to 18.0.
+
+#### Identity with the program before the removal
+
+* PoCL, `release`, `clang-release` and `asan-ubsan` presets: 25 end-to-end, benchmark and golden
+  tests (`e2e.*`, `benchmark.*`, `golden.*`) exist in both programs. Two of them cannot be compared:
+  `benchmark.tracking` prints only timings, and `golden.detects_differences` was rewritten. Of the
+  other 23, 22 print the same output, but for timings, dates, the host and the paths of the build,
+  and `e2e.help` differs as intended: the help text no longer offers `cpu` and `--use-icp`. The
+  files that the tests leave in the directories `e2e_*` and `benchmark_synthetic_*` are the same
+  (`model_agreement.txt`, the trajectories, `frames.csv` without its timing columns, the summaries
+  without date, host and timings, bit for bit; the copy of the program that
+  `e2e.relocated_executable` starts is not compared). The tests of the CPU ICP (`e2e.icp`,
+  `e2e.icp_depth_scale`, `e2e.icp_tracking_failure`, `e2e.resized_frame_fails_tracker_cpu`,
+  `benchmark.synthetic`) are gone with it. `benchmark.synthetic_groundtruth` is new; its files equal
+  those of the same run of the program before the removal.
+* The integrated GPU: `-L e2e` of the program before the removal and `-L 'opencl|e2e'` of the
+  program after it pass (28 of 28 and 132 of 132, test timeout 120 s). They have 22 of the 23
+  compared tests (all but `benchmark.compare`, which has neither label), and the result is the same:
+  21 are identical, `e2e.help` differs as intended.
+* fr1/xyz and fr1/desk on the integrated GPU, `tools/benchmark.sh --tracker opencl|gt`: three runs
+  of each program per frame set and tracker, interleaved, give the same trajectory (all six are one
+  file), and the columns of `frames.csv` without timings (`tracked`, `coverage`,
+  `mean_abs_depth_diff_m` and the ICP statistics) and the summary without date, revision, host and
+  timings of every pair are identical:
+
+  | Frame set | Tracker | `trajectory.txt` md5 |
+  |-----------|---------|----------------------|
+  | fr1/xyz | opencl | `896895c5124f01a47750d23186a0a0d2` |
+  | fr1/xyz | gt | `954bf774d61b14a27609b704bfdcfac5` |
+  | fr1/desk | opencl | `62e4ac05353849480a5dd3a1aa732a04` |
+  | fr1/desk | gt | `c59adf322b84d26777c151391e350eb7` |
+
+* No kernel, golden output or baseline differs between the two programs:
+
+  ```
+  $ git diff b8469849d9edf5e5eff2f62163079ef7e10ea85f c15b3c3e367422d9c11c98e1581593209729790b -- \
+        src/kinfu/kernels tests/golden/opencl tests/golden/opencl_tracking_failure \
+        tests/golden/groundtruth tests/golden/synthetic_tum docs/benchmarks/baseline
+  ```
+
+  prints nothing.
+
+#### Accuracy and robustness
+
+`tools/compare_benchmark.sh` with `--ignore-parameter normal_deriv_trunc_m` judges the runs of the
+integrated GPU against the baselines of the CPU ICP (the OpenCL runs, with `--rules xyz` and
+`--rules desk`) and of the ground truth (the ground truth runs, with `--rules groundtruth`). Every
+rule of both frame sets passes in all three rounds, with the numbers of the OpenCL ICP in the
+section of 2026-12-18 above: on fr1/xyz an ATE RMSE of 15.26 mm (limit 18.69 mm), an RPE (1 frame)
+RMSE of 3.251 mm and 0.486 deg (limits 3.468 mm and 0.5234 deg) and no tracking failure; on fr1/desk
+an ATE RMSE of 23.55 mm in frames 0 to 129 (limit 25.95 mm) and the first loss at frame 156 (not
+before 134).
+
+In the ground truth runs the model agreement differs from the baselines by at most 1.68e-05 in
+coverage (frame 452) and 0.0121 mm in the mean absolute depth difference (frame 265) on fr1/xyz, and
+by 0.000117 (frame 258) and 0.45 mm (frame 243, against the limit of 0.5 mm) on fr1/desk. These are
+the differences of the integrated GPU to the baselines, which were recorded on PoCL; the ground
+truth runs of the program before the removal have the same trajectories and `frames.csv` columns,
+so they differ in the same way.
+
+#### Speed
+
+The speed is reported, not gated: no CPU ICP is left to compare with, and no stage of the
+pipeline changed. What the program does differently is the model agreement and the viewer: they
+download the metric depth that the pipeline already has (1.2 MB of a fused frame at 640x480)
+instead of converting the depth image again on the host. The model agreement is printed inside the
+timed frame (`Frame time`). The three pairs of runs above alternated the order of the two programs
+(the program before the removal first in pairs 1 and 3, the program after it first in pair 2).
+Median of `frame_ms` in `frames.csv` over the frames 10 to the last (fr1/desk: 10 to 155, which the
+OpenCL ICP tracks) of each run, before / after the removal, in ms:
+
+| Frame set | Tracker | Pair 1 | Pair 2 | Pair 3 | Ratios (after / before) |
+|-----------|---------|--------|--------|--------|-------------------------|
+| fr1/xyz | opencl | 147.7 / 107.6 | 64.5 / 81.8 | 118.9 / 117.2 | 0.73, 1.27, 0.99 |
+| fr1/xyz | gt | 64.2 / 64.7 | 53.5 / 48.7 | 80.1 / 81.5 | 1.01, 0.91, 1.02 |
+| fr1/desk | opencl | 85.9 / 99.2 | 124.8 / 128.0 | 118.6 / 115.6 | 1.15, 1.03, 0.97 |
+| fr1/desk | gt | 75.4 / 79.2 | 65.1 / 60.4 | 87.4 / 93.4 | 1.05, 0.93, 1.07 |
+
+The median tracking time of the OpenCL runs over the same frames (`tracking_ms`, the sum of the
+preprocessing, the ICP and the model pyramid) was 74.0 / 57.4, 15.4 / 22.2 and 61.3 / 61.7 ms on
+fr1/xyz and 31.6 / 42.2, 67.0 / 65.3 and 40.6 / 39.7 ms on fr1/desk.
+
+The load of the machine decides these numbers, not the program: the median frame time of the
+program before the removal on fr1/xyz with the OpenCL ICP ranged from 64.5 to 147.7 ms, and the
+ratios of a pair lie on both sides of 1 in every row. The runs show no change of speed, and they are
+too noisy to exclude a small one.
