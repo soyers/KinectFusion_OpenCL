@@ -49,15 +49,13 @@ if(KINFU_BUILD_APP)
     # CLI11, the command line parser of the executable
     find_package(CLI11 2 REQUIRED CONFIG)
 
-    # OpenCV 3.1 or newer with the rgbd module from opencv_contrib. A local installation created by
-    # setup_external.sh in libs/opencv is used if it exists, -DOpenCV_DIR still takes precedence.
-    if(EXISTS ${PROJECT_SOURCE_DIR}/libs/opencv)
-        list(APPEND CMAKE_PREFIX_PATH ${PROJECT_SOURCE_DIR}/libs/opencv)
+    # OpenCV 4, only the modules that the program uses: the matrices, the image files and the windows.
+    # The tests also detect colour edges (imgproc, in test_pipeline.cpp).
+    set(kinfuOpenCvComponents opencv_core opencv_imgcodecs opencv_highgui)
+    if(KINFU_BUILD_TESTS)
+        list(APPEND kinfuOpenCvComponents opencv_imgproc)
     endif()
-    find_package(OpenCV REQUIRED COMPONENTS opencv_core opencv_imgproc opencv_imgcodecs opencv_highgui opencv_rgbd)
-    if(OpenCV_VERSION VERSION_LESS 3.1)
-        message(FATAL_ERROR "OpenCV 3.1 or newer is required, found ${OpenCV_VERSION}")
-    endif()
+    find_package(OpenCV 4 REQUIRED COMPONENTS ${kinfuOpenCvComponents})
 endif()
 
 include(cmake/EmbedKernels.cmake)

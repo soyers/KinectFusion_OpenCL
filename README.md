@@ -12,11 +12,11 @@ The library `kinfu` measures the surface in the depth images of a moving camera,
 - A C++20 compiler (GCC or Clang), CMake 3.25 or newer and Ninja
 - OpenCL 1.2: the C headers, the [Khronos C++ bindings](https://github.com/KhronosGroup/OpenCL-CLHPP) (`CL/opencl.hpp`), the ICD loader and a driver (any GPU driver, or [PoCL](https://portablecl.org) for CPUs)
 - Eigen 3.4
-- For the program: [OpenCV](https://github.com/opencv/opencv) 3.1 or newer (4.x recommended) with the `rgbd` module from [OpenCV Contrib](https://github.com/opencv/opencv_contrib), and [CLI11](https://github.com/CLIUtils/CLI11) 2.x
-- For the tests: GoogleTest and Python 3; clang-format 21 for the format check
+- For the program: [OpenCV](https://github.com/opencv/opencv) 4 (tested with 4.10, the version of Ubuntu 26.04) with the modules `core`, `imgcodecs` and `highgui`, and [CLI11](https://github.com/CLIUtils/CLI11) 2.x
+- For the tests: GoogleTest and Python 3, and the OpenCV module `imgproc`; clang-format 21 for the format check
 
-On Ubuntu 26.04 everything is installed by [ci/install-deps.sh](ci/install-deps.sh).
-If your system does not provide OpenCV with the contrib modules, [setup_external.sh](setup_external.sh) builds a pinned OpenCV release into `libs/opencv`, which is then found automatically.
+On Ubuntu 26.04 everything is installed by [ci/install-deps.sh](ci/install-deps.sh); its package `libopencv-dev` brings all modules of OpenCV, more than the program uses.
+An OpenCV installation elsewhere is selected with `-DOpenCV_DIR=<directory of OpenCVConfig.cmake>`.
 
 ## Datasets
 The project reads the associated rgb and depth files of a sequence in the format of the [RGB-D SLAM Dataset and Benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset).
