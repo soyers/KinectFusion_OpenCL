@@ -15,10 +15,11 @@
 #include "gpu/launch.hpp"
 #include "gpu/program.hpp"
 #include "icp_program.hpp"
+#include "icp_solver.hpp"
 #include "kernels/icp_layout.h"
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/error.hpp"
-#include "kinfu/se3.hpp"
+#include "se3.hpp"
 
 namespace kinfu {
 namespace {
@@ -162,7 +163,7 @@ IcpResult Icp::track(const VertexNormalPyramid& current, const VertexNormalPyram
         const Intrinsics level = intrinsics_.level(l);
         const auto index = static_cast<std::size_t>(l);
         for (int i = 0; i < settings_.iterations[index]; ++i) {
-            system = IcpSystem::fromSums(reduce(current, model, l, pose, events));
+            system = IcpSystem::fromSums(detail::IcpReduction::run(*this, current, model, l, pose, events));
             const IcpStep step = solver.solve(system, std::int64_t{level.width} * level.height);
             statistics.iterations[index] = i + 1;
             statistics.inliers = static_cast<std::int64_t>(std::llround(system.inliers));
@@ -185,29 +186,33 @@ IcpResult Icp::track(const VertexNormalPyramid& current, const VertexNormalPyram
     return {status, status == TrackingStatus::Ok ? pose : initialGuess, statistics};
 }
 
-IcpSums Icp::reduce(const VertexNormalPyramid& current, const VertexNormalPyramid& model, int level,
-                    const Eigen::Isometry3d& T_prev_camera, std::vector<cl::Event>* events)
+IcpSums detail::IcpReduction::run(Icp& icp, const VertexNormalPyramid& current, const VertexNormalPyramid& model,
+                                  int level, const Eigen::Isometry3d& T_prev_camera, std::vector<cl::Event>* events)
 {
     if (level < 0 || level >= kPyramidLevels)
         throw std::invalid_argument("Icp: no pyramid level " + std::to_string(level));
-    if (!current.fits(intrinsics_) || !model.fits(intrinsics_))
+    if (!current.fits(icp.intrinsics_) || !model.fits(icp.intrinsics_))
         throw std::invalid_argument("Icp: a pyramid does not match the intrinsics");
-    const Intrinsics intrinsics = intrinsics_.level(level);
+    const Intrinsics intrinsics = icp.intrinsics_.level(level);
     const VertexNormalPyramid::Level& currentMaps = current.level(level);
     const VertexNormalPyramid::Level& modelMaps = model.level(level);
-    const auto workGroupSize = static_cast<std::size_t>(workGroupSize_);
-    const auto groups = static_cast<std::size_t>(reductionGroups(intrinsics.width * intrinsics.height, workGroupSize_));
-    const float minCosAngle = std::cos(settings_.maxAngleDeg * std::numbers::pi_v<float> / 180.f);
+    const IcpSettings& settings = icp.settings_;
+    std::vector<float>& hostPartialSums = icp.hostPartialSums_;
+    const auto workGroupSize = static_cast<std::size_t>(icp.workGroupSize_);
+    const auto groups =
+        static_cast<std::size_t>(reductionGroups(intrinsics.width * intrinsics.height, icp.workGroupSize_));
+    const float minCosAngle = std::cos(settings.maxAngleDeg * std::numbers::pi_v<float> / 180.f);
     const std::size_t count = kIcpLayoutSize * groups;
     try {
-        const cl::EnqueueArgs launch(queue_, cl::NDRange(groups * workGroupSize), cl::NDRange(workGroupSize));
-        gpu::record(events, reduce_(launch, currentMaps.vertices, currentMaps.normals, modelMaps.vertices,
-                                    modelMaps.normals, static_cast<cl_uint>(intrinsics.width),
-                                    static_cast<cl_uint>(intrinsics.height), gpu::toFloat16(T_prev_camera),
-                                    gpu::toFloat4(intrinsics), settings_.maxDistance, minCosAngle, partialSums_));
+        const cl::EnqueueArgs launch(icp.queue_, cl::NDRange(groups * workGroupSize), cl::NDRange(workGroupSize));
+        gpu::record(events, icp.reduce_(launch, currentMaps.vertices, currentMaps.normals, modelMaps.vertices,
+                                        modelMaps.normals, static_cast<cl_uint>(intrinsics.width),
+                                        static_cast<cl_uint>(intrinsics.height), gpu::toFloat16(T_prev_camera),
+                                        gpu::toFloat4(intrinsics), settings.maxDistance, minCosAngle,
+                                        icp.partialSums_));
         cl::Event download;
-        queue_.enqueueReadBuffer(partialSums_, CL_TRUE, 0, sizeof(float) * count, hostPartialSums_.data(), nullptr,
-                                 &download);
+        icp.queue_.enqueueReadBuffer(icp.partialSums_, CL_TRUE, 0, sizeof(float) * count, hostPartialSums.data(),
+                                     nullptr, &download);
         gpu::record(events, download);
     } catch (const cl::Error& error) {
         gpu::rethrow("reducing the normal equations of the ICP", error);
@@ -215,7 +220,7 @@ IcpSums Icp::reduce(const VertexNormalPyramid& current, const VertexNormalPyrami
 
     IcpSums sums{};
     for (std::size_t i = 0; i < count; ++i)
-        sums[i % kIcpLayoutSize] += hostPartialSums_[i];
+        sums[i % kIcpLayoutSize] += hostPartialSums[i];
     return sums;
 }
 

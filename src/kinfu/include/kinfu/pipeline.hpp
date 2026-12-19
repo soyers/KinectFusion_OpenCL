@@ -99,14 +99,14 @@ public:
     //
     // Without a given pose, a frame places the volume if none is placed: its camera is oriented like
     // the volume, which is centred on the centroid of the points that the valid depths of the frame
-    // measure. A frame with fewer valid depths than the ICP needs inliers on level 0 (see
-    // requiredInliers in icp_solver.hpp) does not place the volume: it is not fused, its status is
-    // NotEnoughCorrespondences, and the next frame without a pose tries again. That threshold is
-    // necessary for tracking the next frame against the model predicted from the frame, but not
-    // sufficient: the next frame needs inliers on the coarser levels as well, and at least
-    // IcpSolverSettings::minInlierRatio of its own valid points, which a frame that measures much
-    // more than the placing frame does not reach. So the placement is provisional until a later
-    // frame is fused into the volume, tracked or at a given pose, which confirms it.
+    // measure. A frame with fewer valid depths than the ICP needs inliers on level 0
+    // (IcpSolverSettings::minInliers and minInlierFraction) does not place the volume: it is not
+    // fused, its status is NotEnoughCorrespondences, and the next frame without a pose tries again.
+    // That threshold is necessary for tracking the next frame against the model predicted from the
+    // frame, but not sufficient: the next frame needs inliers on the coarser levels as well, and at
+    // least IcpSolverSettings::minInlierRatio of its own valid points, which a frame that measures
+    // much more than the placing frame does not reach. So the placement is provisional until a
+    // later frame is fused into the volume, tracked or at a given pose, which confirms it.
     //
     // If the tracking of a frame fails while the placement is provisional, the frame is not fused, and
     // - the placement is discarded if the frame has enough valid depths to place the volume, whatever

@@ -273,7 +273,7 @@ protected:
         VertexNormalPyramid model(env.context, camera);
         upload(env.queue, current.level(level), c.current);
         upload(env.queue, model.level(level), c.model);
-        const IcpSums device = icp.reduce(current, model, level, pose);
+        const IcpSums device = detail::IcpReduction::run(icp, current, model, level, pose);
         const IcpSums expected =
             reference::icpSums(c.current, c.model, levelIntrinsics, pose, settings.maxDistance, settings.maxAngleDeg);
 
@@ -353,7 +353,7 @@ TEST_P(IcpReductionTest, SinglePixelFollowsTheLayout)
     upload(env.queue, current.level(0), currentMaps);
     upload(env.queue, model.level(0), modelMaps);
 
-    const IcpSums sums = icp.reduce(current, model, 0, Eigen::Isometry3d::Identity());
+    const IcpSums sums = detail::IcpReduction::run(icp, current, model, 0, Eigen::Isometry3d::Identity());
 
     const Eigen::Vector3d vd = v.cast<double>();
     const Eigen::Vector3d nmd = nm.cast<double>();
@@ -382,9 +382,9 @@ TEST_P(IcpReductionTest, IsBitwiseDeterministic)
     const AssociationCase c = makeAssociationCase(intrinsics, poses[0], 7);
     upload(env.queue, current.level(0), c.current);
     upload(env.queue, model.level(0), c.model);
-    const IcpSums first = icp.reduce(current, model, 0, poses[0]);
+    const IcpSums first = detail::IcpReduction::run(icp, current, model, 0, poses[0]);
     for (int run = 0; run < 5; ++run) {
-        const IcpSums again = icp.reduce(current, model, 0, poses[0]);
+        const IcpSums again = detail::IcpReduction::run(icp, current, model, 0, poses[0]);
         EXPECT_EQ(std::memcmp(first.data(), again.data(), sizeof(first)), 0) << "run " << run;
     }
 }
@@ -468,12 +468,13 @@ TEST(Icp, ChecksItsArguments)
     Icp icp = makeIcp(env.icp, intrinsics, {});
     const VertexNormalPyramid fitting(env.context, intrinsics);
     const VertexNormalPyramid narrower(env.context, Intrinsics{160.f, 120.f, 99.5f, 74.5f, 196, 150});
-    EXPECT_THROW(static_cast<void>(icp.reduce(fitting, narrower, 0, Eigen::Isometry3d::Identity())),
+    EXPECT_THROW(static_cast<void>(detail::IcpReduction::run(icp, fitting, narrower, 0, Eigen::Isometry3d::Identity())),
                  std::invalid_argument);
     EXPECT_THROW(static_cast<void>(icp.track(narrower, fitting, Eigen::Isometry3d::Identity())), std::invalid_argument);
     for (const int level : {-1, kPyramidLevels})
-        EXPECT_THROW(static_cast<void>(icp.reduce(fitting, fitting, level, Eigen::Isometry3d::Identity())),
-                     std::invalid_argument)
+        EXPECT_THROW(
+            static_cast<void>(detail::IcpReduction::run(icp, fitting, fitting, level, Eigen::Isometry3d::Identity())),
+            std::invalid_argument)
             << level;
 }
 

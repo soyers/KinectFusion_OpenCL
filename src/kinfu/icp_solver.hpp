@@ -8,8 +8,8 @@
 #include <Eigen/Geometry>
 
 #include "kinfu/icp_settings.hpp"
-#include "kinfu/se3.hpp"
 #include "kinfu/tracking_status.hpp"
+#include "se3.hpp"
 
 namespace kinfu {
 

@@ -5,7 +5,7 @@
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 
-#include "kinfu/icp_solver.hpp"
+#include "icp_solver.hpp"
 
 // Sampled analytic scenes with exact correspondences, for testing the ICP math without
 // rendering, data association or a device.
