@@ -116,6 +116,13 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
         T_volume_camera = *placed;
         fusedPlacement = VolumePlacement::Provisional;
     } else {
+        // The ICP is the only reader of these levels. Computed right before it, they cannot be those of an
+        // earlier model, and a frame that is not tracked does without them. A frame that follows a failed
+        // one computes them again from the same model.
+        stopwatch_.start();
+        preprocessing_.computeModel(model_);
+        timings.modelPyramid = stopwatch_.elapsedMilliseconds();
+
         stopwatch_.start();
         const IcpResult tracked = icp_.track(current_, model_, initialGuess_);
         timings.icp = stopwatch_.elapsedMilliseconds();
@@ -154,10 +161,6 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
     timings.raycast = stopwatch_.elapsedMilliseconds();
     T_volume_model_ = T_volume_camera;
     placement_ = fusedPlacement;
-
-    stopwatch_.start();
-    preprocessing_.computeModel(model_);
-    timings.modelPyramid = stopwatch_.elapsedMilliseconds();
     return {.T_volume_camera = T_volume_camera,
             .fused = true,
             .status = TrackingStatus::Ok,

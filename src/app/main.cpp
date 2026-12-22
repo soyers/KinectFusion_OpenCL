@@ -171,14 +171,15 @@ try {
         if (result.icp)
             printTracking(result.status, *result.icp);
         std::cout << "Frame time: " << frameTime.elapsedMilliseconds() << "ms" << '\n';
-        if (result.icp)
-            std::cout << "ICP time: " << result.timings.icp << "ms" << '\n';
         std::cout << "Preprocessing time: " << result.timings.preprocessing << "ms" << '\n';
+        // The pyramid of the model is computed for the tracking only
+        if (result.icp)
+            std::cout << "Model pyramid time: " << result.timings.modelPyramid << "ms" << '\n'
+                      << "ICP time: " << result.timings.icp << "ms" << '\n';
         // A frame that was not fused was neither integrated nor raycast
         if (fused)
             std::cout << "TSDF integration time: " << result.timings.integration << "ms" << '\n'
-                      << "Raycast time: " << result.timings.raycast << "ms" << '\n'
-                      << "Model pyramid time: " << result.timings.modelPyramid << "ms" << '\n';
+                      << "Raycast time: " << result.timings.raycast << "ms" << '\n';
         std::cout << std::flush;
     }
     std::cout << "Tracking failures: " << trackingFailures << " of " << frameCount << " frames" << std::endl;

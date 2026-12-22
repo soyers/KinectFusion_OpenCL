@@ -103,12 +103,12 @@ endif()
 # as the ground truth poses are: then it tracks none. The columns: frame, tracked, coverage,
 # mean_abs_depth_diff_m, the times of the frame, the ICP, the integration, the raycast, the
 # preprocessing, the model pyramid and the tracking, then the outcome of the ICP of the pipeline.
-# A frame that it did not track has none of the times of the tracking and no outcome.
+# A frame that it did not track has no time of the ICP, the model pyramid and the tracking and no outcome.
 set(number "[0-9.e+-]+")
 set(time "[0-9.]+")
 set(fused "1,${number},${number}")
 set(noTracking ",,,,,,,,,")
-set(untrackedFrame "${fused},${time},,${time},${time},${time},${time},,${noTracking}$")
+set(untrackedFrame "${fused},${time},,${time},${time},${time},,,${noTracking}$")
 if(TRACKER STREQUAL "opencl")
     set(firstFramePattern "^0,${untrackedFrame}")
     set(framePattern "^[0-9]+,${fused},${time},${time},${time},${time},${time},${time},${time},")
@@ -152,8 +152,8 @@ endif()
 
 # The timing statistics, recomputed from frames.csv. For an odd number of timed frames the median
 # and the p95 (nearest rank) are the times of single frames, which the summary contains unchanged.
-# A stage without a time in any timed frame, the ICP and the tracking of the ground truth poses, has
-# the statistic nan.
+# A stage without a time in any timed frame, the ICP, the model pyramid and the tracking of the ground
+# truth poses, has the statistic nan.
 math(EXPR odd "${timedFrames} % 2")
 if(NOT odd)
     message(FATAL_ERROR "The number of timed frames must be odd, ${timedFrames} is not")

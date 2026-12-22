@@ -81,11 +81,11 @@ pyramid levels 0 (full resolution) to 2, and of the last reduction the `inliers`
 `valid_points` (the current points with a vertex and a normal; on level 0 at least 10% of them
 must be inliers), the point-to-plane `rmse_m` of the inliers, the `min_eigenvalue_ratio` and the
 `constrained_directions` of the normal equations and whether level 0 `converged` before its last
-iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns
-are empty for the frames that the pipeline did not track: with the tracker `gt`, and the frames
-that place the volume or have too few valid depths to place it. A frame that was not
-fused has no times of the fusion (`tsdf_integration_ms`, `raycast_ms`, `model_pyramid_ms`), with
-every tracker.
+iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns and
+the times of the tracking (`icp_ms`, `model_pyramid_ms`, `tracking_ms`) are empty for the frames
+that the pipeline did not track: with the tracker `gt`, and the frames that place the volume or
+have too few valid depths to place it. A frame that was not fused has no times of the fusion
+(`tsdf_integration_ms`, `raycast_ms`), with every tracker.
 
 ## Metrics
 
@@ -117,15 +117,17 @@ Evaluation of RGB-D SLAM Systems" (IROS 2012). The definitions are documented in
   measured after all OpenCL work of the stage has finished. `frame` covers the whole frame
   from reading the images to the model agreement, `tsdf_integration` and `raycast` the kernels,
   `preprocessing` the upload and conversion of the frame and its vertex and normal pyramid, and
-  `model_pyramid` the pyramid of the raycast model. `icp` is the tracking of the frame against
+  `model_pyramid` the pyramid of the raycast model that the frame is tracked against, which the
+  pipeline computes for the frames that it tracks. `icp` is the tracking of the frame against
   the model pyramid, without the preprocessing and the model pyramid, which the pipeline needs
   for the tracking only; `tracking` is the time of the tracking of a frame (see
   [Speed](#speed)). In the baselines, which were recorded with the CPU ICP, `icp` is not only
   the ICP: it also includes the conversion of the raw depth image into metres on the host and the
   conversion of the color image to gray (`cv::cvtColor`). Every statistic
   covers the frames that have the time: a frame that was not fused has no times of the fusion,
-  and only the tracked frames have an ICP time. With the ground truth poses, no frame has one
-  and the statistics of `icp` and `tracking` are `nan`.
+  and only the frames that the pipeline tracked have times of the ICP and of the model pyramid. With
+  the ground truth poses, no frame has them and the statistics of `icp`, `model_pyramid` and
+  `tracking` are `nan`.
   The first 10 frames are excluded, they include the program setup; the p95 uses the nearest
   rank method. The load of the host before and after the run (`host.loadavg_start`,
   `host.loadavg_end`, the averages over 1, 5 and 15 minutes of `/proc/loadavg`) shows whether

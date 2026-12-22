@@ -26,10 +26,10 @@ namespace kinfu {
 // stage that did not run took 0 ms.
 struct StageTimings {
     double preprocessing = 0.; // upload and conversion of the frame, its vertex and normal pyramid
+    double modelPyramid = 0.;  // levels 1.. of the pyramid of the model that the frame is tracked against
     double icp = 0.;           // tracking of the camera
     double integration = 0.;
     double raycast = 0.;
-    double modelPyramid = 0.; // levels 1.. of the vertex and normal pyramid of the model
 };
 
 // fused == (status == Ok), and icp is set exactly when the pipeline tracked the frame: a frame that
@@ -158,7 +158,9 @@ private:
     Icp icp_;
     TsdfVolume volume_;
     Raycaster raycaster_;
-    VertexNormalPyramid model_; // of the model prediction, with the maps of raycaster_ as level 0
+    // Of the model prediction: level 0 are the maps of raycaster_, the other levels are computed for each
+    // frame that is tracked
+    VertexNormalPyramid model_;
     gpu::Stopwatch stopwatch_;
     bool constantVelocity_;
     double minValidDepths_; // that a frame needs to place the volume, see processFrame
