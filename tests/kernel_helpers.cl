@@ -21,6 +21,22 @@ __kernel void intersect_box(__global const float* rays, const float boxMin, cons
     vstore3(hit ? (float3)(1.f, tNear, tFar) : (float3)(0.f, 0.f, 0.f), i, intersections);
 }
 
+// The TSDF interpolated at points in voxel coordinates
+__kernel void interpolate_tsdf(__global const float* points, __global const float* values, const uint volumeRes,
+                               const int skipUnobserved, __global float* interpolated)
+{
+    const int i = (int)get_global_id(0);
+    interpolated[i] = trilinearTSDFValues(values, vload3(i, points), volumeRes, skipUnobserved != 0);
+}
+
+// The color interpolated at points in voxel coordinates
+__kernel void interpolate_colors(__global const float* points, __global const float* colors,
+                                 __global const float* values, const uint volumeRes, __global float* interpolated)
+{
+    const int i = (int)get_global_id(0);
+    vstore3(trilinearTSDFColors(colors, values, vload3(i, points), volumeRes), i, interpolated);
+}
+
 __kernel void convert_global_voxel(__global const float* points, const uint volumeRes, const float volumeSize,
                                    __global float* voxels)
 {
