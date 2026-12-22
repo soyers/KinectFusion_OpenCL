@@ -5,8 +5,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wshadow -Wconversion)
 endif()
 
-# Scenes with exact correspondences, the CPU reference of the kernels and the OpenCL environment
-add_library(kinfu_tracking_test_support STATIC point_scenes.cpp reference.cpp tracking_environment.cpp)
+# Scenes with exact correspondences, the CPU references of the kernels (reference, and icp_solver with
+# se3 for the solver of the ICP) and the OpenCL environment
+add_library(kinfu_tracking_test_support STATIC
+    icp_solver.cpp
+    point_scenes.cpp
+    reference.cpp
+    se3.cpp
+    tracking_environment.cpp
+)
 target_include_directories(kinfu_tracking_test_support PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/tests         # normal_sampler.hpp, test_common.hpp
@@ -14,8 +21,8 @@ target_include_directories(kinfu_tracking_test_support PUBLIC
 )
 target_link_libraries(kinfu_tracking_test_support PUBLIC kinfu GTest::gtest)
 
-# Pure host code: pyramid intrinsics, solver, status rules, pose update, choice of the ICP work-group
-# size on fake devices
+# Pure host code: pyramid intrinsics, the reference solver and its pose update, status rules, choice of
+# the ICP work-group size on fake devices
 add_executable(kinfu_tracking_host_tests
     test_icp_checks.cpp
     test_icp_solver.cpp

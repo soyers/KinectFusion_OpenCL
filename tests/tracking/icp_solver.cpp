@@ -5,11 +5,8 @@
 #include <Eigen/Eigenvalues>
 
 #include "icp_checks.hpp"
-#include "kernels/icp_layout.h"
 
-namespace kinfu {
-
-static_assert(kIcpLayoutSize == ICP_LAYOUT_SIZE, "kIcpLayoutSize must match icp_layout.h");
+namespace kinfu::test {
 
 IcpSystem IcpSystem::fromSums(const IcpSums& sums)
 {
@@ -76,4 +73,4 @@ IcpStep IcpSolver::solve(const IcpSystem& system, std::int64_t pixels) const
     return step;
 }
 
-} // namespace kinfu
+} // namespace kinfu::test

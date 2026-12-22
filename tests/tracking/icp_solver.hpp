@@ -1,23 +1,21 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 
 #include <Eigen/Core>
 
+#include "kernels/icp_layout.h"
 #include "kinfu/icp_settings.hpp"
 #include "kinfu/tracking_status.hpp"
 #include "se3.hpp"
 
-namespace kinfu {
+namespace kinfu::test {
 
 using Matrix6d = Eigen::Matrix<double, 6, 6>;
 
-// Sums of the per-pixel contributions of one ICP iteration in the layout of
-// kernels/icp_layout.h (ICP_LAYOUT_SIZE entries; checked where the layout is unpacked).
-inline constexpr std::size_t kIcpLayoutSize = 31;
-using IcpSums = std::array<double, kIcpLayoutSize>;
+// Sums of the per-pixel contributions of one ICP iteration in the layout of kernels/icp_layout.h
+using IcpSums = std::array<double, ICP_LAYOUT_SIZE>;
 
 // Normal equations A x = b of one Gauss-Newton step for the increment x = (omega, tau) of
 // T_prev_camera (see applyIncrement), with the statistics accumulated alongside.
@@ -40,7 +38,8 @@ struct IcpStep {
     double minEigenvalueRatio; // lambda_min / lambda_max of the scaled system
 };
 
-// Solver of the ICP, pure host math.
+// The reference of the solver of the ICP (icp_solve in kernels/icp.cl): the same method, in double
+// and with the eigen decomposition of Eigen.
 //
 // The rotation block of A has units of m^2, the translation block is dimensionless. Scaling
 // with the mean inlier depth L, S = diag(L, L, L, 1, 1, 1), A_s = S^-1 A S^-1 and
@@ -59,4 +58,4 @@ private:
     IcpSolverSettings settings_;
 };
 
-} // namespace kinfu
+} // namespace kinfu::test

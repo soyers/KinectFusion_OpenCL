@@ -208,7 +208,7 @@ int largestWorkGroupSizeWithinTheDeviceLimits(const cl::Device& device)
     const cl_ulong localMemory = device.getInfo<CL_DEVICE_LOCAL_MEM_SIZE>();
     for (int size = Icp::kMaxWorkGroupSize; size >= Icp::kMinWorkGroupSize; size /= 2) {
         const auto workItems = static_cast<std::size_t>(size);
-        if (workItems <= maxWorkItems && kIcpLayoutSize * ICP_LOCAL_SUMS(workItems) * sizeof(float) <= localMemory)
+        if (workItems <= maxWorkItems && ICP_LAYOUT_SIZE * ICP_LOCAL_SUMS(workItems) * sizeof(float) <= localMemory)
             return size;
     }
     return 0;
