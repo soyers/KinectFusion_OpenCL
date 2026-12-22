@@ -117,8 +117,8 @@ try {
         trajectory.emplace(options.trajectory);
 
     gpu::Stopwatch frameTime(queue);
-    // The pose of the camera of the frame, that of the last fused frame if the tracking of the frame
-    // failed
+    // The pose of the camera of the frame. If its tracking failed, that of the last fused frame, or the
+    // identity if the placement of the volume is discarded
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
     std::size_t trackingFailures = 0;
     for (std::size_t index = 0; index < frameCount; ++index) {
@@ -143,10 +143,9 @@ try {
         if (groundTruth && !givenPose && result.fused)
             groundTruth->placeVolume(index, frame.T_world_camera, result.T_volume_camera);
 
-        // A frame whose tracking failed is not fused: at a wrong pose it would corrupt the model. The
-        // pose and the model of the last fused frame stay, the model is still valid for tracking the
-        // next frame, unless the pipeline discarded a provisional placement. The pipeline returns the
-        // held pose.
+        // A frame whose tracking failed is not fused: at a wrong pose it would corrupt the model. Unless
+        // the pipeline discarded a provisional placement, the pose and the model of the last fused frame
+        // stay, and the model is still valid for tracking the next frame.
         T_volume_camera = result.T_volume_camera;
         const bool fused = result.fused;
         const VolumePlacement placement = pipeline.placement();

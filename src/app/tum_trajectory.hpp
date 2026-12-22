@@ -23,9 +23,9 @@ public:
     explicit TumTrajectoryWriter(const std::filesystem::path& path);
 
     // The pose of the frame with the given timestamp, with placement the placement of the volume
-    // after the frame: None drops the held lines and adds none, Provisional holds the line, Confirmed
-    // writes the held lines and this one. A line has the digits a double needs to be read back
-    // exactly.
+    // after the frame: None drops the held lines and adds none, Provisional holds the line in memory
+    // (the scan of a small object can stay provisional to the end), Confirmed writes the held lines and
+    // this one. A line has the digits a double needs to be read back exactly.
     void write(const std::string& timestamp, const Eigen::Isometry3d& T_volume_camera, VolumePlacement placement);
 
     // Writes the held lines and completes the file. Throws std::runtime_error if it could not be

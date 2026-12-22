@@ -69,7 +69,7 @@ The output directory of a run contains:
 | File | Content |
 |------|---------|
 | `log.txt` | the complete output of the executable |
-| `trajectory.txt` | the estimated pose `T_volume_camera` of every frame in the volume in the TUM format, none for the frames before the volume is placed or in a discarded placement (see the [README](../README.md#run)); a frame whose tracking failed keeps the pose of the previous frame. `tools/compare_benchmark.sh` needs a pose for every frame |
+| `trajectory.txt` | the estimated pose `T_volume_camera` of every frame in the volume in the TUM format, none for the frames before the volume is placed or in a discarded placement (see the [README](../README.md#run)); a frame whose tracking failed keeps the pose of the previous frame if the placement stays. `tools/compare_benchmark.sh` needs a pose for every frame |
 | `frames.csv` | per frame: tracking success, model agreement (coverage and mean absolute depth difference), the stage timings in ms and the outcome of the tracking by the pipeline (see below) |
 | `summary.txt` | `key value` lines: revision, build type, CPU limits and load, OpenCL platform and device, tracker, parameters, number of frames and of tracking failures, the trajectory metrics and the timing statistics |
 
@@ -803,8 +803,10 @@ Gauss-Newton iteration (not part of the repository).
   lie within theirs (6.6 to 13.5 mm, 0.0049 to 0.028), and its 32684 inliers, the fewest of the run,
   are 16% below those of frame 152; its inlier ratio, 0.16 of 203801 valid points, is the lowest of
   the run as well, against 0.196 for frame 152 and the limit of 0.1. A threshold between the two
-  would be fitted to one frame. Discriminators are evaluated on frames 130 to 160 of fr1/desk in a
-  later change.
+  would be fitted to one frame. The [measurements of 2026-12-23][placement] compare further checks
+  on both frame sets and on synthetic motions.
+
+[placement]: #2026-12-23-placement-after-sparse-frames-and-plausibility-of-the-tracked-poses
 
 ### 2026-12-22: Removal of the CPU ICP, commit c15b3c3
 
@@ -998,3 +1000,205 @@ ray takes 116 steps on average and the longest ray of a wavefront (64 work-items
   surface can end, takes 7.7 and 7.0 ms for the rays, but finding these bricks reads the 64 MB of
   the TSDF in every frame, 3.5 and 3.7 ms, so the sum is not faster (1.02 and 1.10). On PoCL, where
   the memory is not the limit, it would take 0.37 of the time of the new kernel.
+
+### 2026-12-23: Placement after sparse frames and plausibility of the tracked poses
+
+The ICP can reject every complete frame after a sparse start. It can also report a wrong pose as
+`Ok`, as on frame 155 of fr1/desk on the integrated GPU and for sideways motions of 12 to 18 cm in
+the synthetic scene (see [Decisions on real data](#decisions-on-real-data)). The first problem
+concerns when the pipeline commits to a placement. The second concerns which motions it accepts.
+
+At level 0, a *valid point* of the current frame has both a vertex and a normal. The *overlap*
+counts valid points that project onto a model pixel with both a vertex and a normal. A point in
+the overlap is *near* if the distance between the two points in the model camera frame is at most
+0.10 m (`IcpSettings::maxDistance`). Of the remaining points, those at greater depth than the model
+point are *behind* the model, the others in front. A near point is an *inlier* if the normals
+differ by at most 20°. The library reports valid points and inliers at the last reduction, before
+the final update. Only the measurement program counts overlap, near and behind and forms the ratios
+inliers / overlap, near / overlap and behind / inliers.
+
+The program is separate from the repository. It calls the library components in pipeline order,
+with extra counters in the reduction. On the integrated GPU its two runs at camera speed from
+frame 0 reproduce the trajectories of `kinect_fusion` bit for bit. The other runs vary the motion,
+the model or the checks.
+
+* **30 tracked runs**, on the integrated GPU. The model grows with the accepted poses. The runs use
+  fr1/xyz at camera speed and with every 2nd, 3rd, 4th, 5th, 6th or 8th frame at various offsets,
+  and fr1/desk from frames 0, 60, 160, 200, 240, 280, 320, 360, 400, 440 and 480. Further runs take
+  every 2nd, 3rd or 4th frame of fr1/desk starting at frame 0 or 280. Skipping frames increases the
+  motion between measurements.
+* **Ground truth model**, on the integrated GPU. The program fuses at the ground truth poses.
+  At every 2nd frame of fr1/desk and every 4th of fr1/xyz it tracks frames 1, 2, 3, 4, 6, 8, 12
+  and 16 steps ahead against the prediction at that pose, starting from no motion. Errors in the
+  ground truth blur the model.
+* **Synthetic motions**, on PoCL. The camera translates 1 to 30 cm in five directions or rotates
+  1 to 30° about three axes in the two scenes of the tests and three scenes of random spheres.
+  The images have the noise of the sensor model, at 160 × 120 and 640 × 480 pixels, for 2400
+  motions in all.
+
+The motion error is the mean distance between the positions of the same scene points transformed
+by the estimated and the true motion, relative to the camera of the model prediction. The program
+samples valid depths every 16 pixels along both axes. The displacement of a motion is the same
+mean distance compared with no motion. The ground truth of fr1/desk itself can be about 55 mm
+off from one frame to the next. On real data a motion counts as *right* below 40 mm error and
+*wrong* above 80 mm, on synthetic data below 15 mm and above 30 mm. The counts omit motions in
+between.
+
+#### Sparse frames at the start
+
+With confirmation on the first successful tracking, two frames with depths in a window of 4 or
+8% of the image can track each other and fix the placement for the rest of the sequence. In the
+synthetic runs, only 1.2 to 7% of the valid points of subsequent complete frames are inliers.
+The ICP requires 10%. Each failure leaves the model too small for the next frame, even where
+98 to 100% of the overlap consists of inliers.
+
+An alternative required inliers for 40% of the overlap instead of 10% of the valid points.
+On an almost plane patch, motion along the surface hardly changes that fraction. A separate
+experiment on PoCL used 320 × 240 images with sensor noise, a centred or off-centre 4% window
+in the first one or two frames, and one, two or four trajectory steps to the first complete frame.
+There were 36 sequences across the default scene and two scenes of random spheres. Here the
+displacements are measured on a grid at 1 m depth, spaced 0.1 m from −0.4 to 0.4 m horizontally
+and −0.3 to 0.3 m vertically. In 18 of the 24 sequences with random spheres the ICP constrained
+only five directions and fused the first complete frame as `Ok` with these errors.
+
+| Steps | True displacement | Motion error of the first complete frame |
+|-------|-------------------|------------------------------------------|
+| 1 | 24 mm | 26 to 30 mm |
+| 2 | 49 mm | 55 to 60 mm |
+| 4 | 97 mm | 109 to 117 mm |
+
+Even a single sparse frame can thus spoil the first complete fusion where a restart would have
+been possible. In two other sequences with two sparse frames, every subsequent frame still failed
+with `NotEnoughCorrespondences`. The overlap rule was rejected.
+
+The pipeline keeps the ICP check on valid points. For each placement it remembers the largest
+level-0 inlier count of a successfully tracked frame, initially zero. With the default
+`minInlierRatio` of 0.1, a tracked frame confirms the placement once that count reaches 10% of
+**all pixels**. No frame can need more inliers for the ratio check. A given pose confirms the
+placement immediately. A confirmed placement stays for the rest of the sequence.
+
+A failure discards a provisional placement if the frame has enough valid depths to place the
+volume (at least 64 and at least 1% of the pixels by default) and either no tracking has succeeded
+in it or the largest count is below 10% of the failing frame's **valid depths**. These are depths
+in range, even where a normal cannot be computed. The failed frame is never fused. After a discard
+the next frame with enough depths or a given pose starts a new volume.
+
+There are two limits. If the count only just confirms the placement, camera motion can still take
+enough of the model out of view to make every later complete frame untrackable. A small object may
+keep the placement provisional throughout a scan. Failures with similarly few depths can leave
+the volume intact, but a single failed complete frame can discard the whole scan.
+
+**Synthetic sequences.** The program before this change recovers in 21 of the 36 sequences and
+rejects every complete frame of the other 15, all of them with two sparse frames. With the rule all
+36 recover. The first complete frame fails and discards the placement, or a sparse frame did so
+before it, and the next complete frame places the volume. Every frame after that is fused, with a
+motion error of at most 3 mm.
+
+**Real sequences.** On the integrated GPU, 18 sequences of 60 frames start at frame 0 of fr1/xyz and
+at the frames 0 and 60 of fr1/desk. In the first one or two frames only a square window has depths,
+with 4% of the pixels in the centre of the image or to its side, or with 8% in its centre. The
+comparison is with the library of commit a8c2fdd. The commits between it and this change do not
+change a pose.
+
+| First frames with depths in a window | Sequences | Fused frames before | Fused frames after | First complete frame fused after |
+|--------------------------------------|-----------|---------------------|--------------------|----------------------------------|
+| one, any window | 9 | 59 of 60 | 59 of 60 | the second |
+| two, 4% to the side | 3 | 59 of 60 | 59 of 60 | the first |
+| two, 4% or 8% in the centre | 6 | 2 of 60 | 59 of 60 | the second |
+
+In the last row the second frame is tracked with 3689 to 11807 inliers. The next one, the first
+complete frame, finds 4551 to 13408 inliers for 212916 to 246190 valid points, at most 5.4%, and
+fails. Before, the other 57 frames failed as well. Now that failure discards the placement and the
+next frame places the volume. The largest motion error from one fused frame to the next is 8.3 mm on
+fr1/xyz, 11.1 mm on fr1/desk from frame 0 and 16.3 mm from frame 60. The sequences that recovered
+before have the same largest errors within 0.1 mm.
+
+**Small object.** A test tracks an object in a window of 64 × 64 of 320 × 240 pixels, which keeps
+the placement provisional. A failing frame with the same window changes neither the volume nor the
+pose, and the next frame is fused into the same volume.
+
+**Complete frames.** Frame 1 confirms the placement on both frame sets, with 106166 inliers on
+fr1/xyz and 155863 on fr1/desk against the 30720 that are 10% of all pixels. The trajectories of
+the full runs on the integrated GPU, with the trackers `opencl` and `gt`, are those of the program
+before the change bit for bit.
+
+#### Wrong poses that are reported Ok
+
+The measurements below concern the candidate checks, independently of the placement change.
+The program also recomputes the correspondences at the returned pose. The table gives the
+smallest inliers / overlap and near / overlap and the largest behind / inliers for right motions.
+Parentheses give the value or range for wrong motions. The tracked runs count accepted motions.
+The synthetic comparisons include solutions within the motion limits (0.15 m translation and
+15° rotation) so the candidate ratios can be judged before applying a ratio check. The last row
+separates rotations about the optical axis from the other motions in the two scenes of the tests.
+
+| Runs | Right, wrong | Inliers / overlap | Near / overlap | Behind / inliers |
+|------|--------------|-------------------|----------------|------------------|
+| fr1/xyz, every 1st to 3rd frame | 1386, 0 | 0.69 | 0.95 | 0.027 |
+| fr1/xyz, every 4th to 8th frame | 1146, 56 | 0.42 (0.42 to 0.87) | 0.62 (0.57 to 0.98) | 0.39 (0.001 to 0.40) |
+| fr1/desk from frame 0 | 147, 1 | 0.49 (0.42) | 0.92 (0.85) | 0.077 (0.18) |
+| fr1/desk from ten later frames | 2542, 2 | 0.49 (0.60, 0.73) | 0.85 (0.97, 0.98) | 0.096 (0.012, 0.035) |
+| fr1/desk, every 2nd to 4th frame | 171, 5 | 0.56 (0.41 to 0.65) | 0.87 (0.76 to 0.98) | 0.047 (0.002 to 0.30) |
+| Synthetic, scenes of the tests | 282, 158 | 0.44 (0.23 to 0.69) | 1.00 (0.62 to 0.90) | 0.001 (0.058 to 0.56) |
+| Synthetic, random spheres | 540, 390 | 0.99 (0.35 to 0.86) | 0.99 (0.40 to 0.96) | 0.012 (0.021 to 0.82) |
+| Synthetic, scenes of the tests, about the optical axis | 8, 105 | 0.53 (0.51 to 1.00) | 1.00 (0.97 to 1.00) | 0.000 (0.000 to 0.023) |
+
+The wrong motion in the third row is frame 155. Its root mean squared point-to-plane residual
+over the inliers is 10.1 mm (right motions on fr1/desk reach 20.1 mm). The ratio of the smallest
+to the largest eigenvalue of the scaled normal equations is 0.0077 (right motions range from
+0.0005 to 0.024). Comparing the estimated motion with the preceding motion gives a mean distance
+of 49 mm between the transformed scene points (right motions reach 242 mm).
+
+**Inliers / overlap.** A minimum of 0.45 would reject frame 155 (0.416), but fits the gap to
+frame 134 (0.494). Right motions reach down to 0.420 on fr1/xyz with every fifth frame and 0.44
+in the synthetic scenes of the tests. Even 0.40 rejects two right motions that pass the library
+check against the ground truth model of fr1/desk. Tracking frame 138 from frame 134 gives 0.393
+with 32 mm error, and from frame 136 gives 0.399 with 38 mm error. Conversely, 47 motions on
+that model pass the 0.40 check and fail the library check, including 16 wrong ones with errors
+of 80 to 144 mm. The overlap check also rejects 47 previously accepted wrong motions, taking the
+total accepted wrong motions from 139 to 108. It rejects 44 previously accepted synthetic motions
+and 14 previously accepted motions against the ground truth model of fr1/xyz, all wrong.
+
+**Near / overlap.** Requiring at least 0.88 rejects frame 155. Over the synthetic motions
+(excluding rotations about the optical axis in the two scenes of the tests) and fr1/xyz against
+the ground truth model, it rejects all but 7 of 612 wrong motions and none of 2015 right ones.
+On fr1/desk against the ground truth model it rejects 21% of the right motions after frame 130.
+The tracked run from frame 160 covers all 390 frames without a wrong motion. Adding the check
+rejects frame 174 and every frame tried after it.
+
+**Behind / inliers.** The proposed maximum of 0.12 is a quarter above the largest ratio for a
+right motion at camera speed. A point behind a surface visible to the model camera can indicate
+a wrong alignment, but moving past an edge can also reveal such points. The limit rejects frame
+155. It misses rotations about the optical axis and detects the sideways motions of the synthetic
+test scene only from 14 cm at 640 × 480 and 16 cm at 160 × 120. At 11 to 13 cm the ratios of
+0.08 to 0.12 overlap those of right motions on fr1/desk.
+
+The tracked comparisons of the two extra checks used the experimental 0.40 overlap rule as
+their reference. The first runs stopped after 15 consecutive rejections. Adding the limit on
+behind / inliers met all three initial criteria. The 15 runs without a wrong motion retained
+bit-identical trajectories, wrong fusions fell from 29 to 7, and frames 0 to 154 of fr1/desk
+were unchanged. Those runs could miss recovery after a loss. After these first runs and before
+running to the end, a fourth criterion was added. The number of poses within 50 mm of the ground
+truth must not fall.
+
+For this criterion the error is the distance between camera positions, each trajectory expressed
+in the frame of its first camera. A held pose repeats the last fused pose after a rejection.
+The comparison covers ten runs of fr1/xyz taking every 4th to 8th frame at various offsets and
+two of fr1/desk (from frame 0 and every 4th frame from frame 280). A wrong fusion still means a
+motion error above 80 mm, irrespective of the accumulated position error.
+
+| 2128 frames | Without the limit | With the limit |
+|-------------|-------------------|----------------|
+| Fused with a wrong motion | 59 | 12 |
+| Fused with position error above 50 mm | 521 | 143 |
+| Position error below 50 mm, fused or held | 889 | 723 |
+
+The limit prevents many wrong fusions and reduces the number of frames fused far from their
+true positions. On fr1/xyz with every fifth frame, the count within 50 mm rises from 54 to 125.
+With every sixth frame starting at frame 5, it falls from 103 to 49. After a wrong fusion the
+camera can come back within reach of the model. After a rejection the pose stays fixed and the
+pipeline has no relocalization, so it can lose the rest of the run.
+
+No plausibility check is added. The near fraction loses a run tracked without a wrong motion.
+The limit on points behind the model fails the added criterion in aggregate and still misses
+known wrong motions. It is worth testing again together with relocalization.

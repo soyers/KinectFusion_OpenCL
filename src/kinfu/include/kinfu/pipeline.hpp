@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string_view>
 
@@ -103,25 +104,24 @@ public:
     // measure. A frame with fewer valid depths than the ICP needs inliers on level 0
     // (IcpSolverSettings::minInliers and minInlierFraction) does not place the volume: it is not
     // fused, its status is NotEnoughCorrespondences, and the next frame without a pose tries again.
-    // That threshold is necessary for tracking the next frame against the model predicted from the
-    // frame, but not sufficient: the next frame needs inliers on the coarser levels as well, and at
-    // least IcpSolverSettings::minInlierRatio of its own valid points, which a frame that measures
-    // much more than the placing frame does not reach. So the placement is provisional until a
-    // later frame is fused into the volume, tracked or at a given pose, which confirms it.
     //
-    // If the tracking of a frame fails while the placement is provisional, the frame is not fused, and
-    // - the placement is discarded if the frame has enough valid depths to place the volume, whatever
-    //   the cause of the failure (a placing frame that measured too little, a motion that the ICP does
-    //   not follow): the volume is cleared and the model prediction forgotten, and the pose of the
-    //   frame is the identity. The volume is then placed as before the first frame, by the next frame
-    //   that has a given pose or, without one, enough valid depths. The failing frame does not place
-    //   the volume itself, so that a frame whose tracking fails is never fused. Where every frame has
-    //   enough valid depths to place the volume but none can be tracked in the volume that the frame
-    //   before it placed, placements and discards alternate frame by frame to the end of the sequence.
-    // - the placement stays if the frame has fewer valid depths (a dropout): it could not be tracked in
-    //   any volume, so its failure says nothing about the placement. The pose and the model
-    //   prediction of the frame that placed the volume stay, and the next frame is tracked against
-    //   that prediction.
+    // That placement is provisional. The next frames need inliers on the coarser levels as well, and at
+    // least IcpSolverSettings::minInlierRatio of their own valid points, which a model of a few valid
+    // depths cannot give to a frame that measures much more. The pipeline remembers the most inliers
+    // (on level 0) of a frame that was tracked in the placement:
+    // - A tracked frame confirms the placement once they are minInlierRatio of all pixels: no frame can
+    //   need more. A confirmed placement is never discarded, although the camera can still move until too
+    //   little of the model is in view.
+    // - If the tracking of a frame fails before that, the placement is discarded if the frame has enough
+    //   valid depths to place the volume, and no frame was tracked yet or the most inliers are less than
+    //   minInlierRatio of the valid depths of the frame. The volume is cleared, the model prediction
+    //   forgotten, and the pose of the frame is the identity. The volume is placed as before the first
+    //   frame, by the next frame with a given pose or enough valid depths; the failing frame does not
+    //   place it, so that a frame whose tracking fails is never fused.
+    // - Otherwise the placement stays: a frame with too few valid depths (a dropout) could not be tracked
+    //   in any volume, and one for which the model has given enough inliers before failed for another
+    //   reason. So the scan of a small object, which stays provisional, can survive a failure, but not
+    //   that of a frame that measures much more than the object.
     //
     // Every other frame without a pose is tracked: the ICP (see Icp) estimates the motion of its
     // camera from the camera of the model prediction, starting from no motion or, with
@@ -155,6 +155,10 @@ private:
     // The pose of the camera of the measured frame that places the volume as described at processFrame,
     // empty if the frame has too few valid depths
     [[nodiscard]] std::optional<Eigen::Isometry3d> poseCentringTheVolume() const;
+    // Whether a frame tracked in the placement had the inliers that a frame with validPoints needs
+    [[nodiscard]] bool modelHasInliersFor(std::int64_t validPoints) const;
+    // Whether the failure of the current frame discards the placement, see processFrame
+    [[nodiscard]] bool shouldDiscardPlacement() const;
     // Computes current_ from the last frame, unless it is computed already
     void computeCurrentPyramid();
 
@@ -172,8 +176,10 @@ private:
     VertexNormalPyramid model_;
     gpu::Stopwatch stopwatch_;
     bool constantVelocity_;
+    double minInlierRatio_; // IcpSolverSettings::minInlierRatio
     double minValidDepths_; // that a frame needs to place the volume, see processFrame
     VolumePlacement placement_ = VolumePlacement::None;
+    std::int64_t mostInliers_ = 0; // of a frame tracked in the placement, 0 before the first one
     // The pose of the last fused frame, which the model is predicted from; the identity while no
     // volume is placed
     Eigen::Isometry3d T_volume_model_ = Eigen::Isometry3d::Identity();

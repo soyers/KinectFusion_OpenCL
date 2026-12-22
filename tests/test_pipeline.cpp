@@ -539,8 +539,7 @@ TEST(Pipeline, TracksWithThePyramidsOfTheFrameAndOfTheLastModelInEveryOrder)
     const auto failing = [&](const char* name) {
         return SequenceFrame{name, emptyFrame(f), {}, false, VolumePlacement::Confirmed};
     };
-    // A window of the first frame places the volume. The complete next frame is not tracked in it, which
-    // discards the placement (see DiscardsAProvisionalPlacementWhenAFrameThatCouldPlaceTheVolumeIsNotTracked).
+    // The complete frame fails before any frame has been tracked against the window of the first.
     const SequenceFrame placing{"placing", windowFrame(f, poses[0], 28), {}, true, VolumePlacement::Provisional};
     const SequenceFrame discarding{"discarding", f.frame(poses[1]), {}, false, VolumePlacement::None};
     const SequenceFrame placingAgain{"placing again", f.frame(poses[2]), {}, true, VolumePlacement::Provisional};
@@ -688,8 +687,8 @@ TEST(Pipeline, PlacesTheVolumeWithTheFirstFrameThatHasValidDepths)
     }
 }
 
-// A frame that is not tracked in a provisional placement discards it if it has enough valid depths to
-// place the volume itself, whatever the cause. A first frame whose valid depths fill a centred window
+// Before the first successful tracking, a failing frame discards the placement if it has enough valid
+// depths to place the volume itself. A first frame whose valid depths fill a centred window
 // of 4.1% or 1.3% of the pixels (28 x 28 and 16 x 16 pixels, more than the 192 valid depths that the
 // placement needs at 160 x 120 pixels) places the volume, but the complete next frame finds too few
 // correspondences on level 2 of the model predicted from it, as would every later frame. The same
@@ -697,7 +696,7 @@ TEST(Pipeline, PlacesTheVolumeWithTheFirstFrameThatHasValidDepths)
 // after it discards the placement, with a window as the placing frame or as the failing frame. The
 // volume is empty again, and the frame after the failed one places it again. From then on the frames
 // are processed bit for bit like by a pipeline that starts with that frame.
-TEST(Pipeline, DiscardsAProvisionalPlacementWhenAFrameThatCouldPlaceTheVolumeIsNotTracked)
+TEST(Pipeline, DiscardsAPlacementBeforeTheFirstSuccessfulTrackingIfTheFailedFrameCouldPlaceIt)
 {
     const SceneFixture f;
     const std::vector<Eigen::Matrix4f> poses = synthetic::trajectory(6);
@@ -706,6 +705,7 @@ TEST(Pipeline, DiscardsAProvisionalPlacementWhenAFrameThatCouldPlaceTheVolumeIsN
         // The first frame places the volume and the last is not tracked. The frames between them are
         // dropouts.
         std::vector<SensorFrame> frames;
+        double minInlierRatio = IcpSolverSettings{}.minInlierRatio;
     };
     const std::vector<Case> cases{
         {"a window of 28 x 28 pixels, then a complete frame", {windowFrame(f, poses[0], 28), f.frame(poses[1])}},
@@ -713,10 +713,15 @@ TEST(Pipeline, DiscardsAProvisionalPlacementWhenAFrameThatCouldPlaceTheVolumeIsN
         {"a window of 28 x 28 pixels, a frame without valid depths, then a complete frame",
          {windowFrame(f, poses[0], 28), emptyFrame(f), f.frame(poses[2])}},
         {"a complete frame, a frame without valid depths, then a window of 28 x 28 pixels",
-         {f.frame(poses[0]), emptyFrame(f), windowFrame(f, poses[2], 28)}}};
+         {f.frame(poses[0]), emptyFrame(f), windowFrame(f, poses[2], 28)}},
+        {"even with a ratio of zero the placement needs a successful tracking",
+         {windowFrame(f, poses[0], 28), f.frame(poses[1])},
+         0.}};
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
-        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        Settings settings = f.settings;
+        settings.icp.solver.minInlierRatio = c.minInlierRatio;
+        Pipeline pipeline = makePipeline(f.intrinsics, settings);
         const FrameResult placed = pipeline.processFrame(c.frames.front().view());
         ASSERT_TRUE(placed.fused);
         EXPECT_EQ(pipeline.placement(), VolumePlacement::Provisional);
@@ -733,7 +738,7 @@ TEST(Pipeline, DiscardsAProvisionalPlacementWhenAFrameThatCouldPlaceTheVolumeIsN
         EXPECT_EQ(pipeline.placement(), VolumePlacement::None);
         EXPECT_TRUE(isEmpty(pipeline.volume()));
 
-        Pipeline reference = makePipeline(f.intrinsics, f.settings);
+        Pipeline reference = makePipeline(f.intrinsics, settings);
         for (std::size_t i = c.frames.size(); i < poses.size(); ++i) {
             const SensorFrame frame = f.frame(poses[i]);
             const FrameResult result = pipeline.processFrame(frame.view());
@@ -750,11 +755,139 @@ TEST(Pipeline, DiscardsAProvisionalPlacementWhenAFrameThatCouldPlaceTheVolumeIsN
     }
 }
 
+// Two frames with a window of 4% of the pixels are tracked against each other: at 320 x 240 pixels they
+// have enough correspondences on level 2 as well. The model that they give covers too little of a
+// complete frame for its inlier ratio, so the placement stays provisional, and the first complete frame
+// discards it. From the next one on, the frames are processed bit for bit like by a pipeline that starts
+// with it, which confirms the placement with the frame after it.
+TEST(Pipeline, PlacesTheVolumeAgainAfterTwoSparseFramesThatTrackEachOther)
+{
+    const SceneFixture f{.camera = synthetic::Intrinsics::tum().scaled(2)};
+    const std::vector<Eigen::Matrix4f> poses = synthetic::trajectory(6);
+    Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+    ASSERT_TRUE(pipeline.processFrame(windowFrame(f, poses[0], 56).view()).fused);
+    const FrameResult sparse = pipeline.processFrame(windowFrame(f, poses[1], 56).view());
+    ASSERT_TRUE(sparse.fused) << nameOf(sparse.status);
+    ASSERT_TRUE(sparse.icp.has_value());
+    EXPECT_EQ(pipeline.placement(), VolumePlacement::Provisional);
+
+    const FrameResult failed = pipeline.processFrame(f.frame(poses[2]).view());
+    EXPECT_FALSE(failed.fused);
+    EXPECT_EQ(failed.T_volume_camera.matrix(), Eigen::Matrix4d::Identity());
+    ASSERT_EQ(pipeline.placement(), VolumePlacement::None);
+    EXPECT_TRUE(isEmpty(pipeline.volume()));
+
+    Pipeline reference = makePipeline(f.intrinsics, f.settings);
+    for (std::size_t i = 3; i < poses.size(); ++i) {
+        SCOPED_TRACE(::testing::Message() << "frame " << i);
+        const SensorFrame frame = f.frame(poses[i]);
+        const FrameResult result = pipeline.processFrame(frame.view());
+        EXPECT_TRUE(result.fused) << nameOf(result.status);
+        EXPECT_EQ(result.icp.has_value(), i > 3);
+        EXPECT_TRUE(sameResult(result, reference.processFrame(frame.view())));
+        EXPECT_EQ(pipeline.placement(), i > 3 ? VolumePlacement::Confirmed : VolumePlacement::Provisional);
+    }
+}
+
+// Only about 5% of the image measures the object. A sideways motion brings the background into
+// the window instead, with just as many valid depths but none near the model.
+TEST(Pipeline, KeepsTheModelOfASmallObjectThroughAFailedTracking)
+{
+    const SceneFixture f{.camera = synthetic::Intrinsics::tum().scaled(2)};
+    Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+    const SensorFrame object = windowFrame(f, sideways(0.f), 64);
+    ASSERT_TRUE(pipeline.processFrame(object.view()).fused);
+    FrameResult tracked;
+    for (const float x : {0.002f, 0.004f, 0.f}) {
+        tracked = pipeline.processFrame(windowFrame(f, sideways(x), 64).view());
+        ASSERT_TRUE(tracked.fused) << nameOf(tracked.status);
+        ASSERT_TRUE(tracked.icp.has_value());
+        ASSERT_EQ(pipeline.placement(), VolumePlacement::Provisional);
+    }
+    const std::vector<std::vector<float>> before = stateOf(pipeline);
+    const FrameResult failed = pipeline.processFrame(windowFrame(f, sideways(0.7f), 64).view());
+    EXPECT_FALSE(failed.fused);
+    EXPECT_EQ(failed.T_volume_camera.matrix(), tracked.T_volume_camera.matrix());
+    ASSERT_EQ(pipeline.placement(), VolumePlacement::Provisional);
+    const std::vector<std::vector<float>> after = stateOf(pipeline);
+    for (std::size_t i = 0; i < before.size(); ++i)
+        EXPECT_TRUE(sameValues(after[i], before[i])) << "buffer " << i << " changed";
+
+    const std::vector<float>& weights = after[1];
+    const FrameResult next = pipeline.processFrame(object.view());
+    EXPECT_TRUE(next.fused) << nameOf(next.status);
+    EXPECT_TRUE(next.icp.has_value());
+    EXPECT_EQ(pipeline.placement(), VolumePlacement::Provisional);
+    EXPECT_TRUE(gpu::download<float>(testQueue(), pipeline.volume().weights()) != weights);
+}
+
+// What counts is the most inliers of a frame tracked in the placement, here of the second of three. At a
+// ratio of 1/4, a failing frame with four valid depths per inlier of that frame leaves the placement,
+// more than once, and one with one more valid depth discards it. The number does not outlive the
+// placement: the first failure in the next one discards it.
+TEST(Pipeline, ComparesTheMostInliersInThePlacementWithTheValidDepthsOfAFailingFrame)
+{
+    SceneFixture f{.camera = synthetic::Intrinsics::tum().scaled(2)};
+    f.settings.icp.solver.minInlierRatio = 0.25;
+    Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+    const SensorFrame object = windowFrame(f, sideways(0.f), 88);
+    ASSERT_TRUE(pipeline.processFrame(object.view()).fused);
+    std::vector<std::int64_t> inliers;
+    for (const int window : {56, 88, 56}) {
+        const FrameResult tracked = pipeline.processFrame(windowFrame(f, sideways(0.f), window).view());
+        ASSERT_TRUE(tracked.fused && tracked.icp.has_value()) << nameOf(tracked.status);
+        ASSERT_EQ(pipeline.placement(), VolumePlacement::Provisional);
+        inliers.push_back(tracked.icp->inliers);
+    }
+    ASSERT_GT(inliers[1], inliers[0]);
+    ASSERT_GT(inliers[1], inliers[2]);
+
+    // A wall at 3 m, beyond the reach of the ICP, in the first pixels in row-major order
+    const int depths = 4 * static_cast<int>(inliers[1]);
+    SensorFrame wallFrame = emptyFrame(f);
+    wallFrame.depth.reshape(1, 1).colRange(0, depths) = cv::Scalar(3.f * kDepthScale);
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_FALSE(pipeline.processFrame(wallFrame.view()).fused);
+        EXPECT_EQ(pipeline.placement(), VolumePlacement::Provisional);
+    }
+    wallFrame.depth.reshape(1, 1).col(depths) = cv::Scalar(3.f * kDepthScale);
+    EXPECT_FALSE(pipeline.processFrame(wallFrame.view()).fused);
+    ASSERT_EQ(pipeline.placement(), VolumePlacement::None);
+
+    ASSERT_TRUE(pipeline.processFrame(object.view()).fused);
+    EXPECT_FALSE(pipeline.processFrame(windowFrame(f, sideways(0.7f), 88).view()).fused);
+    EXPECT_EQ(pipeline.placement(), VolumePlacement::None);
+}
+
+// Replay the same tracking with the confirmation threshold one inlier below, at and one above
+// the count on this device. The pixel count is a power of two, so all three ratios are exact.
+TEST(Pipeline, ConfirmsThePlacementAtTheInlierRatioOfAllPixels)
+{
+    SceneFixture f{.camera = {256.f, 256.f, 127.5f, 127.5f, 256, 256}};
+    const SensorFrame frame = windowFrame(f, sideways(0.f), 96);
+    Pipeline reference = makePipeline(f.intrinsics, f.settings);
+    ASSERT_TRUE(reference.processFrame(frame.view()).fused);
+    const FrameResult measured = reference.processFrame(frame.view());
+    ASSERT_TRUE(measured.fused && measured.icp.has_value());
+    for (const int extra : {-1, 0, 1}) {
+        SCOPED_TRACE(::testing::Message() << "threshold minus inliers " << extra);
+        f.settings.icp.solver.minInlierRatio =
+            static_cast<double>(measured.icp->inliers + extra) / (f.camera.width * f.camera.height);
+        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        ASSERT_TRUE(pipeline.processFrame(frame.view()).fused);
+        ASSERT_TRUE(sameResult(pipeline.processFrame(frame.view()), measured));
+        EXPECT_EQ(pipeline.placement(), extra > 0 ? VolumePlacement::Provisional : VolumePlacement::Confirmed);
+        const FrameResult failed = pipeline.processFrame(wall(f.camera.width, f.camera.height, 0, 3.f).view());
+        EXPECT_FALSE(failed.fused);
+        EXPECT_EQ(pipeline.placement(), extra > 0 ? VolumePlacement::None : VolumePlacement::Confirmed);
+    }
+}
+
 // A frame without valid depths (a dropout) has fewer valid depths than the placement needs, so it could
 // not be tracked in any volume, and its failure says nothing about the placement: the volume and
 // the model prediction stay, the frame is not fused, and the placement stays provisional. The frames
-// after it are processed bit for bit like by a pipeline that never saw it, the first of them
-// confirms the placement.
+// after it are processed bit for bit like by a pipeline that never saw it. The first complete frame
+// after it has enough inliers to confirm the placement.
 TEST(Pipeline, KeepsAProvisionalPlacementThroughAFrameThatCannotPlaceTheVolume)
 {
     const SceneFixture f;
@@ -793,8 +926,8 @@ TEST(Pipeline, KeepsAProvisionalPlacementThroughAFrameThatCannotPlaceTheVolume)
 }
 
 // Complete frames alternate with dropouts. The dropouts leave the placement, so the second complete
-// frame is tracked against the model of the first, which confirms the placement, and every complete
-// frame is fused: no placement is discarded.
+// frame is tracked against the model of the first with enough inliers to confirm the placement.
+// Every complete frame is fused.
 TEST(Pipeline, TracksCompleteFramesThatAlternateWithDropouts)
 {
     const SceneFixture f;
@@ -818,7 +951,7 @@ TEST(Pipeline, TracksCompleteFramesThatAlternateWithDropouts)
     }
 }
 
-// The frame after the placement is tracked, which confirms the placement: a later frame whose
+// The frame after the placement has enough inliers to confirm it. A later frame whose
 // tracking fails is not fused, and the pose and the model prediction of the last fused frame stay,
 // also if the frame has enough valid depths to place the volume (a window of 28 x 28 pixels, which
 // finds too few correspondences on level 2 of the complete model).
