@@ -53,7 +53,7 @@ void printDevice(const gpu::Device& device)
 // 8 significant digits, so that comparisons of runs are not limited by the printed precision
 void printModelAgreement(const cl::CommandQueue& queue, const Pipeline& pipeline)
 {
-    const ModelAgreement agreement = modelAgreement(gpu::download<float>(queue, pipeline.measurement().depth),
+    const ModelAgreement agreement = modelAgreement(gpu::download<float>(queue, pipeline.frame().depth()),
                                                     gpu::download<float>(queue, pipeline.model().depth));
     std::ostringstream line;
     line << std::setprecision(8) << "Model agreement: coverage=" << agreement.coverage

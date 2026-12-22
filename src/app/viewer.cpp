@@ -60,7 +60,7 @@ Viewer::Viewer(const Intrinsics& intrinsics) : intrinsics_(intrinsics)
 {
 }
 
-void Viewer::show(const cl::CommandQueue& queue, const Pipeline& pipeline) const
+void Viewer::show(const cl::CommandQueue& queue, Pipeline& pipeline) const
 {
     const int w = intrinsics_.width;
     const int h = intrinsics_.height;
@@ -69,7 +69,7 @@ void Viewer::show(const cl::CommandQueue& queue, const Pipeline& pipeline) const
     show3DData(queue, pipeline.model().colors, intrinsics_, "Raycast Colors", kLeft + w, kTop);
     show3DData(queue, pipeline.model().vertices, intrinsics_, "Raycast Vertices", kLeft + 2 * w, kTop);
     showDepth(queue, pipeline.model().depth, intrinsics_, "Raycast Depth", kLeft + w, kTop + h);
-    showDepth(queue, pipeline.measurement().depth, intrinsics_, "Depth", kLeft + 2 * w, kTop + h);
+    showDepth(queue, pipeline.frame().depth(), intrinsics_, "Depth", kLeft + 2 * w, kTop + h);
     cv::waitKey(kFramePeriodMilliseconds);
 }
 

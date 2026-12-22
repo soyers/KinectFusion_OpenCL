@@ -116,18 +116,19 @@ Evaluation of RGB-D SLAM Systems" (IROS 2012). The definitions are documented in
 * Timings (`timing.<stage>.median_ms`, `timing.<stage>.p95_ms`): wall clock time per frame,
   measured after all OpenCL work of the stage has finished. `frame` covers the whole frame
   from reading the images to the model agreement, `tsdf_integration` and `raycast` the kernels,
-  `preprocessing` the upload and conversion of the frame and its vertex and normal pyramid, and
-  `model_pyramid` the pyramid of the raycast model that the frame is tracked against, which the
-  pipeline computes for the frames that it tracks. `icp` is the tracking of the frame against
-  the model pyramid, without the preprocessing and the model pyramid, which the pipeline needs
-  for the tracking only; `tracking` is the time of the tracking of a frame (see
-  [Speed](#speed)). In the baselines, which were recorded with the CPU ICP, `icp` is not only
+  `preprocessing` the upload and conversion of the frame and, for a frame that the pipeline tracks,
+  its vertex and normal pyramid, and `model_pyramid` the pyramid of the raycast model that such a
+  frame is tracked against. `icp` is the ICP between the two pyramids, without their computation;
+  `tracking` is the time of the tracking of a frame, which includes it (see [Speed](#speed)). In the
+  baselines, which were recorded with the CPU ICP, `icp` is not only
   the ICP: it also includes the conversion of the raw depth image into metres on the host and the
   conversion of the color image to gray (`cv::cvtColor`). Every statistic
   covers the frames that have the time: a frame that was not fused has no times of the fusion,
   and only the frames that the pipeline tracked have times of the ICP and of the model pyramid. With
   the ground truth poses, no frame has them and the statistics of `icp`, `model_pyramid` and
-  `tracking` are `nan`.
+  `tracking` are `nan`. The ground truth runs that this document records from 2026-12-18 to 2026-12-22
+  computed both pyramids for every frame, so their times of `frame` and `preprocessing` are not
+  comparable with later ones.
   The first 10 frames are excluded, they include the program setup; the p95 uses the nearest
   rank method. The load of the host before and after the run (`host.loadavg_start`,
   `host.loadavg_end`, the averages over 1, 5 and 15 minutes of `/proc/loadavg`) shows whether

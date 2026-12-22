@@ -215,6 +215,8 @@ TEST(Pipeline, FusesEveryFrameWithAPose)
     // The measured surface of a frame, from the depth that the pipeline fuses
     Preprocessing preprocessing = makePreprocessing(f.intrinsics);
     VertexNormalPyramid measured(testContext(), f.intrinsics);
+    cl::Buffer pipelineVertices; // that measurement() returned for the frame before, with these values:
+    std::vector<float> previousVertices;
     EXPECT_EQ(pipeline.placement(), VolumePlacement::None);
     for (const Eigen::Matrix4f& pose : synthetic::trajectory(3)) {
         const FrameResult result = pipeline.processFrame(f.frame(pose).view(), isometry(pose));
@@ -234,14 +236,23 @@ TEST(Pipeline, FusesEveryFrameWithAPose)
         EXPECT_TRUE(weights != previousWeights) << "the frame was not fused";
         previousWeights = weights;
 
+        // Nothing needs the pyramid of the frame before measurement() is called, so it is not computed: the
+        // buffer, which the pipeline uses for every frame, still has the vertices of the frame before
+        if (!previousVertices.empty()) {
+            EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), pipelineVertices), previousVertices));
+        }
+
         // The measurement is level 0 of the pyramid of the frame, not the model predicted at its pose
-        const SurfaceMaps measurement = pipeline.measurement();
-        preprocessing.computeCurrent(measurement.depth, measured);
+        const VertexNormalPyramid::Level& measurement = pipeline.measurement();
+        preprocessing.computeCurrent(pipeline.frame().depth(), measured);
         const std::vector<float> vertices = gpu::download<float>(testQueue(), measurement.vertices);
         EXPECT_TRUE(sameValues(vertices, gpu::download<float>(testQueue(), measured.level(0).vertices)));
         EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), measurement.normals),
                                gpu::download<float>(testQueue(), measured.level(0).normals)));
         EXPECT_FALSE(sameValues(vertices, gpu::download<float>(testQueue(), pipeline.model().vertices)));
+        EXPECT_FALSE(sameValues(vertices, previousVertices));
+        pipelineVertices = measurement.vertices;
+        previousVertices = vertices;
     }
 }
 
@@ -274,7 +285,7 @@ TEST(Pipeline, RejectsPosesThatAreNotRigidTransformationsWithoutChangingTheModel
                                                gpu::download<float>(testQueue(), pipeline.volume().weights()),
                                                gpu::download<float>(testQueue(), pipeline.volume().colors()),
                                                gpu::download<float>(testQueue(), pipeline.model().depth),
-                                               gpu::download<float>(testQueue(), pipeline.measurement().depth)};
+                                               gpu::download<float>(testQueue(), pipeline.frame().depth())};
     };
     const std::vector<std::vector<float>> before = state();
     for (const Eigen::Isometry3d& pose : invalidPoses) {
@@ -510,9 +521,11 @@ private:
 
 } // namespace
 
-// The pipeline computes the pyramid of the model only for the frames that it tracks. Whatever came
-// before such a frame (frames with a given pose, tracked frames, failures, a discarded placement), it
-// is tracked against the pyramid of the current model prediction, bit for bit like by the reference.
+// The pipeline computes the pyramids of the frame and of the model only for the frames that it tracks,
+// and that of another frame when its measurement is read. Whatever came before a frame (frames with a
+// given pose, tracked frames, failures, a discarded placement), and whether the measurements are read or
+// not, it is tracked with its own pyramid against that of the current model prediction, and its
+// measurement is its own, bit for bit like those of the reference.
 TEST(Pipeline, TracksWithThePyramidsOfTheFrameAndOfTheLastModelInEveryOrder)
 {
     const SceneFixture f;
@@ -542,7 +555,7 @@ TEST(Pipeline, TracksWithThePyramidsOfTheFrameAndOfTheLastModelInEveryOrder)
         {placing, discarding, notPlacing, given("given after the discarded placement", 2),
          tracked("tracked after the discarded placement and a given pose", 3)}};
     PyramidReference reference(f);
-    for (const std::vector<SequenceFrame>& sequence : sequences) {
+    const auto run = [&](const std::vector<SequenceFrame>& sequence, bool readMeasurements) {
         Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
         Eigen::Isometry3d T_volume_model = Eigen::Isometry3d::Identity(); // of the last fused frame
         for (const SequenceFrame& next : sequence) {
@@ -566,7 +579,20 @@ TEST(Pipeline, TracksWithThePyramidsOfTheFrameAndOfTheLastModelInEveryOrder)
             }
             if (result.fused)
                 T_volume_model = result.T_volume_camera;
+
+            if (readMeasurements) {
+                const VertexNormalPyramid::Level& measurement = pipeline.measurement();
+                EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), measurement.vertices),
+                                       gpu::download<float>(testQueue(), measured.level(0).vertices)));
+                EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), measurement.normals),
+                                       gpu::download<float>(testQueue(), measured.level(0).normals)));
+            }
         }
+    };
+    for (const bool readMeasurements : {false, true}) {
+        SCOPED_TRACE(readMeasurements ? "with the measurements" : "without the measurements");
+        for (const std::vector<SequenceFrame>& sequence : sequences)
+            run(sequence, readMeasurements);
     }
 }
 
@@ -956,7 +982,7 @@ TEST(Pipeline, MeasuresTheRawDepthInMetres)
             makePipeline(intrinsics, Settings{.volume = {.resolution = 32}, .depthRange = depthRange});
         (void)pipeline.processFrame(frame.view());
 
-        EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), pipeline.measurement().depth), expected))
+        EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), pipeline.frame().depth()), expected))
             << depthScale;
     }
 }

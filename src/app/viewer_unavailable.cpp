@@ -12,7 +12,7 @@ Viewer::Viewer(const Intrinsics& intrinsics) : intrinsics_(intrinsics)
 }
 
 // Not reached: no Viewer can be constructed
-void Viewer::show(const cl::CommandQueue&, const Pipeline&) const
+void Viewer::show(const cl::CommandQueue&, Pipeline&) const
 {
 }
 

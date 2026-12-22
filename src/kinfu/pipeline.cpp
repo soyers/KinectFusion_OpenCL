@@ -9,6 +9,7 @@
 
 #include "icp_solver.hpp"
 #include "kinfu/gpu/buffer.hpp"
+#include "kinfu/gpu/error.hpp"
 #include "kinfu/pose.hpp"
 
 namespace kinfu {
@@ -91,10 +92,14 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
     // transposed rotation: for any other matrix the integration and the raycast would disagree
     if (T_volume_camera_override && !isRigid(*T_volume_camera_override))
         throw std::invalid_argument("Pipeline: the pose of the frame must be a finite rigid transformation");
+    // Only the tracking needs the pyramid of the frame. For the other frames, measurement() computes it.
+    const bool track = !T_volume_camera_override && placement_ != VolumePlacement::None;
     StageTimings timings;
     stopwatch_.start();
     input_.upload(frame);
-    preprocessing_.computeCurrent(input_.depth(), current_);
+    currentComputed_ = false;
+    if (track)
+        computeCurrentPyramid();
     timings.preprocessing = stopwatch_.elapsedMilliseconds();
 
     Eigen::Isometry3d T_volume_camera;
@@ -105,7 +110,7 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
         T_volume_camera = *T_volume_camera_override;
         // The motion of the camera since the frame before is not measured
         initialGuess_ = Eigen::Isometry3d::Identity();
-    } else if (placement_ == VolumePlacement::None) {
+    } else if (!track) { // no volume is placed
         const std::optional<Eigen::Isometry3d> placed = poseCentringTheVolume();
         if (!placed)
             return {.T_volume_camera = Eigen::Isometry3d::Identity(),
@@ -168,14 +173,28 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
             .timings = timings};
 }
 
-SurfaceMaps Pipeline::measurement() const
-{
-    return {input_.depth(), current_.level(0).vertices, current_.level(0).normals, input_.colors()};
+const VertexNormalPyramid::Level& Pipeline::measurement()
+try {
+    computeCurrentPyramid();
+    // The commands of the other maps have finished when processFrame returns, so a caller can read those
+    // through any queue. The same holds here.
+    queue_.finish();
+    return current_.level(0);
+} catch (const cl::Error& error) {
+    gpu::rethrow("computing the pyramid of the frame", error);
 }
 
 SurfaceMaps Pipeline::model() const
 {
     return {raycaster_.depth(), raycaster_.vertices(), raycaster_.normals(), raycaster_.colors()};
+}
+
+void Pipeline::computeCurrentPyramid()
+{
+    if (currentComputed_)
+        return;
+    preprocessing_.computeCurrent(input_.depth(), current_);
+    currentComputed_ = true;
 }
 
 std::optional<Eigen::Isometry3d> Pipeline::poseCentringTheVolume() const
