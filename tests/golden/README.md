@@ -155,9 +155,36 @@ rotation tolerance by 4.3 to 19 times. Changes of the ICP smaller than that pass
 change of the early exit of a level from updates below `1e-6` rad and `1e-6` m to displacements below
 `1e-5` m, which moved these poses by at most `1.1e-7` m and `4.5e-5`°, as much as another device.
 
-With `POCL_WORK_GROUP_METHOD=cbs`, PoCL 6.0 crashes when it runs the ICP kernel, at the first
-tracked frame and also in the reduction tests of the kernel, with every work-group size, so that
-method could not be measured. Without the variable, PoCL gives the outputs of `loopvec` bit for bit.
+With `POCL_WORK_GROUP_METHOD=cbs`, PoCL 6.0 crashes when it runs `icp_reduce`, at the first tracked
+frame and also in the reduction tests of the kernel, with every work-group size, so that method could
+not be measured. The defect is in PoCL, not in the kernel: that method keeps a private array that is
+used after a barrier once per work-item, one copy after the other, and writes them with instructions
+that need addresses aligned to 16 bytes (`vmovaps`), which the copies of 31 floats, the size of the
+sums, do not have. A kernel of four lines with such an array crashes in the same way. Arrays of 32
+and 33 floats both work, so alignment explains the faulting instruction but not which sizes crash.
+Without the variable, PoCL gives the outputs of `loopvec` bit for bit.
+
+### The solve on the device
+
+The device solves the normal equations of the ICP itself (`icp_solve` in `src/kinfu/kernels/icp.cl`), in
+float, and hands the pose of an iteration on to the next one in float. Before, the host solved them in
+double after every iteration. `opencl/` and `opencl_tracking_failure/` were recorded again for this
+deliberate change, on the stack of the measurements above. Largest differences per frame from the
+golden outputs before the change, and of the integrated GPU from the new ones:
+
+| Run | Position | Rotation | Coverage | Mean absolute depth difference |
+|-----|----------|----------|----------|--------------------------------|
+| `opencl`, from the golden outputs before | `4.3e-7` m | `4.6e-4`° (frame 3) | 0 | `9.7e-8` m |
+| `opencl_tracking_failure`, from the golden outputs before | `1.6e-7` m | `2.9e-6`° | 0 | `3.4e-8` m |
+| integrated GPU, `opencl` | `2.9e-7` m | `4.5e-4`° (frame 3) | 0 | `5.7e-8` m |
+| integrated GPU, `opencl_tracking_failure` | `1.7e-7` m | `2.9e-6`° | 0 | `1.8e-6` m |
+
+The rotation of frame 3 stands out because level 0 ends after 3 iterations there instead of 4: the
+update of the third one lies so close to `IcpSettings::minUpdate` that the rounding decides. The rotation
+about the optical axis, which the scene constrains only weakly, differs by that last update. The
+rotation tolerance of `0.001`° is 2.2 times that difference and stays, 4 times below the smallest effect
+of the deliberate changes above; the position stays 2.3 times below its tolerance. The outputs of the
+ground truth run do not change.
 
 ## Retired: the CPU ICP outputs
 

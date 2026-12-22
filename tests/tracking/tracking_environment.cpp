@@ -1,11 +1,12 @@
 #include "tracking_environment.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <span>
 #include <stdexcept>
 
+#include "icp_program.hpp"
 #include "kinfu/gpu/buffer.hpp"
-#include "kinfu/icp.hpp"
 
 namespace kinfu::test {
 namespace {
@@ -41,6 +42,30 @@ HostMaps download(const cl::CommandQueue& queue, const VertexNormalPyramid::Leve
     gpu::download(queue, level.vertices, std::span<float>(maps.vertices));
     gpu::download(queue, level.normals, std::span<float>(maps.normals));
     return maps;
+}
+
+IcpState iterateOnce(Icp& icp, const VertexNormalPyramid& current, const VertexNormalPyramid& model, int level,
+                     const Eigen::Isometry3d& T_prev_camera)
+{
+    detail::IcpCommands::enqueueStart(icp, T_prev_camera);
+    detail::IcpCommands::enqueueIterations(icp, current, model, level, 1);
+    return detail::IcpCommands::readState(icp);
+}
+
+IcpSums sumsOf(const IcpState& state)
+{
+    IcpSums sums{};
+    std::ranges::copy(state.sums, sums.begin());
+    return sums;
+}
+
+Eigen::Isometry3d poseOf(const IcpState& state)
+{
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    for (Eigen::Index row = 0; row < 3; ++row)
+        for (Eigen::Index column = 0; column < 4; ++column)
+            pose(row, column) = state.pose[4 * row + column];
+    return pose;
 }
 
 } // namespace kinfu::test

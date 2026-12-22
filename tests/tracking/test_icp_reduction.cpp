@@ -1,5 +1,5 @@
-// The ICP reduction kernel against the CPU reference and the documented layout, at every work-group
-// size the reduction supports.
+// The sums of an iteration of the ICP (icp_reduce and the first part of icp_solve) against the CPU
+// reference and the documented layout, at every work-group size the kernels support.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -214,13 +214,15 @@ int largestWorkGroupSizeWithinTheDeviceLimits(const cl::Device& device)
     return 0;
 }
 
+// The number of work-items that the two kernels with work-groups of ICP_WG support
 std::size_t kernelLimit(const cl::Program& program, const cl::Device& device)
 {
-    return cl::Kernel(program, "icp_reduce").getWorkGroupInfo<CL_KERNEL_WORK_GROUP_SIZE>(device);
+    return std::min(cl::Kernel(program, "icp_reduce").getWorkGroupInfo<CL_KERNEL_WORK_GROUP_SIZE>(device),
+                    cl::Kernel(program, "icp_solve").getWorkGroupInfo<CL_KERNEL_WORK_GROUP_SIZE>(device));
 }
 
 // Icp::buildProgram starts at the largest size within the device's limits and goes below it only
-// while the compiled kernel supports fewer work-items (test_icp_work_group_size.cpp checks the
+// while a compiled kernel supports fewer work-items (test_icp_work_group_size.cpp checks the
 // halving with a fake device). With a smaller maxWorkGroupSize, it builds the largest power of two
 // up to that.
 TEST(IcpProgram, HasTheLargestWorkGroupSizeWithinTheLimits)
@@ -273,7 +275,7 @@ protected:
         VertexNormalPyramid model(env.context, camera);
         upload(env.queue, current.level(level), c.current);
         upload(env.queue, model.level(level), c.model);
-        const IcpSums device = detail::IcpReduction::run(icp, current, model, level, pose);
+        const IcpSums device = sumsOf(iterateOnce(icp, current, model, level, pose));
         const IcpSums expected =
             reference::icpSums(c.current, c.model, levelIntrinsics, pose, settings.maxDistance, settings.maxAngleDeg);
 
@@ -353,7 +355,7 @@ TEST_P(IcpReductionTest, SinglePixelFollowsTheLayout)
     upload(env.queue, current.level(0), currentMaps);
     upload(env.queue, model.level(0), modelMaps);
 
-    const IcpSums sums = detail::IcpReduction::run(icp, current, model, 0, Eigen::Isometry3d::Identity());
+    const IcpSums sums = sumsOf(iterateOnce(icp, current, model, 0, Eigen::Isometry3d::Identity()));
 
     const Eigen::Vector3d vd = v.cast<double>();
     const Eigen::Vector3d nmd = nm.cast<double>();
@@ -382,10 +384,10 @@ TEST_P(IcpReductionTest, IsBitwiseDeterministic)
     const AssociationCase c = makeAssociationCase(intrinsics, poses[0], 7);
     upload(env.queue, current.level(0), c.current);
     upload(env.queue, model.level(0), c.model);
-    const IcpSums first = detail::IcpReduction::run(icp, current, model, 0, poses[0]);
+    const IcpState first = iterateOnce(icp, current, model, 0, poses[0]);
     for (int run = 0; run < 5; ++run) {
-        const IcpSums again = detail::IcpReduction::run(icp, current, model, 0, poses[0]);
-        EXPECT_EQ(std::memcmp(first.data(), again.data(), sizeof(first)), 0) << "run " << run;
+        const IcpState again = iterateOnce(icp, current, model, 0, poses[0]);
+        EXPECT_EQ(std::memcmp(&first, &again, sizeof(first)), 0) << "run " << run;
     }
 }
 
@@ -440,7 +442,8 @@ TEST(Icp, ChecksItsArguments)
     };
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double infinity = std::numeric_limits<double>::infinity();
-    for (const double value : {-0.1, 1., nan})
+    // The third one is 1 in float
+    for (const double value : {-0.1, 1., 1. - 1e-9, nan})
         expectRejected("degeneracyThreshold", [&](IcpSolverSettings& s) { s.degeneracyThreshold = value; });
     expectRejected("minInliers", [](IcpSolverSettings& s) { s.minInliers = 0; });
     for (const double value : {-0.1, 1.1, nan}) {
@@ -468,14 +471,8 @@ TEST(Icp, ChecksItsArguments)
     Icp icp = makeIcp(env.icp, intrinsics, {});
     const VertexNormalPyramid fitting(env.context, intrinsics);
     const VertexNormalPyramid narrower(env.context, Intrinsics{160.f, 120.f, 99.5f, 74.5f, 196, 150});
-    EXPECT_THROW(static_cast<void>(detail::IcpReduction::run(icp, fitting, narrower, 0, Eigen::Isometry3d::Identity())),
-                 std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(icp.track(fitting, narrower, Eigen::Isometry3d::Identity())), std::invalid_argument);
     EXPECT_THROW(static_cast<void>(icp.track(narrower, fitting, Eigen::Isometry3d::Identity())), std::invalid_argument);
-    for (const int level : {-1, kPyramidLevels})
-        EXPECT_THROW(
-            static_cast<void>(detail::IcpReduction::run(icp, fitting, fitting, level, Eigen::Isometry3d::Identity())),
-            std::invalid_argument)
-            << level;
 }
 
 } // namespace

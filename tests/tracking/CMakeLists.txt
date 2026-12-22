@@ -27,8 +27,8 @@ target_link_libraries(kinfu_tracking_host_tests PRIVATE kinfu_tracking_test_supp
 gtest_discover_tests(kinfu_tracking_host_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
 
-# The ICP reduction on the OpenCL device of the other kernel tests
-add_executable(kinfu_tracking_tests test_icp_reduction.cpp)
+# The kernels of the ICP on the OpenCL device of the other kernel tests
+add_executable(kinfu_tracking_tests test_icp_reduction.cpp test_icp_solve.cpp)
 target_link_libraries(kinfu_tracking_tests PRIVATE kinfu_tracking_test_support GTest::gtest_main)
 gtest_discover_tests(kinfu_tracking_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${mediumTimeout} LABELS opencl)

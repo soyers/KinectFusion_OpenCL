@@ -9,7 +9,6 @@
 #include <gtest/gtest.h>
 
 #include "icp_solver.hpp"
-#include "normal_sampler.hpp"
 #include "point_scenes.hpp"
 #include "se3.hpp"
 
@@ -127,14 +126,7 @@ TEST(IcpSolver, UpdatesOnlyWellConstrainedEigenDirections)
 // ones are corrected.
 TEST(IcpSolver, FreezesTheInPlaneDegreesOfFreedomOfANoisyPlane)
 {
-    PointScene plane = planePoints(1.5, 0.9, 0.7, 60, 45);
-    synthetic::NormalSampler noise(7);
-    const double sigma = radians(0.5);
-    for (SurfacePoint& p : plane) {
-        // Two statements: the evaluation order of constructor arguments differs between compilers.
-        const double x = sigma * noise();
-        p.normal = Eigen::Vector3d(x, sigma * noise(), 1.).normalized();
-    }
+    const PointScene plane = noisyPlane();
 
     // In-plane: 3 cm, -2 cm, 2 deg about z. Observable: 2 cm along z, tilts of 1 deg.
     Eigen::Isometry3d truth = Eigen::Isometry3d::Identity();

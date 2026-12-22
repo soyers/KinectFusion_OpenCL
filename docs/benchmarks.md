@@ -80,8 +80,8 @@ tracking by the ICP of the pipeline as the executable prints it (`ICP: ...`): `s
 pyramid levels 0 (full resolution) to 2, and of the last reduction the `inliers`, the
 `valid_points` (the current points with a vertex and a normal; on level 0 at least 10% of them
 must be inliers), the point-to-plane `rmse_m` of the inliers, the `min_eigenvalue_ratio` and the
-`constrained_directions` of the normal equations and whether level 0 `converged` before its last
-iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns and
+`constrained_directions` of the normal equations and whether the last update on level 0 was small
+enough to end it, `converged` (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns and
 the times of the tracking (`icp_ms`, `model_pyramid_ms`, `tracking_ms`) are empty for the frames
 that the pipeline did not track: with the tracker `gt`, and the frames that place the volume or
 have too few valid depths to place it. A frame that was not fused has no times of the fusion

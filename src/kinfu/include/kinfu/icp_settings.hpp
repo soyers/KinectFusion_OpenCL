@@ -11,8 +11,8 @@ namespace kinfu {
 // Number of pyramid levels used for tracking; level 0 has the full image resolution.
 inline constexpr int kPyramidLevels = 3;
 
-// The rules of the host side of the ICP: the solution of the normal equations of an iteration and the
-// status of a result. Icp rejects values outside the ranges in brackets, and NaN.
+// The rules of the ICP for the solution of the normal equations of an iteration and for the status of a
+// result. Icp rejects values outside the ranges in brackets, and NaN.
 struct IcpSolverSettings {
     // Eigen-directions of the scaled system with eigenvalue <= degeneracyThreshold * lambda_max
     // are not updated. A plane z = L whose model normals scatter by sigma [rad] per axis,
