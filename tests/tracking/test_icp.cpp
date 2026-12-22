@@ -13,6 +13,8 @@
 
 #include <gtest/gtest.h>
 
+#include "icp_program.hpp"
+#include "icp_solver.hpp"
 #include "kinfu/icp.hpp"
 #include "kinfu/input_frame.hpp"
 #include "kinfu/preprocessing.hpp"
@@ -156,7 +158,8 @@ TEST_F(IcpTest, TruthIsAFixedPointOnEveryLevel)
         observe(scene, m.T_prev_camera, std::nullopt);
         for (int l = kPyramidLevels - 1; l >= 0; --l) {
             const Intrinsics level = intrinsics.level(l);
-            const IcpSystem system = IcpSystem::fromSums(icp.reduce(current, model, l, m.T_prev_camera));
+            const IcpSystem system =
+                IcpSystem::fromSums(detail::IcpReduction::run(icp, current, model, l, m.T_prev_camera));
             const IcpStep step = solver.solve(system, std::int64_t{level.width} * level.height);
             ASSERT_EQ(step.status, TrackingStatus::Ok) << m.name << ", level " << l;
             const double translation = step.x.tail<3>().norm();

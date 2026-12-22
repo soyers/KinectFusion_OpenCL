@@ -11,8 +11,8 @@ namespace kinfu {
 // Number of pyramid levels used for tracking; level 0 has the full image resolution.
 inline constexpr int kPyramidLevels = 3;
 
-// The solver and status rules of the ICP, see IcpSolver. Icp rejects values outside the ranges in
-// brackets, and NaN.
+// The rules of the host side of the ICP: the solution of the normal equations of an iteration and the
+// status of a result. Icp rejects values outside the ranges in brackets, and NaN.
 struct IcpSolverSettings {
     // Eigen-directions of the scaled system with eigenvalue <= degeneracyThreshold * lambda_max
     // are not updated. A plane z = L whose model normals scatter by sigma [rad] per axis,
@@ -40,10 +40,10 @@ struct IcpSettings {
     float maxDistance = 0.10f; // correspondences farther apart are rejected [m]
     float maxAngleDeg = 20.f;  // correspondences whose normals differ more are rejected
     // A level ends early once an update moves the scene by less than minUpdate, that is once the
-    // displacement |S x| of the update at the mean inlier depth (see IcpSolver) is smaller. On
-    // real sequences the updates do not vanish, because the correspondences change between
-    // iterations; below 1e-5 m, further iterations no longer change the tracked trajectory
-    // measurably (fr1/xyz and fr1/desk).
+    // displacement |S x| of the update x = (omega, tau) at the mean inlier depth L is smaller, with
+    // S = diag(L, L, L, 1, 1, 1). On real sequences the updates do not vanish, because the
+    // correspondences change between iterations; below 1e-5 m, further iterations no longer change
+    // the tracked trajectory measurably (fr1/xyz and fr1/desk).
     double minUpdate = 1e-5; // [m], non-negative and finite
     IcpSolverSettings solver{};
 };

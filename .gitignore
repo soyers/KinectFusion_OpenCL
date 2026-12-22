@@ -11,5 +11,3 @@ slices/
 data/rgbd_dataset_*/
 data/*.tgz
 data/*.tgz.part
-libs/opencv/
-libs/sources/

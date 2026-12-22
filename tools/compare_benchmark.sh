@@ -134,7 +134,10 @@ pose_count() {
 }
 
 # Checks the outputs of a run: frames.csv has one line per frame in order, trajectory.txt one
-# pose per frame, and the run used the mode of the rule set
+# pose per frame, and the run used the mode of the rule set. A run in which a frame has no pose, as a
+# frame before the placement of the volume or in a discarded placement has none (see the README), is
+# an input error: poses() below pairs the lines of frames.csv with those of trajectory.txt by their
+# index, which is only right if every frame has a pose, so such a run cannot be compared.
 check_run() {
     for file in summary.txt frames.csv trajectory.txt; do
         [ -f "$1/$file" ] || input_error "$1/$file not found"

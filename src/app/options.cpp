@@ -14,7 +14,7 @@
 namespace kinfu::app {
 namespace {
 
-constexpr std::array kTrackers{Tracker::GroundTruth, Tracker::CpuIcp, Tracker::OpenclIcp};
+constexpr std::array kTrackers{Tracker::GroundTruth, Tracker::OpenclIcp};
 
 // The name of a tracker on the command line
 std::string nameOf(Tracker tracker)
@@ -22,8 +22,6 @@ std::string nameOf(Tracker tracker)
     switch (tracker) {
     case Tracker::GroundTruth:
         return "gt";
-    case Tracker::CpuIcp:
-        return "cpu";
     case Tracker::OpenclIcp:
         return "opencl";
     }
@@ -102,18 +100,11 @@ std::variant<Options, HelpRequest> parseCommandLine(int argc, const char* const 
     app.add_option("--depth-scale", camera.depthScale, "Units of the depth images per metre")->capture_default_str();
 
     std::string tracker = nameOf(options.tracker);
-    CLI::Option* trackerOption =
-        app.add_option("--tracker", tracker,
-                       "Source of the camera poses: opencl tracks the camera with the ICP of the pipeline on the "
-                       "OpenCL device, cpu with the ICP of OpenCV, gt uses the ground truth poses of the sequence")
-            ->check(CLI::IsMember({nameOf(Tracker::GroundTruth), nameOf(Tracker::CpuIcp), nameOf(Tracker::OpenclIcp)}))
-            ->capture_default_str();
-    // The name of the option before --tracker, which the scripts use
-    const auto useIcp = [&tracker](const bool& enabled) {
-        tracker = nameOf(enabled ? Tracker::CpuIcp : Tracker::GroundTruth);
-    };
-    app.add_option_function<bool>("--use-icp", useIcp, "1 is --tracker cpu, 0 is --tracker gt")
-        ->excludes(trackerOption);
+    app.add_option("--tracker", tracker,
+                   "Source of the camera poses: opencl tracks the camera with the ICP of the pipeline on the "
+                   "OpenCL device, gt uses the ground truth poses of the sequence")
+        ->check(CLI::IsMember({nameOf(Tracker::GroundTruth), nameOf(Tracker::OpenclIcp)}))
+        ->capture_default_str();
 
     app.add_option("--volume-res", settings.volume.resolution,
                    "Resolution of the voxel grid (1.." + std::to_string(TsdfVolume::kMaxResolution) + ")")

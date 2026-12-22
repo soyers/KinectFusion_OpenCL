@@ -1,6 +1,6 @@
 # Golden outputs of the end-to-end tests
 
-The end-to-end tests `e2e.groundtruth`, `e2e.icp`, `e2e.opencl` and `e2e.opencl_tracking_failure`
+The end-to-end tests `e2e.groundtruth`, `e2e.opencl` and `e2e.opencl_tracking_failure`
 (see `tests/CMakeLists.txt`) run the executable on the generated synthetic sequence
 (`make_synthetic_tum`, 6 frames; the last test on the sequence whose frame 3 cannot be tracked)
 with a 3 m volume of 192 voxels per side. Besides their absolute checks, they compare their
@@ -29,8 +29,10 @@ artifact `test-results-<job>`, together with the outputs of the end-to-end runs
 
 The number of frames, the timestamps and the frames whose tracking failed
 (`Model agreement: skipped (tracking failed)`) must match exactly. The test
-`golden.detects_differences` checks that `compare_golden` fails for differences in the trajectory
-and in the model agreement, using the golden outputs of the two runs.
+`golden.detects_differences` checks that `compare_golden` fails for a difference in each of the four
+quantities, in the trajectory and in the model agreement, and accepts half of each tolerance. It
+writes the golden outputs and the outputs under test itself (two frames, its own tolerances), so
+that neither the golden outputs of the runs above nor their tolerances can break it.
 
 ## What the golden outputs guard
 
@@ -53,27 +55,16 @@ The tolerances were derived from runs on this stack:
 * Repeated runs, runs with `POCL_WORK_GROUP_METHOD=cbs` and `POCL_WORK_GROUP_METHOD=loopvec` and a
   run with `POCL_CPU_MAX_CU_NUM=1` all reproduced the golden outputs bit for bit. On this stack
   any tolerance above zero passes.
-* Halving the raycast step, a small deliberate change of the behaviour, changes the ICP poses by
-  up to `4.8e-5` m and `0.032` degrees, the coverage by up to `4.2e-5` and the mean absolute depth
-  difference by up to `1.06e-4` m (`4.2e-5` and `1.04e-4` m in the ground truth run).
+* Halving the raycast step, a small deliberate change of the behaviour, changes the coverage by
+  up to `4.2e-5` and the mean absolute depth difference by up to `1.04e-4` m in the ground truth
+  run, and changed the poses of the CPU ICP run, which existed then (see
+  [Retired](#retired-the-cpu-icp-outputs)), by up to `4.8e-5` m and `0.032` degrees.
 
 Every tolerance was set 4.2 to 6.4 times below that effect, so that such a change is detected:
 `position_m` `1e-5`, `rotation_deg` `0.005`, `coverage` `1e-5` and `depth_difference_m` `2e-5`.
 Other OpenCL implementations, library versions or compilers round differently; their
 differences are measured when the toolchain changes, and the tolerances may then be raised with
-the measured differences as justification. Since the move to Ubuntu 26.04 (see below), the ICP
-run allows `0.01` degrees and a mean absolute depth difference of `4e-5` m, 3.2 and 2.6 times
-below the effect of halving the raycast step.
-
-The poses of the ICP run are most sensitive in the rotation about the optical axis. The scene,
-two spheres in front of a fronto-parallel plane, constrains that rotation only weakly: the plane
-does not change under it, the large sphere, which lies close to the optical axis, hardly, and
-only the small sphere beside it constrains it. The ICP poses deviate from the ground truth by up
-to 0.14 degrees about the optical axis but by at most 0.003 degrees about the other axes, and
-halving the raycast step changes the rotation about the optical axis by up to 0.032 degrees and
-about the other axes by at most 0.0005 degrees. Rounding differences, for example of another
-toolchain, are amplified in this rotation as well, so a difference in `rotation_deg` is first of
-all one about the optical axis.
+the measured differences as justification.
 
 ### Ubuntu 24.04 to 26.04
 
@@ -84,32 +75,16 @@ with 2 PoCL threads:
 | Run | Position | Rotation | Coverage | Mean absolute depth difference |
 |-----|----------|----------|----------|--------------------------------|
 | ground truth | `1.9e-7` m | `5.1e-6`° | 0 | `3.7e-8` m |
-| ICP | `1.7e-6` m | `0.0054`° (frame 4) | 0 | `2.0e-5` m (frame 4) |
-| ICP, Eigen not vectorized | `2.6e-6` m | `0.0057`° (frame 4) | 0 | `1.5e-5` m (frame 4) |
 
 Clang 21 (Release) and GCC 15 with AddressSanitizer and UndefinedBehaviorSanitizer (Debug) give the
 same outputs as GCC 15 (Release), and so do repeated runs, runs with `POCL_WORK_GROUP_METHOD=cbs`
 and `POCL_WORK_GROUP_METHOD=loopvec` and a run with `POCL_CPU_MAX_CU_NUM=1`.
 
-* The ground truth run differs only through the vectorization of Eigen: built with it on Ubuntu
-  24.04, it gives the same outputs as on 26.04, and built without it on 26.04, it reproduces the
-  golden outputs bit for bit. The OpenCL kernels compute the same model with PoCL 6.0 as with 5.0.
-* The differences of the ICP run arise in the tracking on the host, the CPU ICP of OpenCV and the
-  code around it. The vectorization of Eigen is only a small part of them: it changes the ICP run
-  by at most `4.5e-7` m, `3.2e-4`° and `1.9e-6` m of mean absolute depth difference on Ubuntu
-  24.04 and by `1.2e-6` m, `3.6e-4`° and `4.7e-6` m on 26.04, and without it the differences from
-  the golden outputs are as large.
-* The rotation of the ICP run, about the optical axis, and its mean absolute depth difference in
-  frame 4 (`0.0024015725` m on Ubuntu 24.04, `0.0023815136` m on 26.04) exceeded the tolerances
-  `0.005`° and `2e-5` m. These two tolerances of the ICP run were raised to `0.01`° and `4e-5` m,
-  1.9 and 2.0 times the measured differences. The measured differences of the other quantities
-  are at least 6 times below their tolerances, which stay.
-
-The margin of the ICP rotation is not large. `e2e.icp_tracking_failure`, which has no golden
-outputs, moved by up to `9.1e-6` m and `0.0147`° between the two stacks (frame 5, two frames after
-the frame whose tracking fails), more than the rotation tolerance of the ICP run, its coverage by
-`3.3e-6` and its mean absolute depth difference by `6.5e-6` m. Only the CPU above was measured, not
-those of the CI runners.
+The ground truth run differs only through the vectorization of Eigen: built with it on Ubuntu
+24.04, it gives the same outputs as on 26.04, and built without it on 26.04, it reproduces the
+golden outputs bit for bit. The OpenCL kernels compute the same model with PoCL 6.0 as with 5.0.
+The CPU ICP run, which the table of the [retired outputs](#retired-the-cpu-icp-outputs) lists as
+well, differed more.
 
 The generated sequence (see [The input](#the-input)) differs from the reference values in one
 pose value, the x coordinate of the camera in frame 1, by `1e-7` (`0.7816841` instead of
@@ -127,14 +102,10 @@ change (those of the move to Ubuntu 26.04 above), on the same CPU with PoCL 6.0:
 |-----|----------|----------|----------|--------------------------------|
 | ground truth, from the golden outputs | `2.1e-7` m | `4.0e-6`° | 0 | `1.9e-6` m (frame 3) |
 | ground truth, from the outputs before | `1.2e-7` m | `2.2e-6`° | 0 | `1.9e-6` m (frame 3) |
-| ICP, from the golden outputs | `2.7e-6` m | `0.0041`° (frame 3) | `3.3e-6` | `2.3e-5` m (frame 4) |
-| ICP, from the outputs before | `1.6e-6` m | `0.0019`° (frame 4) | `3.3e-6` | `2.8e-6` m |
-| ICP with an untrackable frame, from the outputs before | `1.0e-6` m | `0.0010`° | 0 | `1.9e-6` m |
 
-All differences are within the tolerances, which stay. The change of the ICP run is 17 times
-smaller in the rotation and 37 times smaller in the mean absolute depth difference than the effect
-of halving the raycast step. In ground truth mode the trajectory is now the ground truth up to the
-rounding of double (ATE `4.1e-13` m instead of `6e-8` m), which `e2e.groundtruth` checks.
+All differences are within the tolerances, which stay. In ground truth mode the trajectory is now
+the ground truth up to the rounding of double (ATE `4.1e-13` m instead of `6e-8` m), which
+`e2e.groundtruth` checks.
 
 ### Placement of the volume from the depth
 
@@ -148,26 +119,17 @@ the poses in double above), on the same CPU with PoCL 6.0:
 |-----|----------|----------|----------|--------------------------------|
 | ground truth, from the golden outputs | `1.9e-7` m | `3.4e-6`° | 0 | `1.9e-6` m (frame 3) |
 | ground truth, from the outputs before | `2.4e-8` m | 0 | 0 | `2.3e-9` m |
-| ICP, from the golden outputs | `2.5e-6` m | `0.0060`° (frame 4) | 0 | `1.5e-5` m (frame 4) |
-| ICP, from the outputs before | `1.6e-6` m | `0.0025`° (frame 4) | `3.3e-6` | `7.5e-6` m (frame 4) |
-| ICP with an untrackable frame, from the outputs before | `1.3e-6` m | `0.00062`° | 0 | `1.8e-6` m |
 
-All differences are within the tolerances, which stay. The CPU ICP amplifies the shift of the
-volume by `2.4e-8` m to differences of up to `1.6e-6` m and `0.0025`°, as it amplifies other
-rounding differences; the rotation of the ICP run now uses 60% of its tolerance of `0.01`°.
-
-On the integrated GPU of the same machine (AMD Radeon Graphics, Mesa rusticl), the differences
-from the outputs before are of the same order: `2.4e-8` m in the position and `2.0e-6` m in the
-mean absolute depth difference (frame 3) in the ground truth run, up to `3.9e-6` m, `0.008`° and
-`1.9e-5` m in the ICP runs. From the golden outputs, the rotation of the ICP run grows there from
-`0.0070`° to `0.0097`° (frame 4), 97% of its tolerance. The tolerances belong to the stack above,
-which CI runs; on this GPU the ICP run still passes, with little margin.
+All differences are within the tolerances, which stay. On the integrated GPU of the same machine
+(AMD Radeon Graphics, Mesa rusticl), the differences of the ground truth run from the outputs
+before are of the same order: `2.4e-8` m in the position and `2.0e-6` m in the mean absolute depth
+difference (frame 3).
 
 ### The OpenCL ICP
 
 The tracking of the pipeline (`--tracker opencl`) got golden outputs when it became the default
-tracker, so that the pull request that removes the CPU ICP and its golden outputs is guarded by
-golden outputs that it does not change. `opencl/` and `opencl_tracking_failure/` were recorded with
+tracker, so that the pull request that removed the CPU ICP and its golden outputs was guarded by
+golden outputs that it did not change. `opencl/` and `opencl_tracking_failure/` were recorded with
 PoCL 6.0 on the CPU of the measurements above (2 threads), GCC 15, release preset. Their poses and
 model agreement are compared like those of the other runs; the frame whose tracking fails in
 `opencl_tracking_failure` must fail exactly. Largest differences per frame from the golden
@@ -196,6 +158,78 @@ change of the early exit of a level from updates below `1e-6` rad and `1e-6` m t
 With `POCL_WORK_GROUP_METHOD=cbs`, PoCL 6.0 crashes when it runs the ICP kernel, at the first
 tracked frame and also in the reduction tests of the kernel, with every work-group size, so that
 method could not be measured. Without the variable, PoCL gives the outputs of `loopvec` bit for bit.
+
+## Retired: the CPU ICP outputs
+
+`icp/` held the golden outputs of `e2e.icp`, the run with the ICP of OpenCV (`--tracker cpu`),
+with the tolerances `position_m` `1e-5`, `rotation_deg` `0.01`, `coverage` `1e-5` and
+`depth_difference_m` `4e-5`. They were deleted together with the CPU ICP and its end-to-end tests;
+`opencl/` and `opencl_tracking_failure/` guard the tracking of the program since then. The
+margin of the rotation tolerance was thin on the integrated GPU (97% of it, see below), which the
+removal resolves instead of widening the tolerance. The measurements below describe a program that
+no longer exists; they are kept because the tolerances of the ground truth run and of the OpenCL
+ICP were derived beside them.
+
+The poses of the ICP run were most sensitive in the rotation about the optical axis. The scene,
+two spheres in front of a fronto-parallel plane, constrains that rotation only weakly: the plane
+does not change under it, the large sphere, which lies close to the optical axis, hardly, and
+only the small sphere beside it constrains it. The ICP poses deviated from the ground truth by up
+to 0.14 degrees about the optical axis but by at most 0.003 degrees about the other axes, and
+halving the raycast step changed the rotation about the optical axis by up to 0.032 degrees and
+about the other axes by at most 0.0005 degrees. Rounding differences, for example of another
+toolchain, were amplified in this rotation as well. Since the move to Ubuntu 26.04, the ICP run
+allowed `0.01` degrees and a mean absolute depth difference of `4e-5` m, 3.2 and 2.6 times below
+the effect of halving the raycast step.
+
+Largest differences per frame from the golden outputs on Ubuntu 26.04, on the CPU of the
+measurements above (AMD Ryzen 5 7430U, 2 PoCL threads):
+
+| Run | Position | Rotation | Coverage | Mean absolute depth difference |
+|-----|----------|----------|----------|--------------------------------|
+| ICP | `1.7e-6` m | `0.0054`° (frame 4) | 0 | `2.0e-5` m (frame 4) |
+| ICP, Eigen not vectorized | `2.6e-6` m | `0.0057`° (frame 4) | 0 | `1.5e-5` m (frame 4) |
+
+* The differences of the ICP run arose in the tracking on the host, the CPU ICP of OpenCV and the
+  code around it. The vectorization of Eigen was only a small part of them: it changed the ICP run
+  by at most `4.5e-7` m, `3.2e-4`° and `1.9e-6` m of mean absolute depth difference on Ubuntu
+  24.04 and by `1.2e-6` m, `3.6e-4`° and `4.7e-6` m on 26.04, and without it the differences from
+  the golden outputs were as large.
+* The rotation of the ICP run, about the optical axis, and its mean absolute depth difference in
+  frame 4 (`0.0024015725` m on Ubuntu 24.04, `0.0023815136` m on 26.04) exceeded the tolerances
+  `0.005`° and `2e-5` m. These two tolerances of the ICP run were raised to `0.01`° and `4e-5` m,
+  1.9 and 2.0 times the measured differences. The measured differences of the other quantities
+  were at least 6 times below their tolerances, which stayed.
+
+The margin of the ICP rotation was not large. `e2e.icp_tracking_failure`, which had no golden
+outputs, moved by up to `9.1e-6` m and `0.0147`° between the two stacks (frame 5, two frames after
+the frame whose tracking fails), more than the rotation tolerance of the ICP run, its coverage by
+`3.3e-6` and its mean absolute depth difference by `6.5e-6` m. Only the CPU above was measured, not
+those of the CI runners.
+
+The change to poses in double precision (see above) and the placement of the volume from the
+depth (see above) moved the ICP run by these largest differences per frame, from the golden
+outputs and from the outputs before the change:
+
+| Run | Position | Rotation | Coverage | Mean absolute depth difference |
+|-----|----------|----------|----------|--------------------------------|
+| poses in double, from the golden outputs | `2.7e-6` m | `0.0041`° (frame 3) | `3.3e-6` | `2.3e-5` m (frame 4) |
+| poses in double, from the outputs before | `1.6e-6` m | `0.0019`° (frame 4) | `3.3e-6` | `2.8e-6` m |
+| poses in double, untrackable frame, from the outputs before | `1.0e-6` m | `0.0010`° | 0 | `1.9e-6` m |
+| placement from the depth, from the golden outputs | `2.5e-6` m | `0.0060`° (frame 4) | 0 | `1.5e-5` m (frame 4) |
+| placement from the depth, from the outputs before | `1.6e-6` m | `0.0025`° (frame 4) | `3.3e-6` | `7.5e-6` m (frame 4) |
+| placement from the depth, untrackable frame, from the outputs before | `1.3e-6` m | `0.00062`° | 0 | `1.8e-6` m |
+
+The change of the ICP run by the poses in double was 17 times smaller in the rotation and 37
+times smaller in the mean absolute depth difference than the effect of halving the raycast step.
+The CPU ICP amplified the shift of the volume by `2.4e-8` m to differences of up to `1.6e-6` m
+and `0.0025`°, as it amplified other rounding differences; the rotation of the ICP run then used
+60% of its tolerance of `0.01`°.
+
+On the integrated GPU of the same machine (AMD Radeon Graphics, Mesa rusticl), the differences of
+the ICP runs from the outputs before the placement from the depth were up to `3.9e-6` m,
+`0.008`° and `1.9e-5` m. From the golden outputs, the rotation of the ICP run grew there from
+`0.0070`° to `0.0097`° (frame 4), 97% of its tolerance. The tolerances belonged to the stack
+above, which CI runs; on this GPU the ICP run still passed, with little margin.
 
 ## The input
 
@@ -239,8 +273,8 @@ build/release/tests/check_synthetic_tum --write build/release/tests/synthetic_tu
 Run the tests and copy their outputs from the build directory:
 
 ```sh
-ctest --preset release -R 'e2e\.(groundtruth|icp|opencl|opencl_tracking_failure)$'
-for name in groundtruth icp opencl opencl_tracking_failure; do
+ctest --preset release -R 'e2e\.(groundtruth|opencl|opencl_tracking_failure)$'
+for name in groundtruth opencl opencl_tracking_failure; do
     cp build/release/tests/e2e_$name/trajectory.txt build/release/tests/e2e_$name/model_agreement.txt tests/golden/$name/
 done
 ```

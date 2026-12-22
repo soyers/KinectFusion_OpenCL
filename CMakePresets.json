@@ -64,6 +64,14 @@
         "CMAKE_DISABLE_FIND_PACKAGE_CLI11": "ON"
       },
       "warnings": { "unusedCli": false }
+    },
+    {
+      "name": "no-viewer",
+      "displayName": "Release without the windows of the program (no OpenCV highgui), warnings are errors",
+      "inherits": "release",
+      "cacheVariables": {
+        "KINFU_WITH_VIEWER": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -71,7 +79,8 @@
     { "name": "debug", "configurePreset": "debug" },
     { "name": "asan-ubsan", "configurePreset": "asan-ubsan" },
     { "name": "clang-release", "configurePreset": "clang-release" },
-    { "name": "library", "configurePreset": "library" }
+    { "name": "library", "configurePreset": "library" },
+    { "name": "no-viewer", "configurePreset": "no-viewer" }
   ],
   "testPresets": [
     {
@@ -95,6 +104,7 @@
       }
     },
     { "name": "clang-release", "inherits": "base", "configurePreset": "clang-release" },
-    { "name": "library", "inherits": "base", "configurePreset": "library" }
+    { "name": "library", "inherits": "base", "configurePreset": "library" },
+    { "name": "no-viewer", "inherits": "base", "configurePreset": "no-viewer" }
   ]
 }

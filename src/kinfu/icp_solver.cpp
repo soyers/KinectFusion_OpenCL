@@ -1,4 +1,4 @@
-#include "kinfu/icp_solver.hpp"
+#include "icp_solver.hpp"
 
 #include <algorithm>
 #include <cmath>

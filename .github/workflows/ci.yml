@@ -82,6 +82,18 @@ jobs:
       PRESET: asan-ubsan
     steps: *build-steps
 
+  # The program without its windows, which need OpenCV highgui (KINFU_WITH_VIEWER=OFF). It runs the
+  # whole suite once more, because the program is the part that differs. The runner installs all of
+  # OpenCV, so this shows that the program links and runs without highgui, not that it builds on a
+  # machine that has none.
+  gcc-no-viewer:
+    runs-on: ubuntu-26.04
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    env:
+      PRESET: no-viewer
+    steps: *build-steps
+
   format:
     # The clang-format of Ubuntu 26.04, version 21 as in ci/install-deps.sh: .clang-format is
     # written for it, and ci/check-format.sh refuses other versions, which format differently.
@@ -105,7 +117,7 @@ jobs:
     # as passed; it fails unless every job in needs succeeded, so every job above belongs there.
     name: Build and test
     if: always()
-    needs: [gcc-release, clang-release, asan-ubsan, format]
+    needs: [gcc-release, clang-release, asan-ubsan, gcc-no-viewer, format]
     runs-on: ubuntu-26.04
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')

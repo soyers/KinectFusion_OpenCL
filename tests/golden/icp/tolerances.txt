@@ -1,5 +1,0 @@
-# Largest allowed differences per frame, see ../README.md
-position_m 1e-5
-rotation_deg 0.01
-coverage 1e-5
-depth_difference_m 4e-5

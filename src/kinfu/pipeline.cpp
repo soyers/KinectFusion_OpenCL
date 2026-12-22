@@ -7,6 +7,7 @@
 #include <span>
 #include <stdexcept>
 
+#include "icp_solver.hpp"
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/pose.hpp"
 

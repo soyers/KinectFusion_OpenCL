@@ -1,4 +1,4 @@
-#include "kinfu/se3.hpp"
+#include "se3.hpp"
 
 #include "kinfu/pose.hpp"
 

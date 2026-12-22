@@ -9,22 +9,25 @@
 #include <Eigen/Geometry>
 
 #include "kinfu/icp_settings.hpp"
-#include "kinfu/icp_solver.hpp"
 #include "kinfu/intrinsics.hpp"
 #include "kinfu/tracking_status.hpp"
 #include "kinfu/vertex_normal_pyramid.hpp"
 
 namespace kinfu {
 
+namespace detail {
+struct IcpReduction;
+}
+
 struct IcpStatistics {
     std::array<int, kPyramidLevels> iterations{}; // performed per level
     // Of the last reduction, at the pose before the final update (on level 0 unless tracking failed
     // on a coarser level):
     std::int64_t inliers = 0;
-    std::int64_t validPoints = 0;   // current points with valid vertex and normal, see IcpSystem
+    std::int64_t validPoints = 0;   // current points with valid vertex and normal
     double rmse = 0.;               // point-to-plane residual of the inliers [m]
-    double minEigenvalueRatio = 0.; // see IcpStep
-    int constrainedDirections = 0;  // see IcpStep
+    double minEigenvalueRatio = 0.; // smallest to largest eigenvalue of the scaled normal equations
+    int constrainedDirections = 0;  // eigen-directions of the scaled normal equations that were updated
     bool converged = false;         // level 0 ended early by the update criterion (not required for Ok)
 };
 
@@ -38,7 +41,7 @@ struct IcpResult {
 
 // Point-to-plane ICP with projective data association, coarse to fine over the pyramid levels.
 // Every iteration evaluates the normal equations on the device (kernels/icp.cl) and solves them on
-// the host (IcpSolver). Owns its kernel and buffers, allocated once for the image size, and keeps
+// the host. Owns its kernel and buffers, allocated once for the image size, and keeps
 // no other state: a result depends on the arguments of track only. Not thread-safe.
 class Icp {
 public:
@@ -88,13 +91,10 @@ public:
     [[nodiscard]] IcpResult track(const VertexNormalPyramid& current, const VertexNormalPyramid& model,
                                   const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events = nullptr);
 
-    // Sums of the per-pixel contributions on level (0 to kPyramidLevels - 1) at the pose
-    // T_prev_camera, added up in double. Deterministic: the work distribution depends on the
-    // problem size only. Throws std::invalid_argument for another level.
-    [[nodiscard]] IcpSums reduce(const VertexNormalPyramid& current, const VertexNormalPyramid& model, int level,
-                                 const Eigen::Isometry3d& T_prev_camera, std::vector<cl::Event>* events = nullptr);
-
 private:
+    // The reduction of the normal equations (icp_program.hpp), run by track and by the tests of the kernel
+    friend struct detail::IcpReduction;
+
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;
     IcpSettings settings_;

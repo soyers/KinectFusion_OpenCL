@@ -1,6 +1,7 @@
 # Build:  cmake --preset release && cmake --build --preset release
 # Test:   ctest --preset release
-# CMakePresets.json defines the other configurations (debug, asan-ubsan, clang-release, library).
+# CMakePresets.json defines the other configurations (debug, asan-ubsan, clang-release, library,
+# no-viewer).
 # A custom OpenCV installation can be selected with -DOpenCV_DIR=<path to OpenCVConfig.cmake>
 cmake_minimum_required(VERSION 3.25)
 
@@ -8,6 +9,8 @@ cmake_minimum_required(VERSION 3.25)
 ##################### Set up project and cmake options ######################
 #############################################################################
 project(KinectFusion_OpenCL LANGUAGES CXX)
+
+include(CMakeDependentOption)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -18,6 +21,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(KINFU_BUILD_APP "Build the program kinect_fusion, which needs OpenCV and CLI11" ON)
+cmake_dependent_option(KINFU_WITH_VIEWER
+    "Build the windows of kinect_fusion, which need the highgui module of OpenCV; without them it runs with --headless"
+    ON "KINFU_BUILD_APP" OFF)
 option(KINFU_BUILD_TESTS "Build the test suite (without the program: the tests of the library)" ON)
 option(KINFU_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 # For runs on a GPU that is also the display, e.g. 120: a test that hangs the GPU should not do so for
@@ -49,15 +55,16 @@ if(KINFU_BUILD_APP)
     # CLI11, the command line parser of the executable
     find_package(CLI11 2 REQUIRED CONFIG)
 
-    # OpenCV 3.1 or newer with the rgbd module from opencv_contrib. A local installation created by
-    # setup_external.sh in libs/opencv is used if it exists, -DOpenCV_DIR still takes precedence.
-    if(EXISTS ${PROJECT_SOURCE_DIR}/libs/opencv)
-        list(APPEND CMAKE_PREFIX_PATH ${PROJECT_SOURCE_DIR}/libs/opencv)
+    # OpenCV 4, only the modules that the program uses: the matrices, the image files and the windows
+    # of the viewer. The tests also detect colour edges (imgproc, in test_pipeline.cpp).
+    set(kinfuOpenCvComponents opencv_core opencv_imgcodecs)
+    if(KINFU_WITH_VIEWER)
+        list(APPEND kinfuOpenCvComponents opencv_highgui)
     endif()
-    find_package(OpenCV REQUIRED COMPONENTS opencv_core opencv_imgproc opencv_imgcodecs opencv_highgui opencv_rgbd)
-    if(OpenCV_VERSION VERSION_LESS 3.1)
-        message(FATAL_ERROR "OpenCV 3.1 or newer is required, found ${OpenCV_VERSION}")
+    if(KINFU_BUILD_TESTS)
+        list(APPEND kinfuOpenCvComponents opencv_imgproc)
     endif()
+    find_package(OpenCV 4 REQUIRED COMPONENTS ${kinfuOpenCvComponents})
 endif()
 
 include(cmake/EmbedKernels.cmake)

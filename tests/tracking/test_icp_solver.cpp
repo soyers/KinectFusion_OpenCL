@@ -8,10 +8,10 @@
 #include <Eigen/QR>
 #include <gtest/gtest.h>
 
-#include "kinfu/icp_solver.hpp"
-#include "kinfu/se3.hpp"
+#include "icp_solver.hpp"
 #include "normal_sampler.hpp"
 #include "point_scenes.hpp"
+#include "se3.hpp"
 
 namespace kinfu::test {
 namespace {

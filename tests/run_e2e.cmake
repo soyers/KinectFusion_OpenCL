@@ -12,7 +12,7 @@
 #   groundtruth.txt of the dataset,
 # - if GOLDEN_DIR is given, that the trajectory and the model agreement of every frame match the
 #   golden outputs within their tolerances (see golden/README.md).
-#   cmake -DEXE=... -DEVALUATE=<kinfu_evaluate_trajectory> -DDATASET=... -DTRACKER=gt|cpu|opencl
+#   cmake -DEXE=... -DEVALUATE=<kinfu_evaluate_trajectory> -DDATASET=... -DTRACKER=gt|opencl
 #         -DVOLUME_RES=... -DVOLUME_SIZE=... -DOUTPUT_DIR=... -DMIN_COVERAGE=... -DMAX_DEPTH_DIFF=...
 #         -DMAX_ATE=... -DMAX_RPE_TRANSLATION=... -DMAX_RPE_ROTATION=... [-DTRACKING_FAILURES=<frame>;...]
 #         [-DDISCARDED_PLACEMENTS=<frame>;...] [-DFIRST_POSE=<frame>]

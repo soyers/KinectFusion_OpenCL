@@ -7,7 +7,7 @@
 #include <Eigen/Geometry>
 
 #include "host_maps.hpp"
-#include "kinfu/icp_solver.hpp"
+#include "icp_solver.hpp"
 #include "kinfu/intrinsics.hpp"
 
 // CPU reference implementations of the tracking kernels, the preprocessing and the ICP, written for

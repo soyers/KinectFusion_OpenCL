@@ -14,7 +14,6 @@ namespace kinfu::app {
 // Where the poses of the cameras come from
 enum class Tracker {
     GroundTruth, // the poses of the sequence
-    CpuIcp,      // the ICP of OpenCV, see CpuIcp
     OpenclIcp    // the ICP of the pipeline on the OpenCL device, see Pipeline::processFrame
 };
 

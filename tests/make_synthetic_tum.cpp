@@ -9,8 +9,9 @@
 //                                             [--sparse-frame <i>]]
 //
 // --untrackable-frame replaces frame i by a view from 0.6 m further back, a jump that the tracker
-// can not follow: cv::rgbd::ICPOdometry accepts at most 0.15 m between two frames, and no depth
-// agrees with the model prediction within its 0.07 m.
+// can not follow: the ICP of the pipeline pairs only points at most 0.10 m apart
+// (IcpSettings::maxDistance), so it finds no correspondences, and it accepts at most 0.15 m of motion
+// between two frames (IcpSolverSettings::maxTranslation).
 // --resized-frame renders frame i with half the image size (and half the focal lengths).
 // --depth-scale writes the depth in other units than the 5000 per metre of the TUM sequences.
 // --empty-frame writes frame i without a valid depth.
