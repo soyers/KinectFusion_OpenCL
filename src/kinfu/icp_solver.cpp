@@ -1,11 +1,10 @@
 #include "icp_solver.hpp"
 
-#include <algorithm>
 #include <cmath>
-#include <numbers>
 
 #include <Eigen/Eigenvalues>
 
+#include "icp_checks.hpp"
 #include "kernels/icp_layout.h"
 
 namespace kinfu {
@@ -26,11 +25,6 @@ IcpSystem IcpSystem::fromSums(const IcpSums& sums)
     system.depthSum = sums[ICP_DEPTH];
     system.validPoints = sums[ICP_VALID];
     return system;
-}
-
-double requiredInliers(const IcpSolverSettings& settings, std::int64_t pixels)
-{
-    return std::max(static_cast<double>(settings.minInliers), settings.minInlierFraction * static_cast<double>(pixels));
 }
 
 IcpSolver::IcpSolver(const IcpSolverSettings& settings) : settings_(settings) {}
@@ -80,18 +74,6 @@ IcpStep IcpSolver::solve(const IcpSystem& system, std::int64_t pixels) const
     step.x = x;
     step.displacement = y.norm();
     return step;
-}
-
-TrackingStatus IcpSolver::checkPlausibility(const Eigen::Isometry3d& T_prev_camera,
-                                            const IcpSystem& level0) const
-{
-    const double angle = Eigen::AngleAxisd(T_prev_camera.linear()).angle();
-    const double maxAngle = settings_.maxRotationDeg * std::numbers::pi / 180.;
-    if (!(T_prev_camera.translation().norm() <= settings_.maxTranslation && angle <= maxAngle))
-        return TrackingStatus::Implausible;
-    if (!(level0.inliers >= settings_.minInlierRatio * level0.validPoints))
-        return TrackingStatus::Implausible;
-    return TrackingStatus::Ok;
 }
 
 } // namespace kinfu

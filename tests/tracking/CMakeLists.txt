@@ -14,9 +14,10 @@ target_include_directories(kinfu_tracking_test_support PUBLIC
 )
 target_link_libraries(kinfu_tracking_test_support PUBLIC kinfu GTest::gtest)
 
-# Pure host code: pyramid intrinsics, solver, pose update, choice of the ICP work-group size on fake
-# devices
+# Pure host code: pyramid intrinsics, solver, status rules, pose update, choice of the ICP work-group
+# size on fake devices
 add_executable(kinfu_tracking_host_tests
+    test_icp_checks.cpp
     test_icp_solver.cpp
     test_icp_work_group_size.cpp
     test_intrinsics.cpp

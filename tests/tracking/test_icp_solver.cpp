@@ -227,21 +227,6 @@ TEST(IcpSolver, ReportsNonFiniteSystemsAsDiverged)
     EXPECT_EQ(solver.solve(system, kPixels).status, TrackingStatus::Diverged);
 }
 
-TEST(IcpSolver, RejectsImplausibleMotionsAndInlierRatios)
-{
-    const IcpSolver solver({});
-    IcpSystem level0{};
-    level0.validPoints = 1000.;
-    level0.inliers = 100.;
-    const Eigen::Vector3d axis(0.6, 0., 0.8);
-    EXPECT_EQ(solver.checkPlausibility(motion(axis, 14.9, axis * 0.149), level0), TrackingStatus::Ok);
-    EXPECT_EQ(solver.checkPlausibility(motion(axis, 0., axis * 0.151), level0), TrackingStatus::Implausible);
-    EXPECT_EQ(solver.checkPlausibility(motion(axis, 15.1, Eigen::Vector3d::Zero()), level0),
-              TrackingStatus::Implausible);
-    level0.inliers = 99.;
-    EXPECT_EQ(solver.checkPlausibility(Eigen::Isometry3d::Identity(), level0), TrackingStatus::Implausible);
-}
-
 TEST(TrackingStatus, IsNamedAsInTheCode)
 {
     EXPECT_EQ(nameOf(TrackingStatus::Ok), "Ok");

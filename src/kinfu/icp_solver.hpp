@@ -5,7 +5,6 @@
 #include <cstdint>
 
 #include <Eigen/Core>
-#include <Eigen/Geometry>
 
 #include "kinfu/icp_settings.hpp"
 #include "kinfu/tracking_status.hpp"
@@ -41,11 +40,7 @@ struct IcpStep {
     double minEigenvalueRatio; // lambda_min / lambda_max of the scaled system
 };
 
-// The inliers that a pyramid level with the given number of pixels needs, max(minInliers,
-// minInlierFraction * pixels)
-[[nodiscard]] double requiredInliers(const IcpSolverSettings& settings, std::int64_t pixels);
-
-// Solver and status rules of the ICP, pure host math.
+// Solver of the ICP, pure host math.
 //
 // The rotation block of A has units of m^2, the translation block is dimensionless. Scaling
 // with the mean inlier depth L, S = diag(L, L, L, 1, 1, 1), A_s = S^-1 A S^-1 and
@@ -59,11 +54,6 @@ public:
     // One Gauss-Newton step on a pyramid level with the given number of pixels. Statuses:
     // NotEnoughCorrespondences for too few inliers, Diverged for a non-finite A, b or x.
     [[nodiscard]] IcpStep solve(const IcpSystem& system, std::int64_t pixels) const;
-
-    // Ok, or Implausible if the per-frame motion T_prev_camera is too large or the inlier ratio
-    // of the last level-0 system is too small.
-    [[nodiscard]] TrackingStatus checkPlausibility(const Eigen::Isometry3d& T_prev_camera,
-                                                   const IcpSystem& level0) const;
 
 private:
     IcpSolverSettings settings_;

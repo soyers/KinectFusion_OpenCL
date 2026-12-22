@@ -11,6 +11,7 @@ add_library(kinfu STATIC
     gpu/program.cpp
     gpu/stopwatch.cpp
     icp.cpp
+    icp_checks.cpp
     icp_solver.cpp
     input_frame.cpp
     pipeline.cpp

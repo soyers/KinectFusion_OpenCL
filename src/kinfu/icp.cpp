@@ -14,6 +14,7 @@
 #include "gpu/kernel_arguments.hpp"
 #include "gpu/launch.hpp"
 #include "gpu/program.hpp"
+#include "icp_checks.hpp"
 #include "icp_program.hpp"
 #include "icp_solver.hpp"
 #include "kernels/icp_layout.h"
@@ -182,7 +183,7 @@ IcpResult Icp::track(const VertexNormalPyramid& current, const VertexNormalPyram
     }
     // system is from the last iteration on level 0, which always runs, reduced at the pose before its
     // update: the motion rule judges the final pose, the inlier rule the last reduction.
-    const TrackingStatus status = solver.checkPlausibility(pose, system);
+    const TrackingStatus status = checkPlausibility(settings_.solver, pose, system.inliers, system.validPoints);
     return {status, status == TrackingStatus::Ok ? pose : initialGuess, statistics};
 }
 
