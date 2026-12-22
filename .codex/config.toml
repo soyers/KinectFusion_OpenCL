@@ -1,6 +1,6 @@
 # Codex Multi-Modell-Setup (projektweit)
 #
-# Hauptagent = Executor (Terra): plant Kleinkram selbst, implementiert, verifiziert.
+# Hauptagent = Executor (Astra, high): plant Kleinkram selbst, implementiert, verifiziert.
 # Subagent "advisor"    (.codex/agents/advisor.toml)    = Astra, nur Beratung.
 # Subagent "boilerplate" (.codex/agents/boilerplate.toml) = Luna, einfache Fleissarbeit.
 #
@@ -11,8 +11,8 @@
 # Executor-Modell. Staerker (ca. doppelte Kosten/Task): codex -m gpt-6.2-sol
 # (oder hier eintragen). Ueberschreiben pro Sitzung: -m <modell> oder /model.
 # ---------------------------------------------------------------------------
-model = "gpt-6.1-terra"
-model_reasoning_effort = "medium"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
 
 # ---------------------------------------------------------------------------
 # Protokoll fuer den Executor.
