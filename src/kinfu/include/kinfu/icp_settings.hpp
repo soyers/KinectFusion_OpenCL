@@ -31,7 +31,9 @@ struct IcpSolverSettings {
     // Plausibility of the per-frame motion and of the level-0 inlier ratio.
     double maxTranslation = 0.15; // [m], positive and finite
     double maxRotationDeg = 15.;  // (0, 180]
-    double minInlierRatio = 0.1;  // [0, 1]
+    // [0, 1], of the valid points of the frame. Pipeline::processFrame also judges by it whether a model
+    // is large enough to track the frames of the sequence.
+    double minInlierRatio = 0.1;
 };
 
 struct IcpSettings {

@@ -220,9 +220,10 @@ add_e2e_test(opencl_depth_scale DATASET synthetic_tum_millimetres TRACKER opencl
 # the later frames are given in that volume, which confirms the placement, and the trajectory starts
 # with frame 1. The ICP of the pipeline cannot track the complete frame 2 against the model predicted
 # from frame 1 (Implausible on PoCL with 4763 inliers among 302764 valid points, a sixth of the
-# inlier ratio of 0.1 that it needs). Frame 2 has enough valid depths to place the volume itself, so
-# its failure discards the placement; frame 3 places the volume again and frame 4 confirms it, and the
-# trajectory starts with frame 3.
+# inlier ratio of 0.1 that it needs). Frame 2 has enough valid depths to place the volume and no
+# frame has been tracked successfully yet, so its failure discards the placement. Frame 3 places
+# the volume again and starts the trajectory. Frame 4 has inliers for at least 10% of all pixels
+# and confirms the placement.
 add_e2e_test(groundtruth_sparse_start DATASET synthetic_tum_sparse_start TRACKER gt
              MAX_ATE 1e-9 MAX_RPE_TRANSLATION 1e-9 MAX_RPE_ROTATION 1e-7 TRACKING_FAILURES 0 FIRST_POSE 1)
 add_e2e_test(opencl_sparse_start DATASET synthetic_tum_sparse_start TRACKER opencl ${openclLimits}

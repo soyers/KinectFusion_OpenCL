@@ -86,8 +86,8 @@ public:
     // which predicts the T_prev_camera of the last frame, belongs to the caller, which knows what
     // happened to that frame: its motion predicts the current one only if it was tracked (status
     // Ok, pose not overridden) and the model has since been predicted from its pose. After a
-    // failed frame, whose pose and model prediction are held, or an overridden pose, the guess
-    // falls back to the identity.
+    // failed frame, whose motion is unknown, or an overridden pose, the guess falls back to the
+    // identity.
     [[nodiscard]] IcpResult track(const VertexNormalPyramid& current, const VertexNormalPyramid& model,
                                   const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events = nullptr);
 

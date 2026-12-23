@@ -1,5 +1,6 @@
 #include "kinfu/pipeline.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -81,6 +82,7 @@ Pipeline::Pipeline(const gpu::Device& device, const Programs& programs, const In
       model_(device.context(), intrinsics, raycaster_.vertices(), raycaster_.normals()),
       stopwatch_(queue_),
       constantVelocity_(settings.constantVelocity),
+      minInlierRatio_(settings.icp.solver.minInlierRatio),
       minValidDepths_(requiredInliers(settings.icp.solver, std::int64_t{intrinsics.width} * intrinsics.height))
 {
 }
@@ -134,15 +136,11 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
         if (tracked.status != TrackingStatus::Ok) {
             // The motion of the camera in this frame is unknown
             initialGuess_ = Eigen::Isometry3d::Identity();
-            // A provisional placement is discarded if the failing frame has enough valid depths to place
-            // the volume itself: the frame that placed it may have measured too little for any frame to
-            // be tracked in it (see processFrame). The volume is placed again like before the first
-            // frame. A frame with fewer valid depths could not be tracked in any volume, so its failure
-            // says nothing about the placement, which stays.
-            if (placement_ == VolumePlacement::Provisional && poseCentringTheVolume().has_value()) {
+            if (shouldDiscardPlacement()) {
                 volume_.clear();
                 T_volume_model_ = Eigen::Isometry3d::Identity();
                 placement_ = VolumePlacement::None;
+                mostInliers_ = 0;
             }
             return {.T_volume_camera = T_volume_model_,
                     .fused = false,
@@ -150,6 +148,10 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
                     .icp = tracked.statistics,
                     .timings = timings};
         }
+        mostInliers_ = std::max(mostInliers_, tracked.statistics.inliers);
+        const std::int64_t pixels = std::int64_t{intrinsics_.width} * intrinsics_.height;
+        if (placement_ == VolumePlacement::Provisional && !modelHasInliersFor(pixels))
+            fusedPlacement = VolumePlacement::Provisional;
         // Rigid: the ICP keeps the motion rigid, and compose re-orthonormalizes the product
         T_volume_camera = compose(T_volume_model_, tracked.T_prev_camera);
         if (constantVelocity_)
@@ -200,14 +202,29 @@ void Pipeline::computeCurrentPyramid()
 std::optional<Eigen::Isometry3d> Pipeline::poseCentringTheVolume() const
 {
     // From the depth that is fused, so that the placement does not depend on how the vertex maps are
-    // computed. Only the frames until the volume is placed, and the frames that fail while the placement
-    // is provisional, are downloaded for it, so their points are back-projected on the host.
+    // computed. Only frames that try to place the volume need the centroid.
     const ValidPoints points = validPointsOf(gpu::download<float>(queue_, input_.depth()), intrinsics_);
     if (static_cast<double>(points.count) < minValidDepths_)
         return std::nullopt;
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
     T_volume_camera.translation() = -points.centroid;
     return T_volume_camera;
+}
+
+bool Pipeline::modelHasInliersFor(std::int64_t validPoints) const
+{
+    return mostInliers_ > 0 && static_cast<double>(mostInliers_) >= minInlierRatio_ * static_cast<double>(validPoints);
+}
+
+bool Pipeline::shouldDiscardPlacement() const
+{
+    if (placement_ != VolumePlacement::Provisional)
+        return false;
+    // The valid depths, like for the placement, instead of the valid points of the ICP, which may have
+    // failed on a coarser level
+    const auto depth = gpu::download<float>(queue_, input_.depth());
+    const std::int64_t valid = std::ranges::count_if(depth, [](float z) { return !std::isnan(z); });
+    return static_cast<double>(valid) >= minValidDepths_ && !modelHasInliersFor(valid);
 }
 
 } // namespace kinfu

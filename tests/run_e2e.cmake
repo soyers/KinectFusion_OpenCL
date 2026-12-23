@@ -1,7 +1,7 @@
 # Runs kinect_fusion on a dataset and checks
 # - that tracking fails exactly for the frames in TRACKING_FAILURES (default: none), and that
 #   these frames are not fused, with no times of the fusion, and keep the pose of the previous frame
-#   if they have one,
+#   if the placement stays,
 # - that exactly the frames that the pipeline tracked have the times of the tracking,
 # - that the placement of the volume is discarded exactly after the frames in DISCARDED_PLACEMENTS
 #   (default: none),
@@ -117,7 +117,7 @@ foreach(frame IN LISTS failures)
     if(NOT line STREQUAL "Model agreement: skipped (tracking failed)")
         message(FATAL_ERROR "Frame ${frame} was not tracked, but its model agreement is reported: ${line}")
     endif()
-    # A frame with a pose keeps the pose of the previous frame, compared without the timestamps
+    # Only failures in the surviving placement have a held pose in the trajectory.
     if(NOT frame LESS FIRST_POSE)
         if(frame EQUAL FIRST_POSE)
             message(FATAL_ERROR "Frame ${frame} was not tracked, but it has the first pose of the trajectory")
