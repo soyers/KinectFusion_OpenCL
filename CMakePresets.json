@@ -100,6 +100,7 @@
       "inherits": "base",
       "configurePreset": "asan-ubsan",
       "environment": {
+        "LSAN_OPTIONS": "suppressions=${sourceDir}/tests/lsan_suppressions.txt",
         "UBSAN_OPTIONS": "print_stacktrace=1"
       }
     },

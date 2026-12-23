@@ -1,0 +1,8 @@
+# Suppressions of LeakSanitizer, used by the test preset asan-ubsan.
+#
+# PoCL 6.0 loses 240 bytes when it compiles a kernel that can return in front of a barrier, once per
+# kernel and work-group size. icp_reduce and icp_solve do so, for all work-items or for none, to end the
+# iterations that are not needed. The function below compiles a kernel that is not in the cache of PoCL,
+# on a thread of PoCL. An OpenCL object that this project does not release is allocated elsewhere, so it is
+# still reported.
+leak:pocl_check_kernel_disk_cache
