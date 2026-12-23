@@ -57,6 +57,25 @@ inline Scene farScene()
     return scene;
 }
 
+// Spheres of different sizes spread over the plane without a symmetry, so that every view of the scene from
+// about 1.5 m in front of the plane shows several of them and determines the pose of the camera
+inline Scene clutterScene()
+{
+    Scene scene;
+    const Eigen::Vector3f color(0.3f, 0.5f, 0.7f);
+    scene.spheres.push_back({Eigen::Vector3f(-0.75f, 0.2f, 0.3f), 0.12f, color});
+    scene.spheres.push_back({Eigen::Vector3f(-0.55f, -0.3f, 0.25f), 0.15f, color});
+    scene.spheres.push_back({Eigen::Vector3f(-0.25f, 0.3f, 0.1f), 0.2f, color});
+    scene.spheres.push_back({Eigen::Vector3f(0.05f, 0.05f, 0.4f), 0.1f, color});
+    scene.spheres.push_back({Eigen::Vector3f(0.15f, -0.35f, 0.3f), 0.12f, color});
+    scene.spheres.push_back({Eigen::Vector3f(0.4f, 0.2f, 0.05f), 0.18f, color});
+    scene.spheres.push_back({Eigen::Vector3f(0.7f, -0.35f, 0.3f), 0.14f, color});
+    scene.spheres.push_back({Eigen::Vector3f(0.75f, 0.4f, 0.35f), 0.1f, color});
+    scene.planeZ = 0.5f;
+    scene.planeColorBGR = Eigen::Vector3f(0.5f, 0.5f, 0.5f);
+    return scene;
+}
+
 struct Intrinsics {
     float fx, fy, cx, cy;
     int width, height;

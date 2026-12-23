@@ -3,6 +3,7 @@
 # showing images is left to the application.
 add_library(kinfu STATIC
     camera.cpp
+    depth_consistency.cpp
     gpu/buffer.cpp
     gpu/device.cpp
     gpu/error.cpp
@@ -17,8 +18,10 @@ add_library(kinfu STATIC
     pose.cpp
     preprocessing.cpp
     raycaster.cpp
+    relocalizer.cpp
     tsdf_volume.cpp
     vertex_normal_pyramid.cpp
+    viewpoints.cpp
 )
 # Public headers in include, private ones next to the sources
 target_include_directories(kinfu PUBLIC include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

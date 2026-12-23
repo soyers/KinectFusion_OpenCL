@@ -914,12 +914,14 @@ TEST(Pipeline, ConstantVelocityStartsTheTrackingFromTheMotionOfTheFrameBefore)
 // the 9 cm of the frame before: the ICP finds the motion, which is implausible (more than the
 // 15 cm of IcpSolverSettings::maxTranslation), and returns the initial guess. The frame is not
 // fused, the pose and the model of the frame before stay, and the tracking of the next frame starts
-// from no motion again, like that of a pipeline without constant velocity.
+// from no motion again, like that of a pipeline without constant velocity. So does that of the frame
+// after it, because the motion since the last fused frame is that of two frames.
 TEST(Pipeline, ConstantVelocityStartsFromNoMotionAfterAFailedFrame)
 {
     const SceneFixture f;
     Settings settings = f.settings;
     settings.constantVelocity = true;
+    settings.relocalization = false; // which could find the camera of the failed frame
     Pipeline pipeline = makePipeline(f.intrinsics, settings);
     Pipeline reference = makePipeline(f.intrinsics, f.settings);
     for (Pipeline* p : {&pipeline, &reference})
@@ -942,6 +944,8 @@ TEST(Pipeline, ConstantVelocityStartsFromNoMotionAfterAFailedFrame)
     const FrameResult result = pipeline.processFrame(next.view());
     EXPECT_EQ(result.status, TrackingStatus::Ok) << nameOf(result.status);
     EXPECT_TRUE(sameResult(result, reference.processFrame(next.view())));
+    const SensorFrame last = f.frame(sideways(0.18f));
+    EXPECT_TRUE(sameResult(pipeline.processFrame(last.view()), reference.processFrame(last.view())));
 }
 
 // A given pose replaces the tracking: the motion from the frame before is unknown, so the tracking of

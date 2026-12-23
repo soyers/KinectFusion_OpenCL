@@ -25,6 +25,9 @@ struct Settings {
     // Along the directions that the degeneracy threshold of the solver freezes (see
     // IcpSolverSettings), the motion of the frame before is carried forward unchanged.
     bool constantVelocity = false;
+    // Whether the pipeline searches for the camera in the volume when its tracking has failed, see
+    // Pipeline::processFrame. A run without a failure is the same with and without it.
+    bool relocalization = true;
 };
 
 } // namespace kinfu

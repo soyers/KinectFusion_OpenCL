@@ -21,8 +21,10 @@ set(discoveryTimeout 60)
 set(SANITIZER_REPORT "ERROR: [A-Za-z]+Sanitizer|runtime error:")
 
 # Host only unit tests of the library
-add_executable(kinfu_library_tests test_pose.cpp)
+add_executable(kinfu_library_tests test_depth_consistency.cpp test_pose.cpp test_viewpoints.cpp)
 target_link_libraries(kinfu_library_tests PRIVATE kinfu GTest::gtest_main)
+# The private headers of the library
+target_include_directories(kinfu_library_tests PRIVATE $<TARGET_PROPERTY:kinfu,SOURCE_DIR>)
 gtest_discover_tests(kinfu_library_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
 
@@ -88,7 +90,7 @@ gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
 
 # Tests of the pipeline on an analytic scene, rendered with OpenCV
-add_executable(kinfu_pipeline_tests test_pipeline.cpp)
+add_executable(kinfu_pipeline_tests test_pipeline.cpp test_relocalization.cpp)
 target_link_libraries(kinfu_pipeline_tests PRIVATE kinfu_app opencv_imgproc GTest::gtest_main)
 gtest_discover_tests(kinfu_pipeline_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${mediumTimeout} LABELS opencl)

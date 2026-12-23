@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 
@@ -23,6 +24,8 @@
 
 namespace kinfu {
 
+class Relocalizer;
+
 // Wall-clock time of the stages of a frame [ms], each until the device has finished its commands. A
 // stage that did not run took 0 ms.
 struct StageTimings {
@@ -30,6 +33,9 @@ struct StageTimings {
     double preprocessing = 0.;
     double modelPyramid = 0.; // levels 1.. of the pyramid of the model that the frame is tracked against
     double icp = 0.;          // tracking of the camera
+    // Check of the tracked pose of a frame soon after a failure, search for the camera if the tracking failed,
+    // and tracking from the pose found
+    double relocalization = 0.;
     double integration = 0.;
     double raycast = 0.;
 };
@@ -40,10 +46,12 @@ struct FrameResult {
     // The pose of the camera of the frame, that of the last fused frame if the tracking failed, the
     // identity if no volume is placed after the frame (Pipeline::placement() is None)
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
-    bool fused = false; // whether the frame was integrated into the volume
+    bool fused = false;       // whether the frame was integrated into the volume
+    bool relocalized = false; // whether its tracking failed at first, and the camera was found in the volume
     // Of the tracking of the camera, Ok for a fused frame that the pipeline did not track
     TrackingStatus status = TrackingStatus::Ok;
-    std::optional<IcpStatistics> icp; // of the tracking, if the pipeline tracked the camera
+    // Of the tracking, if the pipeline tracked the camera: that from the pose found if it was relocalized
+    std::optional<IcpStatistics> icp;
     StageTimings timings;
 };
 
@@ -87,9 +95,9 @@ public:
     // A copy would share the device buffers of the volume
     Pipeline(const Pipeline&) = delete;
     Pipeline& operator=(const Pipeline&) = delete;
-    Pipeline(Pipeline&&) = default;
-    Pipeline& operator=(Pipeline&&) = default;
-    ~Pipeline() = default;
+    Pipeline(Pipeline&&) noexcept;
+    Pipeline& operator=(Pipeline&&) noexcept;
+    ~Pipeline();
 
     // Uploads frame, which has the size of the intrinsics (frame()), finds the pose T_volume_camera of
     // its camera, fuses the frame into the volume at that pose and predicts the surface from it
@@ -125,12 +133,23 @@ public:
     //
     // Every other frame without a pose is tracked: the ICP (see Icp) estimates the motion of its
     // camera from the camera of the model prediction, starting from no motion or, with
-    // Settings::constantVelocity, from the motion of the frame before if that frame was tracked. If
-    // the tracking of a frame fails (status not Ok) and the placement is not discarded, the frame is
-    // not fused: the pose and the model prediction of the last fused frame stay. After a failure the
-    // tracking of the next frame starts from no motion. A rejected frame (std::invalid_argument, for
-    // an invalid pose or a frame of another size) changes nothing. After a gpu::Error the state of the
-    // pipeline is unspecified: it must be rebuilt.
+    // Settings::constantVelocity, from the motion of the frame before if that frame was tracked from the
+    // one before it. If the tracking of a frame fails (status not Ok) and the placement is not discarded,
+    // the frame is not fused: the pose and the model prediction of the last fused frame stay. After a
+    // failure the tracking of the next frame starts from no motion.
+    //
+    // With Settings::relocalization, a failure in a confirmed placement does not end there. The pipeline
+    // searches the volume for the camera, from the places where it has been and from the last one turned by
+    // up to a few tens of degrees. If it finds the camera, it tracks the frame again, against the model
+    // predicted from the pose found, and fuses it if that succeeds (FrameResult::relocalized). Otherwise the
+    // frame is not fused, with the status of the first tracking, and the search is repeated for the next
+    // frame that fails. After a failure a wrong pose is more likely than before it, and would corrupt the
+    // model. So until ten frames in a row have been fused, a tracked pose is Implausible, which is a failure,
+    // if the model there does not agree with the measured depth, or if the frame determines the pose badly
+    // (IcpStatistics::minEigenvalueRatio) and much worse than the frame that was tracked last, if there is one.
+    //
+    // A rejected frame (std::invalid_argument, for an invalid pose or a frame of another size) changes
+    // nothing. After a gpu::Error the state of the pipeline is unspecified: it must be rebuilt.
     [[nodiscard]] FrameResult processFrame(const DepthFrameView& frame,
                                            const std::optional<Eigen::Isometry3d>& T_volume_camera_override = {});
 
@@ -161,6 +180,10 @@ private:
     [[nodiscard]] bool shouldDiscardPlacement() const;
     // Computes current_ from the last frame, unless it is computed already
     void computeCurrentPyramid();
+    // Searches for the camera of the current frame, whose tracking failed, and tracks it from the pose
+    // found. If that succeeds, model_ and T_volume_model_ are the prediction from that pose, otherwise they
+    // stay.
+    [[nodiscard]] std::optional<IcpResult> relocalize();
 
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;
@@ -185,6 +208,9 @@ private:
     Eigen::Isometry3d T_volume_model_ = Eigen::Isometry3d::Identity();
     // The start of the tracking of the next frame, see processFrame
     Eigen::Isometry3d initialGuess_ = Eigen::Isometry3d::Identity();
+    std::unique_ptr<Relocalizer> relocalizer_; // empty without Settings::relocalization
+    bool lost_ = false;                        // whether the tracking of the last frame failed
+    int framesToCheck_ = 0;                    // fused frames until tracked poses are trusted again after that
 };
 
 } // namespace kinfu

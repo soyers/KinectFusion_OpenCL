@@ -144,7 +144,8 @@ inline bool sameStatistics(const IcpStatistics& a, const IcpStatistics& b)
 // so the tracking of the same frame against the same model differs only by its initial guess
 inline bool sameResult(const FrameResult& a, const FrameResult& b)
 {
-    return a.T_volume_camera.matrix() == b.T_volume_camera.matrix() && a.fused == b.fused && a.status == b.status &&
+    return a.T_volume_camera.matrix() == b.T_volume_camera.matrix() && a.fused == b.fused &&
+           a.relocalized == b.relocalized && a.status == b.status &&
            a.icp.has_value() == b.icp.has_value() && (!a.icp || sameStatistics(*a.icp, *b.icp));
 }
 
