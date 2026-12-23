@@ -22,7 +22,9 @@ public:
     // A raycast samples the TSDF at ceil(sqrt(3) resolution) + 1 steps along the ray of a pixel at
     // most, the diagonal of the volume. kMaxSteps limits the steps of all pixels of a raycast and so
     // the time of its dispatch, which no timeout can stop: on the integrated Radeon of a Ryzen 5 7430U,
-    // which is also the display GPU, a step takes 0.4 to 0.5 ns, so a raycast takes about 2 s at most.
+    // which is also the display GPU, a step takes about 0.3 ns for 640 x 480 pixels and resolution 256,
+    // and more where neighbouring rays are further apart in the volume (up to 1.1 ns at resolution 512),
+    // so a raycast at the limit takes a few seconds.
     static constexpr std::uint64_t kMaxSteps = std::uint64_t{1} << 32;
 
     // Throws std::invalid_argument if a raycast of a volume of resolution into an image of the size of

@@ -145,10 +145,10 @@ loadavg_end=$(cut -d ' ' -f 1-3 /proc/loadavg 2> /dev/null || :)
 
 # One line per frame. The model agreement is printed before the "Frame:" line, the tracking by the
 # pipeline and the timings after it. The columns of the tracking are empty for the frames that the
-# pipeline did not track: with the ground truth poses and for the first frame. A frame that was not
-# fused has no times of the fusion stages (tsdf_integration_ms, raycast_ms, model_pyramid_ms).
-# tracking_ms is the time of the tracking of a frame: the sum of preprocessing_ms, icp_ms and
-# model_pyramid_ms, the stages that only the tracking needs; empty for the frames without icp_ms.
+# pipeline did not track: with the ground truth poses, and those that place the volume or have too few
+# valid depths to place it. A frame that was not fused has no times of the fusion stages (tsdf_integration_ms, raycast_ms).
+# tracking_ms is the time of the tracking of a frame: the sum of preprocessing_ms, model_pyramid_ms
+# and icp_ms, the stages that the tracking needs; empty for the frames without icp_ms.
 # The columns up to raycast_ms are those of the earlier runs, in the same order.
 awk '
     BEGIN {

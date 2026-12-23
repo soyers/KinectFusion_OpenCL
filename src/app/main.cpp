@@ -53,7 +53,7 @@ void printDevice(const gpu::Device& device)
 // 8 significant digits, so that comparisons of runs are not limited by the printed precision
 void printModelAgreement(const cl::CommandQueue& queue, const Pipeline& pipeline)
 {
-    const ModelAgreement agreement = modelAgreement(gpu::download<float>(queue, pipeline.measurement().depth),
+    const ModelAgreement agreement = modelAgreement(gpu::download<float>(queue, pipeline.frame().depth()),
                                                     gpu::download<float>(queue, pipeline.model().depth));
     std::ostringstream line;
     line << std::setprecision(8) << "Model agreement: coverage=" << agreement.coverage
@@ -171,14 +171,15 @@ try {
         if (result.icp)
             printTracking(result.status, *result.icp);
         std::cout << "Frame time: " << frameTime.elapsedMilliseconds() << "ms" << '\n';
-        if (result.icp)
-            std::cout << "ICP time: " << result.timings.icp << "ms" << '\n';
         std::cout << "Preprocessing time: " << result.timings.preprocessing << "ms" << '\n';
+        // The pyramid of the model is computed for the tracking only
+        if (result.icp)
+            std::cout << "Model pyramid time: " << result.timings.modelPyramid << "ms" << '\n'
+                      << "ICP time: " << result.timings.icp << "ms" << '\n';
         // A frame that was not fused was neither integrated nor raycast
         if (fused)
             std::cout << "TSDF integration time: " << result.timings.integration << "ms" << '\n'
-                      << "Raycast time: " << result.timings.raycast << "ms" << '\n'
-                      << "Model pyramid time: " << result.timings.modelPyramid << "ms" << '\n';
+                      << "Raycast time: " << result.timings.raycast << "ms" << '\n';
         std::cout << std::flush;
     }
     std::cout << "Tracking failures: " << trackingFailures << " of " << frameCount << " frames" << std::endl;

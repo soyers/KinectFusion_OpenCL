@@ -81,11 +81,11 @@ pyramid levels 0 (full resolution) to 2, and of the last reduction the `inliers`
 `valid_points` (the current points with a vertex and a normal; on level 0 at least 10% of them
 must be inliers), the point-to-plane `rmse_m` of the inliers, the `min_eigenvalue_ratio` and the
 `constrained_directions` of the normal equations and whether level 0 `converged` before its last
-iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns
-are empty for the frames that the pipeline did not track: with the tracker `gt`, and the frames
-that place the volume or have too few valid depths to place it. A frame that was not
-fused has no times of the fusion (`tsdf_integration_ms`, `raycast_ms`, `model_pyramid_ms`), with
-every tracker.
+iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns and
+the times of the tracking (`icp_ms`, `model_pyramid_ms`, `tracking_ms`) are empty for the frames
+that the pipeline did not track: with the tracker `gt`, and the frames that place the volume or
+have too few valid depths to place it. A frame that was not fused has no times of the fusion
+(`tsdf_integration_ms`, `raycast_ms`), with every tracker.
 
 ## Metrics
 
@@ -116,16 +116,19 @@ Evaluation of RGB-D SLAM Systems" (IROS 2012). The definitions are documented in
 * Timings (`timing.<stage>.median_ms`, `timing.<stage>.p95_ms`): wall clock time per frame,
   measured after all OpenCL work of the stage has finished. `frame` covers the whole frame
   from reading the images to the model agreement, `tsdf_integration` and `raycast` the kernels,
-  `preprocessing` the upload and conversion of the frame and its vertex and normal pyramid, and
-  `model_pyramid` the pyramid of the raycast model. `icp` is the tracking of the frame against
-  the model pyramid, without the preprocessing and the model pyramid, which the pipeline needs
-  for the tracking only; `tracking` is the time of the tracking of a frame (see
-  [Speed](#speed)). In the baselines, which were recorded with the CPU ICP, `icp` is not only
+  `preprocessing` the upload and conversion of the frame and, for a frame that the pipeline tracks,
+  its vertex and normal pyramid, and `model_pyramid` the pyramid of the raycast model that such a
+  frame is tracked against. `icp` is the ICP between the two pyramids, without their computation;
+  `tracking` is the time of the tracking of a frame, which includes it (see [Speed](#speed)). In the
+  baselines, which were recorded with the CPU ICP, `icp` is not only
   the ICP: it also includes the conversion of the raw depth image into metres on the host and the
   conversion of the color image to gray (`cv::cvtColor`). Every statistic
   covers the frames that have the time: a frame that was not fused has no times of the fusion,
-  and only the tracked frames have an ICP time. With the ground truth poses, no frame has one
-  and the statistics of `icp` and `tracking` are `nan`.
+  and only the frames that the pipeline tracked have times of the ICP and of the model pyramid. With
+  the ground truth poses, no frame has them and the statistics of `icp`, `model_pyramid` and
+  `tracking` are `nan`. The ground truth runs that this document records from 2026-12-18 to 2026-12-22
+  computed both pyramids for every frame, so their times of `frame` and `preprocessing` are not
+  comparable with later ones.
   The first 10 frames are excluded, they include the program setup; the p95 uses the nearest
   rank method. The load of the host before and after the run (`host.loadavg_start`,
   `host.loadavg_end`, the averages over 1, 5 and 15 minutes of `/proc/loadavg`) shows whether
@@ -905,3 +908,93 @@ The load of the machine decides these numbers, not the program: the median frame
 program before the removal on fr1/xyz with the OpenCL ICP ranged from 64.5 to 147.7 ms, and the
 ratios of a pair lie on both sides of 1 in every row. The runs show no change of speed, and they are
 too noisy to exclude a small one.
+
+### 2026-12-23: Frames with a given pose and interpolation of the raycast, commit 25ae870
+
+Four commits make the frames with a given pose and the raycast of every frame faster and must not
+change an output: the pyramid of the model is computed for tracked frames only, the pyramid of a
+frame only if it is read, and the interpolation of the volume no longer branches on its corners (the
+fourth commit adds the test of the interpolation). These runs compare the program with the one
+before them, commit a8c2fddd0300c17022d436a254f80645a1d512d3. The program after them is commit
+25ae870f3fb6b42d824bfd8e1a8274f61b7bb727, the last one before the commit that adds this section and
+changes only `docs/`. The build, the devices and the software are those of the section above. The
+machine ran other work: the load average (1 minute) at the start of the runs of `tools/benchmark.sh`
+was 24 to 55.
+
+#### Identity
+
+* PoCL, `release` preset, and the integrated GPU: the 25 and 24 end-to-end, benchmark and golden
+  tests that both programs have print the same output, but for timings, dates, the host and the
+  paths of the build, and leave the same files, compared as in the section above. The suite passes
+  after every one of the four commits on PoCL (211 of 211 at the end), and `-L 'opencl|e2e'` passes
+  on the integrated GPU (135 of 135, test timeout 120 s).
+* fr1/xyz and fr1/desk on the integrated GPU, `tools/benchmark.sh --tracker opencl|gt`, three
+  interleaved pairs of runs per frame set and tracker: every `trajectory.txt` has the md5 of the
+  table in the section above, and the columns of `frames.csv` without timings are the same in every
+  pair. `tools/compare_benchmark.sh` passes every rule for all twelve runs of the new program, with
+  the numbers of the section above.
+
+The bit identity holds for these two devices. The sums of the interpolation are the same in the same
+order, but OpenCL C leaves it to the compiler where it contracts a product and a sum.
+
+#### Speed
+
+Median over the frames 10 to the last (fr1/desk: 10 to 155, which the OpenCL ICP tracks) of each
+run, before / after, in ms. The program before ran first in pairs 1 and 3, the program after it
+first in pair 2.
+
+| Frame set | Tracker | Pair | Frame | Ratio | Raycast | Ratio | Preprocessing |
+|-----------|---------|------|-------|-------|---------|-------|---------------|
+| fr1/xyz | gt | 1 | 86.4 / 68.2 | 0.79 | 26.9 / 14.9 | 0.55 | 10.8 / 3.2 |
+| fr1/xyz | gt | 2 | 84.6 / 59.6 | 0.70 | 23.0 / 13.2 | 0.58 | 9.3 / 3.9 |
+| fr1/xyz | gt | 3 | 83.8 / 64.5 | 0.77 | 24.9 / 13.7 | 0.55 | 8.2 / 3.4 |
+| fr1/xyz | opencl | 1 | 155.8 / 134.7 | 0.86 | 27.0 / 15.0 | 0.55 | 10.6 / 9.7 |
+| fr1/xyz | opencl | 2 | 94.5 / 87.6 | 0.93 | 19.3 / 12.1 | 0.63 | 7.9 / 7.8 |
+| fr1/xyz | opencl | 3 | 91.1 / 82.3 | 0.90 | 18.6 / 11.0 | 0.59 | 7.4 / 7.5 |
+| fr1/desk | gt | 1 | 93.6 / 61.8 | 0.66 | 33.0 / 13.4 | 0.41 | 14.8 / 3.2 |
+| fr1/desk | gt | 2 | 94.3 / 68.3 | 0.72 | 23.7 / 12.8 | 0.54 | 10.7 / 3.4 |
+| fr1/desk | gt | 3 | 84.9 / 57.3 | 0.67 | 27.7 / 12.6 | 0.46 | 7.6 / 2.9 |
+| fr1/desk | opencl | 1 | 179.4 / 152.7 | 0.85 | 33.2 / 16.8 | 0.51 | 11.7 / 10.9 |
+| fr1/desk | opencl | 2 | 131.5 / 126.3 | 0.96 | 21.1 / 11.8 | 0.56 | 10.9 / 10.4 |
+| fr1/desk | opencl | 3 | 102.1 / 90.2 | 0.88 | 27.0 / 14.3 | 0.53 | 7.1 / 7.7 |
+
+A frame with a given pose takes 0.66 to 0.79 of the time, a tracked one 0.85 to 0.96. The raycast
+takes 0.41 to 0.63 of the time, 0.55 in the median of the twelve pairs. The preprocessing of a frame
+with a given pose is the conversion of the images only, without the filter and the pyramid.
+
+#### Kernel of the raycast
+
+The raycast was the longest stage of a frame with a given pose, and took about as long as the ICP of
+a tracked one. These measurements looked for a faster work-group size and for the reasons behind its
+time. A tool that is not part of the repository raycasts the volume of every frame of a ground truth
+run with every kernel, in an order that changes from frame to frame, and times each one like the
+program does. The load average was 14 to 31. Every kernel below wrote the same vertex, normal, depth
+and color maps as the kernel before the change, bit for bit, in every 20th frame of both sequences
+on the integrated GPU and in the first 5 frames of both on PoCL (the kernel before the change in
+other work-groups: the first 4 of fr1/xyz). Medians over the frames from 10 on:
+
+* Work-group size. No size is 10% faster than 16 x 8 on both frame sets, which was the condition
+  for a change, neither before nor after it. Median raycast time over the frames from 10 on,
+  relative to that of the same kernel in work-groups of 16 x 8:
+
+  | Kernel | Frame set | 8 x 8 | 32 x 4 | 64 x 1 |
+  |--------|-----------|-------|--------|--------|
+  | before | fr1/xyz | 1.02 | 1.06 | 1.30 |
+  | before | fr1/desk | 0.92 | 1.08 | 1.21 |
+  | after | fr1/xyz | 0.99 | 1.02 | 1.10 |
+  | after | fr1/desk | 0.96 | 1.09 | 1.30 |
+
+  The rays of a work-group are too similar for its shape to matter: in the median frame of fr1/xyz a
+ray takes 116 steps on average and the longest ray of a wavefront (64 work-items) 119.
+* The branches of the interpolation. A sample of the TSDF reads eight voxels, and a branch for each
+  of them made every load wait for the one before it. Without the branches the raycast takes 0.70 of
+  the time on fr1/xyz and 0.63 on fr1/desk if the voxels are loaded one by one. If they are loaded
+  in pairs along x, which is what the program does, it takes 0.52 and 0.39 in the same session. On
+  PoCL the pairs take about two thirds of the time of the kernel before the change.
+* Ideas measured on top of the new kernel and not adopted. Evaluating the hit after the march
+  instead of inside it changes nothing (1.00 on both frame sets): the rays of a wavefront hit in 2.6
+  different steps on average (fr1/xyz). Reading two samples of a ray at once is slower (1.16 and
+  1.15). Skipping the samples in bricks of 8 x 8 x 8 cells without a positive corner, where no
+  surface can end, takes 7.7 and 7.0 ms for the rays, but finding these bricks reads the 64 MB of
+  the TSDF in every frame, 3.5 and 3.7 ms, so the sum is not faster (1.02 and 1.10). On PoCL, where
+  the memory is not the limit, it would take 0.37 of the time of the new kernel.

@@ -14,9 +14,10 @@ public:
     // For a pipeline of frames of the size of intrinsics
     explicit Viewer(const Intrinsics& intrinsics);
 
-    // Updates the windows from the measurement and the model of the pipeline, downloaded with queue.
-    // Waits up to the frame period of the camera, so that a sequence plays at most at its speed.
-    void show(const cl::CommandQueue& queue, const Pipeline& pipeline) const;
+    // Updates the windows from the last frame, its measurement and the model of the pipeline, downloaded
+    // with queue. The pipeline computes the measurement now if it did not track the frame. Waits up to
+    // the frame period of the camera, so that a sequence plays at most at its speed.
+    void show(const cl::CommandQueue& queue, Pipeline& pipeline) const;
 
 private:
     Intrinsics intrinsics_;

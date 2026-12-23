@@ -7,6 +7,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -214,6 +215,8 @@ TEST(Pipeline, FusesEveryFrameWithAPose)
     // The measured surface of a frame, from the depth that the pipeline fuses
     Preprocessing preprocessing = makePreprocessing(f.intrinsics);
     VertexNormalPyramid measured(testContext(), f.intrinsics);
+    cl::Buffer pipelineVertices; // that measurement() returned for the frame before, with these values:
+    std::vector<float> previousVertices;
     EXPECT_EQ(pipeline.placement(), VolumePlacement::None);
     for (const Eigen::Matrix4f& pose : synthetic::trajectory(3)) {
         const FrameResult result = pipeline.processFrame(f.frame(pose).view(), isometry(pose));
@@ -224,23 +227,32 @@ TEST(Pipeline, FusesEveryFrameWithAPose)
         EXPECT_EQ(result.T_volume_camera.matrix(), isometry(pose).matrix());
         EXPECT_FALSE(result.icp.has_value()) << "a frame with a pose is not tracked";
         EXPECT_GT(result.timings.preprocessing, 0.);
+        EXPECT_EQ(result.timings.modelPyramid, 0.);
         EXPECT_EQ(result.timings.icp, 0.);
         EXPECT_GT(result.timings.integration, 0.);
         EXPECT_GT(result.timings.raycast, 0.);
-        EXPECT_GT(result.timings.modelPyramid, 0.);
 
         const std::vector<float> weights = gpu::download<float>(testQueue(), pipeline.volume().weights());
         EXPECT_TRUE(weights != previousWeights) << "the frame was not fused";
         previousWeights = weights;
 
+        // Nothing needs the pyramid of the frame before measurement() is called, so it is not computed: the
+        // buffer, which the pipeline uses for every frame, still has the vertices of the frame before
+        if (!previousVertices.empty()) {
+            EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), pipelineVertices), previousVertices));
+        }
+
         // The measurement is level 0 of the pyramid of the frame, not the model predicted at its pose
-        const SurfaceMaps measurement = pipeline.measurement();
-        preprocessing.computeCurrent(measurement.depth, measured);
+        const VertexNormalPyramid::Level& measurement = pipeline.measurement();
+        preprocessing.computeCurrent(pipeline.frame().depth(), measured);
         const std::vector<float> vertices = gpu::download<float>(testQueue(), measurement.vertices);
         EXPECT_TRUE(sameValues(vertices, gpu::download<float>(testQueue(), measured.level(0).vertices)));
         EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), measurement.normals),
                                gpu::download<float>(testQueue(), measured.level(0).normals)));
         EXPECT_FALSE(sameValues(vertices, gpu::download<float>(testQueue(), pipeline.model().vertices)));
+        EXPECT_FALSE(sameValues(vertices, previousVertices));
+        pipelineVertices = measurement.vertices;
+        previousVertices = vertices;
     }
 }
 
@@ -273,7 +285,7 @@ TEST(Pipeline, RejectsPosesThatAreNotRigidTransformationsWithoutChangingTheModel
                                                gpu::download<float>(testQueue(), pipeline.volume().weights()),
                                                gpu::download<float>(testQueue(), pipeline.volume().colors()),
                                                gpu::download<float>(testQueue(), pipeline.model().depth),
-                                               gpu::download<float>(testQueue(), pipeline.measurement().depth)};
+                                               gpu::download<float>(testQueue(), pipeline.frame().depth())};
     };
     const std::vector<std::vector<float>> before = state();
     for (const Eigen::Isometry3d& pose : invalidPoses) {
@@ -447,20 +459,142 @@ std::vector<std::vector<float>> stateOf(const Pipeline& pipeline)
     return state;
 }
 
+// Whether two trackings had the same outcome, to the last bit
+bool sameStatistics(const IcpStatistics& a, const IcpStatistics& b)
+{
+    return a.iterations == b.iterations && a.inliers == b.inliers && a.validPoints == b.validPoints &&
+           a.rmse == b.rmse && a.minEigenvalueRatio == b.minEigenvalueRatio &&
+           a.constrainedDirections == b.constrainedDirections && a.converged == b.converged;
+}
+
 // Whether two pipelines processed a frame alike, to the last bit: the pipelines are deterministic,
 // so the tracking of the same frame against the same model differs only by its initial guess
 bool sameResult(const FrameResult& a, const FrameResult& b)
 {
-    const auto sameStatistics = [](const IcpStatistics& x, const IcpStatistics& y) {
-        return x.iterations == y.iterations && x.inliers == y.inliers && x.validPoints == y.validPoints &&
-               x.rmse == y.rmse && x.minEigenvalueRatio == y.minEigenvalueRatio &&
-               x.constrainedDirections == y.constrainedDirections && x.converged == y.converged;
-    };
     return a.T_volume_camera.matrix() == b.T_volume_camera.matrix() && a.fused == b.fused && a.status == b.status &&
            a.icp.has_value() == b.icp.has_value() && (!a.icp || sameStatistics(*a.icp, *b.icp));
 }
 
+// A frame of a sequence and what the pipeline makes of it
+struct SequenceFrame {
+    const char* name;
+    SensorFrame frame;
+    std::optional<Eigen::Isometry3d> T_volume_camera; // the given pose, if any
+    bool fused;
+    VolumePlacement placement; // after the frame
+};
+
+// The measurement and the tracking of the pipeline by components of its own, with new pyramids for every
+// frame, so that nothing of an earlier frame can be in them
+class PyramidReference {
+public:
+    explicit PyramidReference(const SceneFixture& f)
+        : intrinsics_(f.intrinsics),
+          input_(makeInputFrame(f.intrinsics, f.settings.depthRange)),
+          preprocessing_(makePreprocessing(f.intrinsics)),
+          icp_(testContext(), testQueue(), openclEnvironment().programs.icp, f.intrinsics, f.settings.icp)
+    {
+    }
+
+    VertexNormalPyramid measure(const SensorFrame& frame)
+    {
+        input_.upload(frame.view());
+        VertexNormalPyramid current(testContext(), intrinsics_);
+        preprocessing_.computeCurrent(input_.depth(), current);
+        return current;
+    }
+
+    // Tracks a measured frame against a model prediction, from no motion
+    IcpResult track(const VertexNormalPyramid& current, const SurfaceMaps& prediction)
+    {
+        VertexNormalPyramid model(testContext(), intrinsics_, prediction.vertices, prediction.normals);
+        preprocessing_.computeModel(model);
+        return icp_.track(current, model, Eigen::Isometry3d::Identity());
+    }
+
+private:
+    Intrinsics intrinsics_;
+    InputFrame input_;
+    Preprocessing preprocessing_;
+    Icp icp_;
+};
+
 } // namespace
+
+// The pipeline computes the pyramids of the frame and of the model only for the frames that it tracks,
+// and that of another frame when its measurement is read. Whatever came before a frame (frames with a
+// given pose, tracked frames, failures, a discarded placement), and whether the measurements are read or
+// not, it is tracked with its own pyramid against that of the current model prediction, and its
+// measurement is its own, bit for bit like those of the reference.
+TEST(Pipeline, TracksWithThePyramidsOfTheFrameAndOfTheLastModelInEveryOrder)
+{
+    const SceneFixture f;
+    const std::vector<Eigen::Matrix4f> poses = synthetic::trajectory(9);
+    const auto given = [&](const char* name, std::size_t i) {
+        return SequenceFrame{name, f.frame(poses[i]), isometry(poses[i]), true, VolumePlacement::Confirmed};
+    };
+    const auto tracked = [&](const char* name, std::size_t i) {
+        return SequenceFrame{name, f.frame(poses[i]), {}, true, VolumePlacement::Confirmed};
+    };
+    const auto failing = [&](const char* name) {
+        return SequenceFrame{name, emptyFrame(f), {}, false, VolumePlacement::Confirmed};
+    };
+    // A window of the first frame places the volume. The complete next frame is not tracked in it, which
+    // discards the placement (see DiscardsAProvisionalPlacementWhenAFrameThatCouldPlaceTheVolumeIsNotTracked).
+    const SequenceFrame placing{"placing", windowFrame(f, poses[0], 28), {}, true, VolumePlacement::Provisional};
+    const SequenceFrame discarding{"discarding", f.frame(poses[1]), {}, false, VolumePlacement::None};
+    const SequenceFrame placingAgain{"placing again", f.frame(poses[2]), {}, true, VolumePlacement::Provisional};
+    const SequenceFrame notPlacing{"too few depths to place", emptyFrame(f), {}, false, VolumePlacement::None};
+    const std::vector<std::vector<SequenceFrame>> sequences{
+        {given("given", 0), tracked("tracked after given", 1), given("given after tracked", 2),
+         tracked("tracked after given again", 3), failing("failing after tracked"),
+         tracked("tracked after a failure", 4), given("given after tracked again", 5), failing("failing after given"),
+         given("given after a failure", 6), tracked("tracked after a failure and a given pose", 7),
+         tracked("tracked after tracked", 8)},
+        {notPlacing, placing, discarding, placingAgain, tracked("tracked after the discarded placement", 3)},
+        {placing, discarding, notPlacing, given("given after the discarded placement", 2),
+         tracked("tracked after the discarded placement and a given pose", 3)}};
+    PyramidReference reference(f);
+    const auto run = [&](const std::vector<SequenceFrame>& sequence, bool readMeasurements) {
+        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        Eigen::Isometry3d T_volume_model = Eigen::Isometry3d::Identity(); // of the last fused frame
+        for (const SequenceFrame& next : sequence) {
+            SCOPED_TRACE(next.name);
+            const VertexNormalPyramid measured = reference.measure(next.frame);
+            std::optional<IcpResult> expected;
+            if (!next.T_volume_camera && pipeline.placement() != VolumePlacement::None)
+                expected = reference.track(measured, pipeline.model());
+
+            const FrameResult result = pipeline.processFrame(next.frame.view(), next.T_volume_camera);
+            ASSERT_EQ(result.fused, next.fused) << nameOf(result.status);
+            ASSERT_EQ(pipeline.placement(), next.placement);
+            ASSERT_EQ(result.icp.has_value(), expected.has_value());
+            if (expected) {
+                EXPECT_EQ(result.status, expected->status) << nameOf(result.status);
+                EXPECT_TRUE(sameStatistics(*result.icp, expected->statistics));
+                if (result.fused) {
+                    EXPECT_EQ(result.T_volume_camera.matrix(),
+                              compose(T_volume_model, expected->T_prev_camera).matrix());
+                }
+            }
+            if (result.fused)
+                T_volume_model = result.T_volume_camera;
+
+            if (readMeasurements) {
+                const VertexNormalPyramid::Level& measurement = pipeline.measurement();
+                EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), measurement.vertices),
+                                       gpu::download<float>(testQueue(), measured.level(0).vertices)));
+                EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), measurement.normals),
+                                       gpu::download<float>(testQueue(), measured.level(0).normals)));
+            }
+        }
+    };
+    for (const bool readMeasurements : {false, true}) {
+        SCOPED_TRACE(readMeasurements ? "with the measurements" : "without the measurements");
+        for (const std::vector<SequenceFrame>& sequence : sequences)
+            run(sequence, readMeasurements);
+    }
+}
 
 // The first frame is given its pose, so that the volume and the estimated poses are in the frame of
 // the scene; every later frame is tracked. Measured on PoCL: ATE (RMSE of the position errors) 0.23
@@ -513,10 +647,10 @@ TEST(Pipeline, DoesNotFuseAFrameWhoseTrackingFails)
     ASSERT_TRUE(failed.icp.has_value());
     EXPECT_EQ(failed.icp->inliers, 0);
     EXPECT_GT(failed.timings.preprocessing, 0.);
+    EXPECT_GT(failed.timings.modelPyramid, 0.);
     EXPECT_GT(failed.timings.icp, 0.);
     EXPECT_EQ(failed.timings.integration, 0.);
     EXPECT_EQ(failed.timings.raycast, 0.);
-    EXPECT_EQ(failed.timings.modelPyramid, 0.);
     const std::vector<std::vector<float>> after = stateOf(pipeline);
     for (std::size_t i = 0; i < before.size(); ++i)
         EXPECT_TRUE(sameValues(after[i], before[i])) << "buffer " << i << " changed";
@@ -848,7 +982,7 @@ TEST(Pipeline, MeasuresTheRawDepthInMetres)
             makePipeline(intrinsics, Settings{.volume = {.resolution = 32}, .depthRange = depthRange});
         (void)pipeline.processFrame(frame.view());
 
-        EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), pipeline.measurement().depth), expected))
+        EXPECT_TRUE(sameValues(gpu::download<float>(testQueue(), pipeline.frame().depth()), expected))
             << depthScale;
     }
 }

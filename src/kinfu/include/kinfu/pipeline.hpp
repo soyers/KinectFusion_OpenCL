@@ -25,11 +25,12 @@ namespace kinfu {
 // Wall-clock time of the stages of a frame [ms], each until the device has finished its commands. A
 // stage that did not run took 0 ms.
 struct StageTimings {
-    double preprocessing = 0.; // upload and conversion of the frame, its vertex and normal pyramid
-    double icp = 0.;           // tracking of the camera
+    // Upload and conversion of the frame and, if the pipeline tracks it, its vertex and normal pyramid
+    double preprocessing = 0.;
+    double modelPyramid = 0.; // levels 1.. of the pyramid of the model that the frame is tracked against
+    double icp = 0.;          // tracking of the camera
     double integration = 0.;
     double raycast = 0.;
-    double modelPyramid = 0.; // levels 1.. of the vertex and normal pyramid of the model
 };
 
 // fused == (status == Ok), and icp is set exactly when the pipeline tracked the frame: a frame that
@@ -89,9 +90,9 @@ public:
     Pipeline& operator=(Pipeline&&) = default;
     ~Pipeline() = default;
 
-    // Measures the surface in frame, which has the size of the intrinsics (measurement()), finds the
-    // pose T_volume_camera of its camera, fuses the frame into the volume at that pose and predicts the
-    // surface from it (model()).
+    // Uploads frame, which has the size of the intrinsics (frame()), finds the pose T_volume_camera of
+    // its camera, fuses the frame into the volume at that pose and predicts the surface from it
+    // (model()).
     //
     // The pose is T_volume_camera_override if it is given, which must be a finite rigid
     // transformation (see isRigid in pose.hpp). A frame fused at a given pose confirms the placement
@@ -133,10 +134,15 @@ public:
     [[nodiscard]] FrameResult processFrame(const DepthFrameView& frame,
                                            const std::optional<Eigen::Isometry3d>& T_volume_camera_override = {});
 
-    // The surface measured in the last frame: its depth in metres, as it is fused, and the vertex and
-    // normal maps of level 0 of its pyramid, which the preprocessing computes from the depth after a
-    // bilateral filter (see Preprocessing). Undefined before the first frame.
-    [[nodiscard]] SurfaceMaps measurement() const;
+    // The last frame that was processed, fused or not, as it is fused: its depth in metres and its
+    // colors. The next frame replaces the contents of its buffers. Undefined before the first frame.
+    [[nodiscard]] const InputFrame& frame() const { return input_; }
+    // The surface measured in the last frame: the vertex and normal maps of level 0 of its pyramid,
+    // which the preprocessing computes from the depth of the frame after a bilateral filter (see
+    // Preprocessing). The tracking needs the pyramid, the fusion does not: for a frame that was not
+    // tracked, the first call computes it. The next frame replaces the contents of the maps. Undefined
+    // before the first frame.
+    [[nodiscard]] const VertexNormalPyramid::Level& measurement();
     // The surface predicted from the volume at the pose of the last fused frame, which the next frame
     // is tracked against. Undefined while no volume is placed.
     [[nodiscard]] SurfaceMaps model() const;
@@ -149,16 +155,21 @@ private:
     // The pose of the camera of the measured frame that places the volume as described at processFrame,
     // empty if the frame has too few valid depths
     [[nodiscard]] std::optional<Eigen::Isometry3d> poseCentringTheVolume() const;
+    // Computes current_ from the last frame, unless it is computed already
+    void computeCurrentPyramid();
 
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;
     InputFrame input_;
     Preprocessing preprocessing_;
-    VertexNormalPyramid current_; // of the last frame
+    VertexNormalPyramid current_;  // of the last frame, once computeCurrentPyramid has computed it
+    bool currentComputed_ = false; // whether it has since the frame was uploaded
     Icp icp_;
     TsdfVolume volume_;
     Raycaster raycaster_;
-    VertexNormalPyramid model_; // of the model prediction, with the maps of raycaster_ as level 0
+    // Of the model prediction: level 0 are the maps of raycaster_, the other levels are computed for each
+    // frame that is tracked
+    VertexNormalPyramid model_;
     gpu::Stopwatch stopwatch_;
     bool constantVelocity_;
     double minValidDepths_; // that a frame needs to place the volume, see processFrame

@@ -6,38 +6,49 @@ inline uint voxelIndex(const uint3 pos, const uint volumeRes)
     return pos.x + volumeRes * (pos.y + volumeRes * pos.z);
 }
 
+// The interpolations read the corners of a cell in rows of two voxels along x and do not branch on
+// them: unobserved corners, which are NaN, enter the sums with a weight and a value of 0 (0 * NaN is
+// NaN). With a load and a branch of its own for every corner, each load waits for the one before it,
+// and the raycast takes 1.7 to 1.8 times as long on the integrated GPU (docs/benchmarks.md).
+
+// The weights of the corners x and x + 1 of the row (dy, dz) of a cell for the point at posInside in it
+inline float2 rowWeights(const float3 posInside, const uint dy, const uint dz)
+{
+    return (float2)(1.f - posInside.x, posInside.x) * (dy ? posInside.y : 1.f - posInside.y) *
+           (dz ? posInside.z : 1.f - posInside.z);
+}
+
 // Trilinear interpolation of the TSDF. Unobserved voxels are NaN.
 // skipUnobserved = true: unobserved corners are ignored and the weights of the observed corners
 //   are renormalized, so unobserved voxels neither invalidate nor bias the result. NaN is only
 //   returned if no corner was observed.
-// skipUnobserved = false: NaN is returned as soon as a corner with nonzero weight is unobserved.
+// skipUnobserved = false: NaN is returned if a corner with nonzero weight is unobserved.
 // Requires point + 1 < volumeRes on every axis.
 inline float trilinearTSDFValues(__global const float* restrict values, const float3 point, const uint volumeRes,
                                  const bool skipUnobserved)
 {
     const uint3 floored = (uint3)((uint)point.x, (uint)point.y, (uint)point.z);
     const float3 posInside = point - (float3)((float)floored.x, (float)floored.y, (float)floored.z);
+    const float2 zero = (float2)(0.f, 0.f);
 
     float sum = 0.f;
     float weightSum = 0.f;
+    int unobserved = 0;
     for (uint dz = 0; dz < 2; ++dz) {
         for (uint dy = 0; dy < 2; ++dy) {
-            for (uint dx = 0; dx < 2; ++dx) {
-                const float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) *
-                                     (dz ? posInside.z : 1.f - posInside.z);
-                if (!(weight > 0.f))
-                    continue;
-                const float value = values[voxelIndex(floored + (uint3)(dx, dy, dz), volumeRes)];
-                if (isnan(value)) {
-                    if (!skipUnobserved)
-                        return NAN;
-                    continue;
-                }
-                sum += weight * value;
-                weightSum += weight;
-            }
+            const float2 weight = rowWeights(posInside, dy, dz);
+            const float2 value = vload2(0, values + voxelIndex(floored + (uint3)(0, dy, dz), volumeRes));
+            const float2 observedWeight = select(weight, zero, isnan(value));
+            const float2 observedValue = select(value, zero, isnan(value));
+            sum += observedWeight.x * observedValue.x;
+            sum += observedWeight.y * observedValue.y;
+            weightSum += observedWeight.x;
+            weightSum += observedWeight.y;
+            unobserved |= any(observedWeight < weight);
         }
     }
+    if (unobserved && !skipUnobserved)
+        return NAN;
     return weightSum > 0.f ? sum / weightSum : NAN;
 }
 
@@ -47,22 +58,19 @@ inline float3 trilinearTSDFColors(__global const float* restrict colors, __globa
 {
     const uint3 floored = (uint3)((uint)point.x, (uint)point.y, (uint)point.z);
     const float3 posInside = point - (float3)((float)floored.x, (float)floored.y, (float)floored.z);
+    const uint voxelCount = volumeRes * volumeRes * volumeRes;
 
     float3 sum = (float3)(0.f, 0.f, 0.f);
     float weightSum = 0.f;
     for (uint dz = 0; dz < 2; ++dz) {
         for (uint dy = 0; dy < 2; ++dy) {
-            for (uint dx = 0; dx < 2; ++dx) {
-                const float weight = (dx ? posInside.x : 1.f - posInside.x) * (dy ? posInside.y : 1.f - posInside.y) *
-                                     (dz ? posInside.z : 1.f - posInside.z);
-                if (!(weight > 0.f))
-                    continue;
-                const uint corner = voxelIndex(floored + (uint3)(dx, dy, dz), volumeRes);
-                if (isnan(values[corner]))
-                    continue;
-                sum += weight * load3(colors, corner, volumeRes * volumeRes * volumeRes);
-                weightSum += weight;
-            }
+            const uint corner = voxelIndex(floored + (uint3)(0, dy, dz), volumeRes);
+            const float2 value = vload2(0, values + corner);
+            const float2 weight = select(rowWeights(posInside, dy, dz), (float2)(0.f, 0.f), isnan(value));
+            sum += weight.x * load3(colors, corner, voxelCount);
+            sum += weight.y * load3(colors, corner + 1, voxelCount);
+            weightSum += weight.x;
+            weightSum += weight.y;
         }
     }
     return weightSum > 0.f ? sum / weightSum : (float3)(0.f, 0.f, 0.f);

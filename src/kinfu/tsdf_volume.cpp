@@ -69,9 +69,9 @@ try : queue_(std::move(queue)),
 
 void TsdfVolume::clear()
 {
-    // Voxels that were never observed have no defined distance. NaN makes every trilinear
-    // interpolation that touches them invalid, so the raycaster does not extract surfaces from a
-    // mixture of observed and unobserved voxels (e.g. at the border of the camera frustum).
+    // Voxels that were never observed have no defined distance. The raycaster recognizes them by the
+    // NaN: its surface search interpolates the observed corners of a cell only, and it computes no
+    // normal where a corner is unobserved (e.g. at the border of the camera frustum).
     const std::size_t bytes = sizeof(float) * voxelCount(settings_);
     try {
         queue_.enqueueFillBuffer(values_, std::numeric_limits<float>::quiet_NaN(), 0, bytes);

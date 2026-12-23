@@ -2,6 +2,7 @@
 # - that tracking fails exactly for the frames in TRACKING_FAILURES (default: none), and that
 #   these frames are not fused, with no times of the fusion, and keep the pose of the previous frame
 #   if they have one,
+# - that exactly the frames that the pipeline tracked have the times of the tracking,
 # - that the placement of the volume is discarded exactly after the frames in DISCARDED_PLACEMENTS
 #   (default: none),
 # - that the trajectory has the poses of the frames from FIRST_POSE (default: 0) on, the frames in
@@ -131,11 +132,30 @@ foreach(frame IN LISTS failures)
             message(FATAL_ERROR "Frame ${frame} was not tracked, but its pose differs from the one of the previous frame")
         endif()
         list(APPEND failuresWithAPose ${poseIndex})
+        # The volume was placed before the frame, so the frame was tracked and has the outcome of the ICP
+        if(NOT output MATCHES "Frame: ${frame} not integrated[^\n]*\n(Volume placement discarded[^\n]*\n)?ICP: status=")
+            message(FATAL_ERROR "The outcome of the ICP of frame ${frame} is not reported")
+        endif()
     endif()
     # The lines of the frame follow its "Frame:" line up to the model agreement of the next frame
-    set(otherLines "(Volume placement discarded[^\n]*\n|ICP[^\n]*\n|Frame time[^\n]*\n|Preprocessing time[^\n]*\n)*")
-    if(output MATCHES "Frame: ${frame} not integrated[^\n]*\n${otherLines}(TSDF integration|Raycast|Model pyramid) time")
+    set(otherLines "(Volume placement discarded[^\n]*\n|(ICP|Frame time|Preprocessing time|Model pyramid time)[^\n]*\n)*")
+    if(output MATCHES "Frame: ${frame} not integrated[^\n]*\n${otherLines}(TSDF integration|Raycast) time")
         message(FATAL_ERROR "Frame ${frame} was not fused, but times of its fusion are reported")
+    endif()
+endforeach()
+
+# A frame that the pipeline tracked, fused or not, has the outcome of the ICP and the times of the ICP
+# and of the pyramid of the model that it was tracked against. Without a line of the ICP, a frame was
+# not tracked and has neither time.
+set(trackedFrame "ICP: status=[^\n]*\nFrame time: [^\n]*\nPreprocessing time: [^\n]*\nModel pyramid time: [^\n]*\nICP time: ")
+string(REGEX MATCHALL "${trackedFrame}" trackedFrames "${output}")
+list(LENGTH trackedFrames trackedFrameCount)
+foreach(line "ICP: status=" "Model pyramid time: " "ICP time: ")
+    string(REGEX MATCHALL "${line}" lines "${output}")
+    list(LENGTH lines lineCount)
+    if(NOT lineCount EQUAL trackedFrameCount)
+        message(FATAL_ERROR "The output has ${lineCount} lines '${line}...', but ${trackedFrameCount} frames with every "
+                            "line of the tracking")
     endif()
 endforeach()
 
