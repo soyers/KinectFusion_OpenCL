@@ -105,6 +105,8 @@ std::variant<Options, HelpRequest> parseCommandLine(int argc, const char* const 
                    "OpenCL device, gt uses the ground truth poses of the sequence")
         ->check(CLI::IsMember({nameOf(Tracker::GroundTruth), nameOf(Tracker::OpenclIcp)}))
         ->capture_default_str();
+    app.add_flag("!--no-relocalization", settings.relocalization,
+                 "Do not search for the camera in the volume when its tracking has failed");
 
     app.add_option("--volume-res", settings.volume.resolution,
                    "Resolution of the voxel grid (1.." + std::to_string(TsdfVolume::kMaxResolution) + ")")
@@ -159,6 +161,7 @@ std::string describe(const Options& options)
          << "cy: " << options.camera.cy << '\n'
          << "depth-scale: " << options.camera.depthScale << '\n'
          << "tracker: " << nameOf(options.tracker) << '\n'
+         << "relocalization: " << (settings.relocalization ? "yes" : "no") << '\n'
          << "volume-res: " << settings.volume.resolution << '\n'
          << "volume-size: " << settings.volume.size << '\n'
          << "depth-min: " << settings.depthRange.min << '\n'

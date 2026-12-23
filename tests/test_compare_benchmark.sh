@@ -256,6 +256,11 @@ check groundtruth_tracking 1 "tracking" "frame 11 is tracked in one run only" --
 # Invalid arguments and runs that can not be compared
 check no_rules 2 "" "--rules is required" "$work/icp" "$work/icp_copy"
 check wrong_mode 2 "" "is not a run with parameters.use_icp 0" --rules groundtruth "$work/icp" "$work/icp_copy"
+copy_run "$work/icp" "$work/relocalization"
+echo "relocalization yes" >> "$work/relocalization/summary.txt"
+check relocalization 2 "" "is a run with --relocalization" --rules xyz "$work/icp" "$work/relocalization"
+set_summary "$work/relocalization" relocalization no
+check no_relocalization 0 "" "RESULT PASS" --rules xyz "$work/icp" "$work/relocalization"
 copy_run "$work/icp" "$work/other_frame_set"
 set_summary "$work/other_frame_set" frame_set.cksum 1
 check other_frame_set 2 "" "the runs differ in frame_set.cksum" --rules xyz "$work/icp" "$work/other_frame_set"

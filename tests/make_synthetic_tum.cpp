@@ -6,18 +6,25 @@
 //
 //   make_synthetic_tum <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]
 //                                             [--depth-scale <units per metre>] [--empty-frame <i>]
-//                                             [--sparse-frame <i>]]
+//                                             [--sparse-frame <i>] [--turned-frame <i>]
+//                                             [--scene default|clutter]]
 //
 // --untrackable-frame replaces frame i by a view from 0.6 m further back, a jump that the tracker
 // can not follow: the ICP of the pipeline pairs only points at most 0.10 m apart
 // (IcpSettings::maxDistance), so it finds no correspondences, and it accepts at most 0.15 m of motion
-// between two frames (IcpSolverSettings::maxTranslation).
+// between two frames (IcpSolverSettings::maxTranslation). The search for the camera does not find it
+// either: it starts from the places where the camera has been and pairs points at most 0.25 m apart.
 // --resized-frame renders frame i with half the image size (and half the focal lengths).
 // --depth-scale writes the depth in other units than the 5000 per metre of the TUM sequences.
 // --empty-frame writes frame i without a valid depth.
 // --sparse-frame keeps only the depths of frame i in a centred square of 111 x 111 pixels, 4% of
 // the image: enough to place the volume (see Pipeline::processFrame), too few for tracking the next
 // complete frame against the model predicted from them.
+// --turned-frame turns the camera of frame i to the right by 20 degrees, more than the tracker accepts
+// between two frames (IcpSolverSettings::maxRotationDeg): the pipeline has to find the camera in the
+// volume, at this frame and at the next one, which looks ahead again.
+// --scene clutter shows a scene with more relief than the default one: the pipeline only accepts a camera
+// that it found if the frame determines the pose well.
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -38,6 +45,8 @@ int main(int argc, char* argv[])
     float depthScale = 5000.f;
     int emptyFrame = -1;
     int sparseFrame = -1;
+    int turnedFrame = -1;
+    synthetic::Scene scene = synthetic::defaultScene();
     bool valid = argc == 2 || (argc >= 3 && argc % 2 == 1);
     for (int i = 3; valid && i + 1 < argc; i += 2) {
         const std::string option = argv[i];
@@ -51,6 +60,12 @@ int main(int argc, char* argv[])
             emptyFrame = std::atoi(argv[i + 1]);
         else if (option == "--sparse-frame")
             sparseFrame = std::atoi(argv[i + 1]);
+        else if (option == "--turned-frame")
+            turnedFrame = std::atoi(argv[i + 1]);
+        else if (option == "--scene" && argv[i + 1] == std::string("clutter"))
+            scene = synthetic::clutterScene();
+        else if (option == "--scene" && argv[i + 1] == std::string("default"))
+            scene = synthetic::defaultScene();
         else
             valid = false;
     }
@@ -59,10 +74,11 @@ int main(int argc, char* argv[])
         return frame == -1 || (frame >= first && frame < frames);
     };
     if (!valid || !validFrame(untrackableFrame, 1) || !validFrame(resizedFrame, 1) || !validFrame(emptyFrame, 0) ||
-        !validFrame(sparseFrame, 0) || !(depthScale > 0.f)) {
+        !validFrame(sparseFrame, 0) || !validFrame(turnedFrame, 1) || !(depthScale > 0.f)) {
         std::cerr << "usage: " << argv[0]
                   << " <output dir> [<frames> [--untrackable-frame <i>] [--resized-frame <i>]"
-                     " [--depth-scale <units per metre>] [--empty-frame <i>] [--sparse-frame <i>]]"
+                     " [--depth-scale <units per metre>] [--empty-frame <i>] [--sparse-frame <i>]"
+                     " [--turned-frame <i>] [--scene default|clutter]]"
                   << std::endl;
         return 2;
     }
@@ -70,7 +86,6 @@ int main(int argc, char* argv[])
     std::filesystem::create_directories(out / "depth");
     std::filesystem::create_directories(out / "rgb");
 
-    const synthetic::Scene scene = synthetic::defaultScene();
     const synthetic::Intrinsics intr = synthetic::Intrinsics::tum();
 
     // Arbitrary transformation from the scene to the "world" frame of the ground truth
@@ -86,6 +101,8 @@ int main(int argc, char* argv[])
     if (untrackableFrame >= 0)
         poses[untrackableFrame] =
             poses[untrackableFrame] * synthetic::makePose(0.f, 0.f, Eigen::Vector3f(0.f, 0.f, -0.6f));
+    if (turnedFrame >= 0)
+        poses[turnedFrame] = poses[turnedFrame] * synthetic::makePose(20.f, 0.f, Eigen::Vector3f::Zero());
     for (int i = 0; i < frames; ++i) {
         const synthetic::Intrinsics frameIntrinsics = i == resizedFrame ? intr.scaled(2) : intr;
         const synthetic::Rendering r = synthetic::render(scene, frameIntrinsics, poses[i], 4.f);
