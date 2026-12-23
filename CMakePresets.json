@@ -40,10 +40,10 @@
     },
     {
       "name": "asan-ubsan",
-      "displayName": "Debug with AddressSanitizer and UndefinedBehaviorSanitizer, warnings are errors",
+      "displayName": "Debug with AddressSanitizer and UndefinedBehaviorSanitizer at -O1, warnings are errors",
       "inherits": ["debug", "warnings-as-errors"],
       "cacheVariables": {
-        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+        "CMAKE_CXX_FLAGS": "-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
       }
     },
     {
