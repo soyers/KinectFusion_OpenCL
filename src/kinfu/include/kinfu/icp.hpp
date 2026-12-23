@@ -16,7 +16,7 @@
 namespace kinfu {
 
 namespace detail {
-struct IcpReduction;
+struct IcpCommands;
 }
 
 struct IcpStatistics {
@@ -28,7 +28,7 @@ struct IcpStatistics {
     double rmse = 0.;               // point-to-plane residual of the inliers [m]
     double minEigenvalueRatio = 0.; // smallest to largest eigenvalue of the scaled normal equations
     int constrainedDirections = 0;  // eigen-directions of the scaled normal equations that were updated
-    bool converged = false;         // level 0 ended early by the update criterion (not required for Ok)
+    bool converged = false;         // the last update on level 0 was below minUpdate (not required for Ok)
 };
 
 struct IcpResult {
@@ -40,21 +40,23 @@ struct IcpResult {
 };
 
 // Point-to-plane ICP with projective data association, coarse to fine over the pyramid levels.
-// Every iteration evaluates the normal equations on the device (kernels/icp.cl) and solves them on
-// the host. Owns its kernel and buffers, allocated once for the image size, and keeps
-// no other state: a result depends on the arguments of track only. Not thread-safe.
+// The device iterates on its own (kernels/icp.cl): every iteration evaluates the normal equations,
+// solves them and updates the pose. The host enqueues all iterations of a frame at once and waits
+// once, for the result; the iterations that remain when a level ends early return at once. Owns its
+// kernels and buffers, allocated once for the image size, and keeps no other state: a result depends
+// on the arguments of track only. Not thread-safe.
 class Icp {
 public:
-    // Limits of the reduction's work-group size ICP_WG, a compile-time constant of the program.
+    // Limits of the work-group size ICP_WG of the kernels, a compile-time constant of the program.
     static constexpr int kMinWorkGroupSize = 64;
     static constexpr int kMaxWorkGroupSize = 256;
 
-    // Builds the program of the reduction (kernels/icp_layout.h and kernels/icp.cl) for device with
+    // Builds the program of the ICP (kernels/icp_layout.h and kernels/icp.cl) for device with
     // the largest power of two ICP_WG <= maxWorkGroupSize that the device runs: within its
     // work-group and work-item limits, with the reduction array
     // float[ICP_LAYOUT_SIZE][ICP_LOCAL_SUMS(ICP_WG)] in its local memory, and within the limit of
-    // the compiled kernel (CL_KERNEL_WORK_GROUP_SIZE), which its register usage can lower: ICP_WG
-    // is halved and the program rebuilt while the kernel does not support it. Throws
+    // the compiled kernels (CL_KERNEL_WORK_GROUP_SIZE), which their register usage can lower: ICP_WG
+    // is halved and the program rebuilt while a kernel does not support it. Throws
     // std::invalid_argument if maxWorkGroupSize < kMinWorkGroupSize and gpu::Error if no size of
     // at least kMinWorkGroupSize fits. extraOptions are appended to the build options
     // (e.g. -Werror).
@@ -65,13 +67,13 @@ public:
     // The work-group size ICP_WG of a program built by buildProgram.
     [[nodiscard]] static int workGroupSize(const cl::Program& program, const cl::Device& device);
 
-    // program: built by buildProgram for the device of queue. Throws std::invalid_argument for
-    // invalid intrinsics or settings or a reduction whose ICP_WG the device does not run (not built
-    // by buildProgram), and gpu::Error for a program without the reduction or if the device cannot
-    // allocate the buffers.
+    // The queue must be in order and the program built by buildProgram for its device. Throws
+    // std::invalid_argument for invalid intrinsics or settings or a program whose ICP_WG the device
+    // does not run, and gpu::Error for a program without the kernels or if the device cannot allocate
+    // the buffers.
     Icp(const cl::Context& context, cl::CommandQueue queue, const cl::Program& program, const Intrinsics& intrinsics,
         const IcpSettings& settings);
-    // A copy would share the buffer of the partial sums
+    // A copy would share the buffers
     Icp(const Icp&) = delete;
     Icp& operator=(const Icp&) = delete;
     Icp(Icp&&) = default;
@@ -92,18 +94,20 @@ public:
                                   const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events = nullptr);
 
 private:
-    // The reduction of the normal equations (icp_program.hpp), run by track and by the tests of the kernel
-    friend struct detail::IcpReduction;
+    // The commands of track (icp_program.hpp), which the tests of the kernels enqueue one by one
+    friend struct detail::IcpCommands;
 
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;
     IcpSettings settings_;
-    cl::KernelFunctor<cl::Buffer, cl::Buffer, cl::Buffer, cl::Buffer, cl_uint, cl_uint, cl_float16, cl_float4, cl_float,
-                      cl_float, cl::Buffer>
+    cl::KernelFunctor<cl_float16, cl::Buffer> start_;
+    cl::KernelFunctor<cl::Buffer, cl::Buffer, cl::Buffer, cl::Buffer, cl_uint, cl_uint, cl_float4, cl_float, cl_float,
+                      cl_int, cl::Buffer, cl::Buffer>
         reduce_;
+    cl::KernelFunctor<cl::Buffer, cl_uint, cl_int, cl_float, cl_float, cl_float, cl::Buffer> solve_;
     int workGroupSize_;
-    std::vector<float> hostPartialSums_;
-    cl::Buffer partialSums_;
+    cl::Buffer partialSums_; // of the work-groups of the last iteration
+    cl::Buffer state_;       // IcpState of kernels/icp_layout.h
 };
 
 } // namespace kinfu

@@ -36,6 +36,11 @@ using PointScene = std::vector<SurfacePoint>;
 // but validly: scaled eigenvalue ratio about 1.2e-4.
 [[nodiscard]] PointScene weaklyConstrainedScene();
 
+// A plane at 1.5 m whose normals scatter by 0.5 deg per axis: the motions in the plane are not
+// observable, the scatter of the normals only makes them look weakly constrained, with scaled eigenvalue
+// ratios below the default of IcpSolverSettings::degeneracyThreshold.
+[[nodiscard]] PointScene noisyPlane();
+
 // Normal equations at the estimate of T_prev_camera for exact correspondences: every model point
 // is paired with the current point T_true^-1 p that it truly corresponds to.
 [[nodiscard]] IcpSystem exactSystem(const PointScene& model, const Eigen::Isometry3d& T_true,

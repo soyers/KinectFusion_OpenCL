@@ -2,7 +2,7 @@
 
 #include "kinfu/pose.hpp"
 
-namespace kinfu {
+namespace kinfu::test {
 
 Eigen::Isometry3d applyIncrement(const Vector6d& x, const Eigen::Isometry3d& pose)
 {
@@ -18,4 +18,4 @@ Eigen::Isometry3d applyIncrement(const Vector6d& x, const Eigen::Isometry3d& pos
     return result;
 }
 
-} // namespace kinfu
+} // namespace kinfu::test

@@ -4,31 +4,33 @@
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <CL/opencl.hpp>
 
-#include "icp_solver.hpp"
+#include "kernels/icp_layout.h"
 #include "kinfu/icp.hpp"
 
 namespace kinfu::detail {
 
-// The reduction of the normal equations of one ICP iteration, the part of Icp that runs on the device
-// (kernels/icp.cl): the sums of the per-pixel contributions on level (0 to kPyramidLevels - 1) at the
-// pose T_prev_camera, added up in double. Deterministic: the work distribution depends on the problem
-// size only. If events is given, the events of all enqueued commands are appended (for profiling).
-// Throws std::invalid_argument for another level or a pyramid that does not match the intrinsics of
-// the Icp. A friend of Icp, which tracks with it and which the tests of the kernel call directly.
-struct IcpReduction {
-    [[nodiscard]] static IcpSums run(Icp& icp, const VertexNormalPyramid& current, const VertexNormalPyramid& model,
-                                     int level, const Eigen::Isometry3d& T_prev_camera,
-                                     std::vector<cl::Event>* events = nullptr);
+// The commands that Icp::track enqueues (kernels/icp.cl): the start at a pose, then count iterations at a
+// time on a level (0 to kPyramidLevels - 1) of pyramids that match the intrinsics of the Icp, then the
+// only command that the host waits for, the read of the state after the last iteration that ran. If
+// events is given, the event of every command is appended (for profiling). Deterministic: the work
+// distribution depends on the problem size only. A friend of Icp, which tracks with them and whose
+// tests run single iterations. They throw the exceptions of the OpenCL bindings.
+struct IcpCommands {
+    static void enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events = nullptr);
+    static void enqueueIterations(Icp& icp, const VertexNormalPyramid& current, const VertexNormalPyramid& model,
+                                  int level, int count, std::vector<cl::Event>* events = nullptr);
+    [[nodiscard]] static IcpState readState(const Icp& icp, std::vector<cl::Event>* events = nullptr);
 };
 
-// The choice of the reduction's work-group size ICP_WG in Icp::buildProgram, apart from OpenCL so
+// The choice of the work-group size of the reductions ICP_WG in Icp::buildProgram, apart from OpenCL so
 // that it can be tested without a device. Tries the powers of two from Icp::kMaxWorkGroupSize down
 // to Icp::kMinWorkGroupSize and skips those above maxWorkGroupSize or beyond the device's limits
 // (deviceSupports(size) is false). For the others, buildAndQueryKernelLimit(size) builds the
-// program with ICP_WG = size and returns the number of work-items its compiled kernel supports
+// program with ICP_WG = size and returns the number of work-items its compiled kernels support
 // (CL_KERNEL_WORK_GROUP_SIZE). Returns the first size that the compiled kernel supports, which is
 // the last size built, and nothing if there is none.
 [[nodiscard]] std::optional<int> selectWorkGroupSize(int maxWorkGroupSize, std::predicate<int> auto deviceSupports,
@@ -42,7 +44,7 @@ struct IcpReduction {
     return std::nullopt;
 }
 
-// Builds the program of the reduction with ICP_WG = workGroupSize, whether or not the device
+// Builds the program of the ICP with ICP_WG = workGroupSize, whether or not the device
 // supports it, and extraOptions appended to the build options.
 [[nodiscard]] cl::Program buildIcpProgram(const cl::Context& context, const cl::Device& device, int workGroupSize,
                                           std::string_view extraOptions);

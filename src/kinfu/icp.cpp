@@ -14,23 +14,28 @@
 #include "gpu/kernel_arguments.hpp"
 #include "gpu/launch.hpp"
 #include "gpu/program.hpp"
+#include "icp_checks.hpp"
 #include "icp_program.hpp"
-#include "icp_solver.hpp"
 #include "kernels/icp_layout.h"
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/error.hpp"
-#include "se3.hpp"
+#include "kinfu/pose.hpp"
 
 namespace kinfu {
 namespace {
 
-constexpr const char* kKernelName = "icp_reduce";
+// The kernels that run in work-groups of ICP_WG work-items (kernels/icp.cl)
+constexpr const char* kReduceKernel = "icp_reduce";
+constexpr const char* kSolveKernel = "icp_solve";
 
-// The kernel writes the ICP_LAYOUT_SIZE sums of a work-group with one work-item each.
-static_assert(Icp::kMinWorkGroupSize >= static_cast<int>(kIcpLayoutSize));
+static_assert(ICP_LEVELS == kPyramidLevels);
+// icp_reduce writes the sums of a work-group with one work-item each.
+static_assert(Icp::kMinWorkGroupSize >= ICP_LAYOUT_SIZE);
+// The host reads the struct that the kernels write: no padding, whatever the compiler
+static_assert(sizeof(IcpState) == 4 * (12 + 1 + 1 + ICP_LEVELS + ICP_LAYOUT_SIZE + 1 + 1));
 
 // Work-groups of the reduction of a level: about 8 pixels per work-item, at most 256 groups.
-// Enough parallelism for an integrated GPU while the host adds up only a few thousand partial
+// Enough parallelism for an integrated GPU while icp_solve adds up only a few thousand partial
 // sums. It depends on the problem size only, not on the device's compute units, so the
 // summation order and with it the result are reproducible.
 int reductionGroups(int pixels, int workGroupSize)
@@ -48,18 +53,26 @@ bool deviceSupports(const cl::Device& device, int workGroupSize)
     const auto workItems = static_cast<std::size_t>(workGroupSize);
     return workItems <= device.getInfo<CL_DEVICE_MAX_WORK_GROUP_SIZE>() &&
            workItems <= device.getInfo<CL_DEVICE_MAX_WORK_ITEM_SIZES>()[0] &&
-           kIcpLayoutSize * ICP_LOCAL_SUMS(workItems) * sizeof(float) <= device.getInfo<CL_DEVICE_LOCAL_MEM_SIZE>();
+           ICP_LAYOUT_SIZE * ICP_LOCAL_SUMS(workItems) * sizeof(float) <= device.getInfo<CL_DEVICE_LOCAL_MEM_SIZE>();
 }
 
-// The work-group size the compiled reduction kernel requires (ICP_WG), checked against the
-// assumptions of the reduction and the limit of the compiled kernel on the device.
-int compiledWorkGroupSize(const cl::Kernel& kernel, const cl::Device& device)
+// The number of work-items that both compiled kernels with work-groups of ICP_WG support on the device
+std::size_t compiledLimit(const cl::Program& program, const cl::Device& device)
 {
-    const std::size_t size = kernel.getWorkGroupInfo<CL_KERNEL_COMPILE_WORK_GROUP_SIZE>(device)[0];
-    if (size < kIcpLayoutSize || (size & (size - 1)) != 0)
+    return std::min(cl::Kernel(program, kReduceKernel).getWorkGroupInfo<CL_KERNEL_WORK_GROUP_SIZE>(device),
+                    cl::Kernel(program, kSolveKernel).getWorkGroupInfo<CL_KERNEL_WORK_GROUP_SIZE>(device));
+}
+
+// The work-group size that the compiled kernels require (ICP_WG), checked against the assumptions of
+// the reduction and the limits of the compiled kernels on the device.
+int compiledWorkGroupSize(const cl::Program& program, const cl::Device& device)
+{
+    const std::size_t size =
+        cl::Kernel(program, kReduceKernel).getWorkGroupInfo<CL_KERNEL_COMPILE_WORK_GROUP_SIZE>(device)[0];
+    if (size < ICP_LAYOUT_SIZE || (size & (size - 1)) != 0)
         throw std::invalid_argument("Icp: ICP_WG must be a power of two of at least " +
-                                    std::to_string(kIcpLayoutSize));
-    if (size > kernel.getWorkGroupInfo<CL_KERNEL_WORK_GROUP_SIZE>(device))
+                                    std::to_string(ICP_LAYOUT_SIZE));
+    if (size > compiledLimit(program, device))
         throw std::invalid_argument("Icp: the program was built with ICP_WG=" + std::to_string(size) +
                                     ", which the compiled kernel does not support on " +
                                     device.getInfo<CL_DEVICE_NAME>() + "; build it with Icp::buildProgram");
@@ -69,7 +82,8 @@ int compiledWorkGroupSize(const cl::Kernel& kernel, const cl::Device& device)
 // The rules of the solver; every test is written so that NaN fails it
 void validate(const IcpSolverSettings& solver)
 {
-    if (!(solver.degeneracyThreshold >= 0. && solver.degeneracyThreshold < 1.))
+    // In float, like the kernel compares it: a threshold of 1 leaves every direction out
+    if (!(solver.degeneracyThreshold >= 0. && static_cast<float>(solver.degeneracyThreshold) < 1.f))
         throw std::invalid_argument("Icp: the degeneracy threshold must be in [0, 1)");
     if (!(solver.minInliers >= 1 && solver.minInlierFraction >= 0. && solver.minInlierFraction <= 1.))
         throw std::invalid_argument("Icp: a level needs at least one inlier, and a fraction of its pixels in [0, 1]");
@@ -79,6 +93,17 @@ void validate(const IcpSolverSettings& solver)
                                     "of (0, 180] degrees");
     if (!(solver.minInlierRatio >= 0. && solver.minInlierRatio <= 1.))
         throw std::invalid_argument("Icp: the inlier ratio must be in [0, 1]");
+}
+
+// The pose of state, whose rotation has the rounding of float, as a rigid transformation in double
+Eigen::Isometry3d poseOf(const IcpState& state)
+{
+    using Rows = Eigen::Matrix<float, 3, 4, Eigen::RowMajor>;
+    const Eigen::Matrix<double, 3, 4> rows = Eigen::Map<const Rows>(state.pose).cast<double>();
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    pose.linear() = nearestRotation(rows.leftCols<3>());
+    pose.translation() = rows.col(3);
+    return pose;
 }
 
 const IcpSettings& validated(const IcpSettings& settings)
@@ -115,7 +140,7 @@ try {
         maxWorkGroupSize, [&device](int size) { return deviceSupports(device, size); },
         [&](int size) {
             program = detail::buildIcpProgram(context, device, size, extraOptions);
-            return cl::Kernel(program, kKernelName).getWorkGroupInfo<CL_KERNEL_WORK_GROUP_SIZE>(device);
+            return compiledLimit(program, device);
         });
     if (!selected)
         throw gpu::Error(device.getInfo<CL_DEVICE_NAME>() + " cannot run the ICP reduction in work-groups of " +
@@ -129,7 +154,7 @@ try {
 
 int Icp::workGroupSize(const cl::Program& program, const cl::Device& device)
 try {
-    return compiledWorkGroupSize(cl::Kernel(program, kKernelName), device);
+    return compiledWorkGroupSize(program, device);
 } catch (const cl::Error& error) {
     gpu::rethrow("querying the work-group size of the ICP reduction", error);
 }
@@ -139,15 +164,19 @@ Icp::Icp(const cl::Context& context, cl::CommandQueue queue, const cl::Program& 
 try : queue_(std::move(queue)),
       intrinsics_(validated(intrinsics)),
       settings_(validated(settings)),
-      reduce_(program, kKernelName),
-      workGroupSize_(compiledWorkGroupSize(reduce_.getKernel(), queue_.getInfo<CL_QUEUE_DEVICE>())),
-      hostPartialSums_(kIcpLayoutSize * static_cast<std::size_t>(
-                                            reductionGroups(intrinsics.width * intrinsics.height, workGroupSize_))),
-      // The host reads the partial sums after every iteration, so they live in host-visible
-      // memory: a read from device memory goes through a staging copy instead, which cost
-      // about 0.1 ms per iteration on an AMD iGPU.
-      partialSums_(gpu::createBuffer(context, CL_MEM_WRITE_ONLY | CL_MEM_HOST_READ_ONLY | CL_MEM_ALLOC_HOST_PTR,
-                                     sizeof(float) * hostPartialSums_.size(), "the partial sums of the ICP")) {
+      start_(program, "icp_start"),
+      reduce_(program, kReduceKernel),
+      solve_(program, kSolveKernel),
+      workGroupSize_(compiledWorkGroupSize(program, queue_.getInfo<CL_QUEUE_DEVICE>())),
+      partialSums_(gpu::createBuffer(
+          context, CL_MEM_READ_WRITE | CL_MEM_HOST_NO_ACCESS,
+          sizeof(float) * ICP_LAYOUT_SIZE *
+              static_cast<std::size_t>(reductionGroups(intrinsics.width * intrinsics.height, workGroupSize_)),
+          "the partial sums of the ICP")),
+      // In host-visible memory: a read from device memory goes through a staging copy, which cost
+      // about 0.1 ms on an AMD iGPU.
+      state_(gpu::createBuffer(context, CL_MEM_READ_WRITE | CL_MEM_HOST_READ_ONLY | CL_MEM_ALLOC_HOST_PTR,
+                               sizeof(IcpState), "the state of the ICP")) {
 } catch (const cl::Error& error) {
     gpu::rethrow("setting up the ICP", error);
 }
@@ -155,73 +184,89 @@ try : queue_(std::move(queue)),
 IcpResult Icp::track(const VertexNormalPyramid& current, const VertexNormalPyramid& model,
                      const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events)
 {
-    const IcpSolver solver(settings_.solver);
-    Eigen::Isometry3d pose = initialGuess;
-    IcpStatistics statistics;
-    IcpSystem system{};
-    for (int l = kPyramidLevels - 1; l >= 0; --l) {
-        const Intrinsics level = intrinsics_.level(l);
-        const auto index = static_cast<std::size_t>(l);
-        for (int i = 0; i < settings_.iterations[index]; ++i) {
-            system = IcpSystem::fromSums(detail::IcpReduction::run(*this, current, model, l, pose, events));
-            const IcpStep step = solver.solve(system, std::int64_t{level.width} * level.height);
-            statistics.iterations[index] = i + 1;
-            statistics.inliers = static_cast<std::int64_t>(std::llround(system.inliers));
-            statistics.validPoints = static_cast<std::int64_t>(std::llround(system.validPoints));
-            statistics.rmse = system.inliers > 0. ? std::sqrt(system.squaredResidualSum / system.inliers) : 0.;
-            statistics.minEigenvalueRatio = step.minEigenvalueRatio;
-            statistics.constrainedDirections = step.constrainedDirections;
-            if (step.status != TrackingStatus::Ok)
-                return {step.status, initialGuess, statistics};
-            pose = applyIncrement(step.x, pose);
-            if (step.displacement < settings_.minUpdate) {
-                statistics.converged = l == 0;
-                break;
-            }
-        }
+    if (!current.fits(intrinsics_) || !model.fits(intrinsics_))
+        throw std::invalid_argument("Icp: a pyramid does not match the intrinsics");
+    IcpState state;
+    try {
+        detail::IcpCommands::enqueueStart(*this, initialGuess, events);
+        for (int l = kPyramidLevels - 1; l >= 0; --l)
+            detail::IcpCommands::enqueueIterations(*this, current, model, l,
+                                                   settings_.iterations[static_cast<std::size_t>(l)], events);
+        state = detail::IcpCommands::readState(*this, events);
+    } catch (const cl::Error& error) {
+        gpu::rethrow("tracking the camera with the ICP", error);
     }
-    // system is from the last iteration on level 0, which always runs, reduced at the pose before its
+
+    const double inliers = state.sums[ICP_INLIERS];
+    const double validPoints = state.sums[ICP_VALID];
+    IcpStatistics statistics;
+    std::ranges::copy(state.iterations, statistics.iterations.begin());
+    statistics.inliers = std::llround(inliers);
+    statistics.validPoints = std::llround(validPoints);
+    statistics.rmse = inliers > 0. ? std::sqrt(state.sums[ICP_RESIDUAL_SQUARED] / inliers) : 0.;
+    statistics.minEigenvalueRatio = state.minEigenvalueRatio;
+    statistics.constrainedDirections = state.constrainedDirections;
+    if (state.status != ICP_OK)
+        return {state.status == ICP_DIVERGED ? TrackingStatus::Diverged : TrackingStatus::NotEnoughCorrespondences,
+                initialGuess, statistics};
+    statistics.converged = state.openLevels == 0;
+
+    // The last iteration ran on level 0, where one always runs, and reduced at the pose before its
     // update: the motion rule judges the final pose, the inlier rule the last reduction.
-    const TrackingStatus status = solver.checkPlausibility(pose, system);
+    const Eigen::Isometry3d pose = poseOf(state);
+    const TrackingStatus status = checkPlausibility(settings_.solver, pose, inliers, validPoints);
     return {status, status == TrackingStatus::Ok ? pose : initialGuess, statistics};
 }
 
-IcpSums detail::IcpReduction::run(Icp& icp, const VertexNormalPyramid& current, const VertexNormalPyramid& model,
-                                  int level, const Eigen::Isometry3d& T_prev_camera, std::vector<cl::Event>* events)
+void detail::IcpCommands::enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events)
 {
-    if (level < 0 || level >= kPyramidLevels)
-        throw std::invalid_argument("Icp: no pyramid level " + std::to_string(level));
-    if (!current.fits(icp.intrinsics_) || !model.fits(icp.intrinsics_))
-        throw std::invalid_argument("Icp: a pyramid does not match the intrinsics");
+    const cl::EnqueueArgs launch(icp.queue_, cl::NDRange(1));
+    gpu::record(events, icp.start_(launch, gpu::toFloat16(initialGuess), icp.state_));
+}
+
+void detail::IcpCommands::enqueueIterations(Icp& icp, const VertexNormalPyramid& current,
+                                            const VertexNormalPyramid& model, int level, int count,
+                                            std::vector<cl::Event>* events)
+{
     const Intrinsics intrinsics = icp.intrinsics_.level(level);
     const VertexNormalPyramid::Level& currentMaps = current.level(level);
     const VertexNormalPyramid::Level& modelMaps = model.level(level);
     const IcpSettings& settings = icp.settings_;
-    std::vector<float>& hostPartialSums = icp.hostPartialSums_;
     const auto workGroupSize = static_cast<std::size_t>(icp.workGroupSize_);
     const auto groups =
         static_cast<std::size_t>(reductionGroups(intrinsics.width * intrinsics.height, icp.workGroupSize_));
     const float minCosAngle = std::cos(settings.maxAngleDeg * std::numbers::pi_v<float> / 180.f);
-    const std::size_t count = kIcpLayoutSize * groups;
-    try {
-        const cl::EnqueueArgs launch(icp.queue_, cl::NDRange(groups * workGroupSize), cl::NDRange(workGroupSize));
-        gpu::record(events, icp.reduce_(launch, currentMaps.vertices, currentMaps.normals, modelMaps.vertices,
-                                        modelMaps.normals, static_cast<cl_uint>(intrinsics.width),
-                                        static_cast<cl_uint>(intrinsics.height), gpu::toFloat16(T_prev_camera),
-                                        gpu::toFloat4(intrinsics), settings.maxDistance, minCosAngle,
-                                        icp.partialSums_));
-        cl::Event download;
-        icp.queue_.enqueueReadBuffer(icp.partialSums_, CL_TRUE, 0, sizeof(float) * count, hostPartialSums.data(),
-                                     nullptr, &download);
-        gpu::record(events, download);
-    } catch (const cl::Error& error) {
-        gpu::rethrow("reducing the normal equations of the ICP", error);
-    }
+    // Rounded up, so that the number does not change in float: a comparison with a count of inliers
+    // gives the same result (exact for levels of up to 2^24 pixels, like the counts themselves)
+    const double minInliers =
+        std::ceil(requiredInliers(settings.solver, std::int64_t{intrinsics.width} * intrinsics.height));
 
-    IcpSums sums{};
-    for (std::size_t i = 0; i < count; ++i)
-        sums[i % kIcpLayoutSize] += hostPartialSums[i];
-    return sums;
+    // One of each for all iterations: they hold copies of the queue, and the release of a copy flushes
+    // the queue (clReleaseCommandQueue). A flush per launch made the ICP on an AMD iGPU 1.4 to 2 times
+    // slower; the one at the end of the level lets the device start on it while the host enqueues the
+    // next one.
+    const cl::EnqueueArgs reduction(icp.queue_, cl::NDRange(groups * workGroupSize), cl::NDRange(workGroupSize));
+    const cl::EnqueueArgs solution(icp.queue_, cl::NDRange(workGroupSize), cl::NDRange(workGroupSize));
+    for (int i = 0; i < count; ++i) {
+        gpu::record(events,
+                    icp.reduce_(reduction, currentMaps.vertices, currentMaps.normals, modelMaps.vertices,
+                                modelMaps.normals, static_cast<cl_uint>(intrinsics.width),
+                                static_cast<cl_uint>(intrinsics.height), gpu::toFloat4(intrinsics),
+                                settings.maxDistance, minCosAngle, level, icp.state_, icp.partialSums_));
+        gpu::record(events, icp.solve_(solution, icp.partialSums_, static_cast<cl_uint>(groups), level,
+                                       static_cast<float>(minInliers),
+                                       static_cast<float>(settings.solver.degeneracyThreshold),
+                                       static_cast<float>(settings.minUpdate), icp.state_));
+    }
+}
+
+IcpState detail::IcpCommands::readState(const Icp& icp, std::vector<cl::Event>* events)
+{
+    IcpState state;
+    cl::Event download;
+    icp.queue_.enqueueReadBuffer(icp.state_, CL_TRUE, 0, sizeof(state), &state, nullptr, &download);
+    gpu::record(events, download);
+    return state;
 }
 
 } // namespace kinfu

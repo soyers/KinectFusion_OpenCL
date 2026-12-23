@@ -4,19 +4,19 @@
 //                  uploads and converts for the fusion anyway, once before the runs)
 //   model pyramid  levels 1 and 2 of the model's vertex and normal maps
 //   ICP 4/5/10     4, 5 and 10 iterations on levels 2, 1 and 0 (early exit disabled), each a
-//                  reduction kernel and a blocking read of the partial sums
+//                  reduction kernel and a solver kernel, and one blocking read of the result
 //   ICP early exit the same with the default early exit (IcpSettings::minUpdate)
 // Every run measures every stage on two in-order queues of the device, one after the other:
 //   - with OpenCL profiling: "span" from the start of the stage's first to the end of its last
-//     command (for the ICP including the host's solves in between), "kernels" the summed kernel
-//     execution times, and "wall clock (profiling)" the host's time for the stage;
+//     command, "kernels" the summed kernel execution times, and "wall clock (profiling)" the host's
+//     time for the stage;
 //   - without profiling, which costs some time per command on some implementations: "wall clock",
 //     the host's time from the first enqueue until the stage is complete (clFinish, for the ICP
 //     the return of track).
 // Median and 95th percentile over the measured runs after the warm-up runs.
 //
-// Every ICP iteration is a round trip between device and host (read back, solve, launch), so the
-// ICP's wall clock depends on how busy the host is. The output therefore starts with the OpenCL
+// The host enqueues the commands of a stage and waits for its end, and other programs may use the
+// device, so the wall clock depends on how busy both are. The output therefore starts with the OpenCL
 // platform, device and driver versions (on Mesa's rusticl the driver version is the Mesa version)
 // and the load average (/proc/loadavg) and ends with the load average again. Versions that
 // OpenCL does not report, e.g. of libclc, have to be recorded with the output, e.g.

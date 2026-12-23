@@ -4,6 +4,7 @@
 #include <numbers>
 
 #include "kernels/icp_layout.h"
+#include "normal_sampler.hpp"
 #include "reference.hpp"
 
 namespace kinfu::test {
@@ -68,6 +69,19 @@ PointScene weaklyConstrainedScene()
     for (const SurfacePoint& p : sphereCapPoints(large, 0.3, side, 10., 3, 12))
         points.push_back(p);
     return points;
+}
+
+PointScene noisyPlane()
+{
+    PointScene plane = planePoints(1.5, 0.9, 0.7, 60, 45);
+    synthetic::NormalSampler noise(7);
+    const double sigma = radians(0.5);
+    for (SurfacePoint& p : plane) {
+        // Two statements: the evaluation order of constructor arguments differs between compilers.
+        const double x = sigma * noise();
+        p.normal = Eigen::Vector3d(x, sigma * noise(), 1.).normalized();
+    }
+    return plane;
 }
 
 IcpSystem exactSystem(const PointScene& model, const Eigen::Isometry3d& T_true, const Eigen::Isometry3d& estimate)

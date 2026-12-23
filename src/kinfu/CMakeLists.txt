@@ -11,13 +11,12 @@ add_library(kinfu STATIC
     gpu/program.cpp
     gpu/stopwatch.cpp
     icp.cpp
-    icp_solver.cpp
+    icp_checks.cpp
     input_frame.cpp
     pipeline.cpp
     pose.cpp
     preprocessing.cpp
     raycaster.cpp
-    se3.cpp
     tsdf_volume.cpp
     vertex_normal_pyramid.cpp
 )

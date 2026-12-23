@@ -80,8 +80,8 @@ tracking by the ICP of the pipeline as the executable prints it (`ICP: ...`): `s
 pyramid levels 0 (full resolution) to 2, and of the last reduction the `inliers`, the
 `valid_points` (the current points with a vertex and a normal; on level 0 at least 10% of them
 must be inliers), the point-to-plane `rmse_m` of the inliers, the `min_eigenvalue_ratio` and the
-`constrained_directions` of the normal equations and whether level 0 `converged` before its last
-iteration (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns and
+`constrained_directions` of the normal equations and whether the last update on level 0 was small
+enough to end it, `converged` (see `IcpStatistics` in [icp.hpp](../src/kinfu/include/kinfu/icp.hpp)). These columns and
 the times of the tracking (`icp_ms`, `model_pyramid_ms`, `tracking_ms`) are empty for the frames
 that the pipeline did not track: with the tracker `gt`, and the frames that place the volume or
 have too few valid depths to place it. A frame that was not fused has no times of the fusion
@@ -768,7 +768,8 @@ Gauss-Newton iteration (not part of the repository).
   about 13 times per frame. By the ratio of kernel time to wall time of the synthetic benchmark
   (`benchmark.tracking`), roughly half of the median ICP time is round trips even without load. A
   solve of the coarse levels on the device, or one read-back per level, is left to a later change,
-  with the host solver as the test oracle.
+  with the host solver as the test oracle. That change solves all levels on the device, see
+  [2026-12-23](#2026-12-23-solve-of-the-icp-on-the-device-commit-ab8e842).
 * The vertices of the current frame recomputed from the depth inside the ICP kernel. Measured
   on the ICP before its integration, it saves 0.4 to 0.8 ms of kernel time with the same results,
   at most 2% of the frame time of 47 ms of the calm session, at the price of another interface of
@@ -1202,3 +1203,99 @@ pipeline has no relocalization, so it can lose the rest of the run.
 No plausibility check is added. The near fraction loses a run tracked without a wrong motion.
 The limit on points behind the model fails the added criterion in aggregate and still misses
 known wrong motions. It is worth testing again together with relocalization.
+
+### 2026-12-23: Solve of the ICP on the device, commit ab8e842
+
+The device solves the normal equations of the ICP and updates the pose itself. The host enqueues all
+iterations of a frame and waits once, for the result, instead of after every iteration (see "Host
+round trips or a solve on the device" in the [decisions](#decisions-on-real-data) of 2026-12-18).
+
+The runs compare commit ab8e842 with the program before it, commit 4b57cff. Their outputs name the
+revisions `d02dc7d` and `f673f10`, which have the same sources of the program. Both were built with the
+`release` preset in the target `gpu` of `ci/Dockerfile`, limited to 2 CPUs, and ran in turn on the
+machine of the baselines, on its integrated GPU (AMD Radeon Graphics, renoir, Mesa 26.2.4), which
+also drives the display. Other work ran on the machine: the load average over one minute was 7 to 25
+at the start of the runs.
+
+#### Accuracy and robustness
+
+The poses change by the rounding of the solver, which computes in float now, and with them, in some
+frames, the iteration that falls below `IcpSettings::minUpdate`: 12.35 instead of 12.33 iterations per
+frame on fr1/xyz and 13.79 instead of 13.94 on fr1/desk. All rules of `tools/compare_benchmark.sh` pass
+with `--ignore-parameter normal_deriv_trunc_m`, against the baselines of the CPU ICP and of the ground
+truth:
+
+| Run | ATE RMSE, before / after | RPE (1 frame) RMSE after | Largest RPE (1 frame) after | First loss, before / after |
+|-----|--------------------------|--------------------------|-----------------------------|----------------------------|
+| fr1/xyz | 15.26 / 15.26 mm | 3.248 mm, 0.4861° | 10.67 mm, 1.785° | none / none |
+| fr1/desk, frames 0 to 129 | 23.55 / 23.53 mm | 6.105 mm, 0.7945° | 18.24 mm, 2.177° | 156 / 156 (failure) |
+
+Every run of a program writes the same trajectory. The runs with the tracker `gt` do not use the ICP and
+keep theirs:
+
+| Frame set | Tracker | `trajectory.txt` md5 before | after |
+|-----------|---------|-----------------------------|-------|
+| fr1/xyz | opencl | `896895c5124f01a47750d23186a0a0d2` | `8682570be44f66e21f7d529a23915d94` |
+| fr1/desk | opencl | `62e4ac05353849480a5dd3a1aa732a04` | `f791506cde53a67e0ce95be8475f8276` |
+| fr1/xyz | gt | `954bf774d61b14a27609b704bfdcfac5` | the same |
+| fr1/desk | gt | `c59adf322b84d26777c151391e350eb7` | the same |
+
+#### Speed
+
+Three pairs of runs of each frame set, in which the order of the two programs alternated, over the
+frames 10 to the last (fr1/desk: 10 to 155, which the ICP tracks). Median / p95 per frame, and the
+ratios of the two, after to before:
+
+| Frame set, pair | ICP before | ICP after | Ratio | Frame before | Frame after | Ratio |
+|-----------------|------------|-----------|-------|--------------|-------------|-------|
+| fr1/xyz, 1 | 48.3 / 78.0 ms | 17.4 / 54.0 ms | 0.36 / 0.69 | 122.8 / 481.5 ms | 84.3 / 116.4 ms | 0.69 / 0.24 |
+| fr1/xyz, 2 | 35.3 / 102.0 ms | 7.9 / 78.6 ms | 0.22 / 0.77 | 126.0 / 262.2 ms | 95.9 / 245.3 ms | 0.76 / 0.94 |
+| fr1/xyz, 3 | 67.4 / 126.0 ms | 13.8 / 48.8 ms | 0.21 / 0.39 | 150.0 / 219.6 ms | 95.9 / 151.2 ms | 0.64 / 0.69 |
+| fr1/desk, 1 | 57.4 / 100.9 ms | 19.3 / 78.5 ms | 0.34 / 0.78 | 132.7 / 214.3 ms | 95.6 / 219.3 ms | 0.72 / 1.02 |
+| fr1/desk, 2 | 74.6 / 138.3 ms | 22.6 / 67.9 ms | 0.30 / 0.49 | 157.2 / 221.8 ms | 99.3 / 157.8 ms | 0.63 / 0.71 |
+| fr1/desk, 3 | 77.6 / 161.3 ms | 29.2 / 58.5 ms | 0.38 / 0.36 | 182.6 / 295.4 ms | 123.1 / 186.5 ms | 0.67 / 0.63 |
+
+* The median of the ICP is at most 0.38 times that before the change in every pair, against a target
+  of 0.6. All of these times are far above those of the calm session of 2026-12-18 (5.1 ms before the
+  change), so the ratios hold for a busy machine. An earlier version of the kernel, compared in three
+  sessions with the library of commit a8c2fdd, had ratios of 0.34 to 0.45.
+* The p95 of the ICP meets its target of 0.5 in three of the six pairs. Waiting once does not avoid a
+  stall of the machine, it only meets fewer of them. In the three earlier sessions the ratio was 0.30
+  and 0.34 in one and 0.51 to 0.74 in the other two.
+* **A frame that fails in its first iteration takes longer.** The host has enqueued all 19 iterations
+  before it learns of the failure, and the kernels of the other 18 return at once but still have to be
+  launched. In 280 of the 395 frames after the loss on fr1/desk the ICP finds too few inliers in the
+  first iteration. It took 5.2 to 7.5 ms there in the medians of the runs before the change and 9.4 to
+  20.0 ms after it. In the other 115, which nearly all run all iterations, it took 84.8 to 110.0 ms
+  before and 25.4 to 58.7 ms after. The mean over all lost frames was 32 to 35 ms before and is 22 to
+  24 ms after.
+* The other stages do not change. Their times, and those of the runs with the tracker `gt`, differ in
+  both directions with the load.
+
+#### Where the time went
+
+Measured with the earlier version of the kernel, which differs in its handling of values that are not
+finite.
+
+* The kernels are the small part. On a synthetic 640x480 frame at a load of 18 to 24, the kernels of
+  19 iterations took 5.5 ms of the 20.4 ms of the ICP before the change, those of 8 iterations 1.3 ms of
+  7.1 ms (medians of 60 runs). A reduction takes 0.46, 0.13 and 0.04 ms on the levels 0, 1 and 2, the
+  solve on the device 0.04 ms, and the kernels of an iteration that returns at once 0.01 ms.
+* A flush per launch costs several milliseconds per frame. `cl::EnqueueArgs` holds a copy of the
+  queue, and the release of a copy flushes the queue. With one `cl::EnqueueArgs` per launch,
+  a frame whose levels ended after 8 of the 19 iterations took 10.1 ms, with one per kernel and level
+  4.3 ms; a frame with all 19 iterations 12.2 and 7.9 ms (medians of 100 runs, load 20 to 24).
+
+#### Alternatives measured
+
+Also with the earlier version of the kernel.
+
+* The second half of the iterations of level 0 enqueued only if a first read shows that they are
+  needed. Level 0 ends within 5 iterations in 80% of the frames of fr1/xyz and in 66% of those of
+  fr1/desk, but the second read costs the others about 1.7 ms. In a pair of runs of each frame set the
+  median of the ICP differed by 3% and 1%, in opposite directions. Not done: the single read is
+  simpler.
+* An earlier end of the coarse levels, at `minUpdate` times 2 and 4 on the levels 1 and 2. It saves
+  0.48 iterations per frame on fr1/xyz and 0.23 on fr1/desk and changes the ATE of fr1/xyz by 0.002 mm,
+  but in two pairs of runs of each frame set the ICP was not faster (ratios of the medians 1.08 and
+  1.00). Not done.

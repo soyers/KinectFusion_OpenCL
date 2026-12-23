@@ -1,8 +1,10 @@
 // The full ICP on rendered views of the analytic scene: preprocessing of the current frame, model
 // pyramid from analytic vertex and normal maps, tracking.
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <iostream>
@@ -13,13 +15,16 @@
 
 #include <gtest/gtest.h>
 
+#include "icp_checks.hpp"
 #include "icp_program.hpp"
 #include "icp_solver.hpp"
 #include "kinfu/icp.hpp"
 #include "kinfu/input_frame.hpp"
+#include "kinfu/pose.hpp"
 #include "kinfu/preprocessing.hpp"
 #include "point_scenes.hpp"
 #include "rendered_scenes.hpp"
+#include "se3.hpp"
 #include "tracking_environment.hpp"
 
 namespace kinfu::test {
@@ -159,7 +164,7 @@ TEST_F(IcpTest, TruthIsAFixedPointOnEveryLevel)
         for (int l = kPyramidLevels - 1; l >= 0; --l) {
             const Intrinsics level = intrinsics.level(l);
             const IcpSystem system =
-                IcpSystem::fromSums(detail::IcpReduction::run(icp, current, model, l, m.T_prev_camera));
+                IcpSystem::fromSums(sumsOf(iterateOnce(icp, current, model, l, m.T_prev_camera)));
             const IcpStep step = solver.solve(system, std::int64_t{level.width} * level.height);
             ASSERT_EQ(step.status, TrackingStatus::Ok) << m.name << ", level " << l;
             const double translation = step.x.tail<3>().norm();
@@ -170,6 +175,118 @@ TEST_F(IcpTest, TruthIsAFixedPointOnEveryLevel)
                       << " deg\n";
         }
     }
+}
+
+// The tracking with a host in the loop, the reference of Icp::track: every iteration reads its sums
+// back, solves them with the solver on the host and updates the pose in double.
+IcpResult trackWithHostSolver(Icp& icp, const Intrinsics& intrinsics, const IcpSettings& settings,
+                              const VertexNormalPyramid& current, const VertexNormalPyramid& model,
+                              const Eigen::Isometry3d& initialGuess)
+{
+    const IcpSolver solver(settings.solver);
+    IcpResult result{TrackingStatus::Ok, initialGuess, {}};
+    IcpStatistics& statistics = result.statistics;
+    IcpSystem system{};
+    for (int l = kPyramidLevels - 1; l >= 0; --l) {
+        const Intrinsics level = intrinsics.level(l);
+        const auto index = static_cast<std::size_t>(l);
+        for (int i = 0; i < settings.iterations[index]; ++i) {
+            system = IcpSystem::fromSums(sumsOf(iterateOnce(icp, current, model, l, result.T_prev_camera)));
+            const IcpStep step = solver.solve(system, std::int64_t{level.width} * level.height);
+            statistics.iterations[index] = i + 1;
+            statistics.inliers = std::llround(system.inliers);
+            statistics.validPoints = std::llround(system.validPoints);
+            statistics.rmse = system.inliers > 0. ? std::sqrt(system.squaredResidualSum / system.inliers) : 0.;
+            statistics.minEigenvalueRatio = step.minEigenvalueRatio;
+            statistics.constrainedDirections = step.constrainedDirections;
+            if (step.status != TrackingStatus::Ok)
+                return {step.status, initialGuess, statistics};
+            result.T_prev_camera = applyIncrement(step.x, result.T_prev_camera);
+            // The rounding, a few 1e-9 m for such small steps, must not decide about the end of a level
+            if (settings.minUpdate > 0.) {
+                EXPECT_GT(std::abs(step.displacement - settings.minUpdate), 1e-8)
+                    << "level " << l << ", iteration " << i;
+            }
+            if (step.displacement < settings.minUpdate) {
+                statistics.converged = l == 0;
+                break;
+            }
+        }
+    }
+    result.status = checkPlausibility(settings.solver, result.T_prev_camera, system.inliers, system.validPoints);
+    if (result.status != TrackingStatus::Ok)
+        result.T_prev_camera = initialGuess;
+    return result;
+}
+
+// The device tracks like the solver on the host: the same iterations on every level, the same pose up to
+// the rounding of float, the same statistics and the same failures. The pose bounds are three to four
+// times the largest differences measured, 9e-8 m on the integrated GPU and 3.6e-6 deg on PoCL.
+TEST_F(IcpTest, TracksLikeTheHostSolver)
+{
+    const synthetic::Scene scene = synthetic::defaultScene();
+    predictModel(scene);
+    const auto compare = [&](const Motion& m, const IcpSettings& settings, TrackingStatus status = TrackingStatus::Ok) {
+        SCOPED_TRACE(m.name);
+        Icp icp(env.context, env.queue, env.icp, intrinsics, settings);
+        observe(scene, m.T_prev_camera, 23);
+        const IcpResult expected =
+            trackWithHostSolver(icp, intrinsics, settings, current, model, Eigen::Isometry3d::Identity());
+        const IcpResult actual = icp.track(current, model, Eigen::Isometry3d::Identity());
+        ASSERT_EQ(expected.status, status) << nameOf(expected.status);
+        EXPECT_EQ(actual.status, status) << nameOf(actual.status);
+        const PoseError difference = poseError(actual.T_prev_camera, expected.T_prev_camera);
+        EXPECT_LT(difference.translation, 3e-7);
+        EXPECT_LT(difference.rotationDeg, 1.5e-5);
+        EXPECT_TRUE(isRigid(actual.T_prev_camera));
+        // The rotation that the iterations ended with, before the host makes it orthonormal
+        const Eigen::Matrix3d rotation = poseOf(detail::IcpCommands::readState(icp)).linear();
+        const double drift = (rotation.transpose() * rotation - Eigen::Matrix3d::Identity()).cwiseAbs().maxCoeff();
+        EXPECT_LT(drift, 3e-6);
+        EXPECT_EQ(actual.statistics.iterations, expected.statistics.iterations);
+        EXPECT_EQ(actual.statistics.converged, expected.statistics.converged);
+        // The rounding of the pose can move a point to the next pixel
+        EXPECT_LE(std::abs(actual.statistics.inliers - expected.statistics.inliers), 2);
+        EXPECT_EQ(actual.statistics.validPoints, expected.statistics.validPoints);
+        EXPECT_NEAR(actual.statistics.rmse, expected.statistics.rmse, 1e-7);
+        EXPECT_EQ(actual.statistics.constrainedDirections, expected.statistics.constrainedDirections);
+        EXPECT_NEAR(actual.statistics.minEigenvalueRatio, expected.statistics.minEigenvalueRatio, 1e-6);
+        std::cout << m.name << ": difference " << difference.translation * 1e3 << " mm, " << difference.rotationDeg
+                  << " deg, iterations " << actual.statistics.iterations[2] << "/" << actual.statistics.iterations[1]
+                  << "/" << actual.statistics.iterations[0] << ", inliers " << actual.statistics.inliers << " and "
+                  << expected.statistics.inliers << ", drift of the rotation " << drift << "\n";
+    };
+    for (const Motion& m : motions())
+        compare(m, {});
+    // Every iteration of every level
+    IcpSettings all{};
+    all.minUpdate = 0.;
+    compare(motions().back(), all);
+
+    IcpSettings strict{};
+    strict.solver.minInlierFraction = 1.;
+    compare(motions().front(), strict, TrackingStatus::NotEnoughCorrespondences);
+    IcpSettings slow{};
+    slow.solver.maxTranslation = 0.001;
+    compare(motions().front(), slow, TrackingStatus::Implausible);
+}
+
+// The only command of track that is not a kernel is the read of the result, the last one, however many
+// iterations run. A read per iteration, about 12 per frame of fr1/xyz, met the latency of a busy host
+// each time.
+TEST_F(IcpTest, ReadsTheDeviceOnceAfterTheLastIteration)
+{
+    const synthetic::Scene scene = synthetic::defaultScene();
+    predictModel(scene);
+    observe(scene, motions().front().T_prev_camera, std::nullopt);
+    Icp icp(env.context, env.queue, env.icp, intrinsics, {});
+    std::vector<cl::Event> events;
+    ASSERT_EQ(icp.track(current, model, Eigen::Isometry3d::Identity(), &events).status, TrackingStatus::Ok);
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().getInfo<CL_EVENT_COMMAND_TYPE>(), static_cast<cl_command_type>(CL_COMMAND_READ_BUFFER));
+    events.pop_back();
+    for (const cl::Event& event : events)
+        EXPECT_EQ(event.getInfo<CL_EVENT_COMMAND_TYPE>(), static_cast<cl_command_type>(CL_COMMAND_NDRANGE_KERNEL));
 }
 
 // A failed frame leaves the initial guess as its result.
@@ -286,8 +403,8 @@ TEST_F(IcpTest, FailureOnLevel0ReturnsTheGuess)
     EXPECT_EQ(std::memcmp(result.T_prev_camera.data(), guess.data(), sizeof(Eigen::Matrix4d)), 0);
 }
 
-// Only an early end of level 0 counts as converged. With a single iteration on level 0, level 1 ends
-// early on the 5 cm motion, but the one update of level 0 does not reach the criterion.
+// Only the last update on level 0 decides about converged. With a single iteration on level 0, level 1
+// ends early on the 5 cm motion, but the one update of level 0 does not reach the criterion.
 TEST_F(IcpTest, OnlyLevel0SetsConverged)
 {
     const synthetic::Scene scene = synthetic::defaultScene();
