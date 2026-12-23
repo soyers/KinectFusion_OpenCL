@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -747,6 +748,49 @@ TEST(Raycaster, FindsNoSurfaceAlongRaysWithoutADirection)
     EXPECT_TRUE(findsNoSurface(volume, withoutRotation));
     const TsdfVolume huge = makeTsdfVolume({64, 1e8f, 0.1f, 0.1f, 128.f});
     EXPECT_TRUE(findsNoSurface(huge, Eigen::Isometry3d::Identity()));
+}
+
+// The maps of a raycaster for several images hold what each of the cameras sees, bit for bit like those of a
+// raycaster for one image. A raycast leaves the other images as they are.
+TEST(Raycaster, KeepsSeveralImages)
+{
+    TsdfVolume volume = makeTsdfVolume({64, 2.f, 0.1f, 0.1f, 128.f});
+    PlaneSetup plane(0.6f);
+    plane.integrate(volume);
+    std::vector<Eigen::Isometry3d> poses(3, Eigen::Isometry3d::Identity());
+    poses[1].translation() = Eigen::Vector3d(0.1, -0.05, -0.1);
+    poses[2].rotate(Eigen::AngleAxisd(0.2, Eigen::Vector3d::UnitY()));
+
+    Raycaster single = makeRaycaster(plane.intrinsics);
+    Raycaster several = makeRaycaster(plane.intrinsics, 3);
+    const auto mapsOf = [](const Raycaster& rc) {
+        return std::vector{downloaded(rc.depth()), downloaded(rc.vertices()), downloaded(rc.normals()),
+                           downloaded(rc.colors())};
+    };
+    const auto expectImage = [&](std::size_t image, const Eigen::Isometry3d& pose) {
+        single.raycast(volume, pose);
+        const std::vector<std::vector<float>> expected = mapsOf(single);
+        const std::vector<std::vector<float>> actual = mapsOf(several);
+        EXPECT_TRUE(std::ranges::any_of(expected[0], [](float d) { return !std::isnan(d); }));
+        for (std::size_t map = 0; map < expected.size(); ++map) {
+            const std::size_t n = expected[map].size();
+            ASSERT_EQ(actual[map].size(), 3 * n);
+            EXPECT_EQ(std::memcmp(actual[map].data() + image * n, expected[map].data(), n * sizeof(float)), 0)
+                << "image " << image << ", map " << map;
+        }
+    };
+    for (int i = 0; i < 3; ++i)
+        several.raycast(volume, poses[static_cast<std::size_t>(i)], i);
+    for (std::size_t i = 0; i < poses.size(); ++i)
+        expectImage(i, poses[i]);
+    several.raycast(volume, poses[2]);
+    expectImage(0, poses[2]);
+    expectImage(1, poses[1]);
+    expectImage(2, poses[2]);
+
+    EXPECT_THROW(single.raycast(volume, poses[0], 1), std::invalid_argument);
+    EXPECT_THROW(several.raycast(volume, poses[0], 3), std::invalid_argument);
+    EXPECT_THROW(several.raycast(volume, poses[0], -1), std::invalid_argument);
 }
 
 TEST(Raycaster, RejectsRaycastsThatCouldTakeTooLong)

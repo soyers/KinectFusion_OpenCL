@@ -119,6 +119,30 @@ const IcpSettings& validated(const IcpSettings& settings)
     return settings;
 }
 
+// The result of the tracking that started at initialGuess and ended with state
+IcpResult resultOf(const IcpState& state, const Eigen::Isometry3d& initialGuess, const IcpSolverSettings& solver)
+{
+    const double inliers = state.sums[ICP_INLIERS];
+    const double validPoints = state.sums[ICP_VALID];
+    IcpStatistics statistics;
+    std::ranges::copy(state.iterations, statistics.iterations.begin());
+    statistics.inliers = std::llround(inliers);
+    statistics.validPoints = std::llround(validPoints);
+    statistics.rmse = inliers > 0. ? std::sqrt(state.sums[ICP_RESIDUAL_SQUARED] / inliers) : 0.;
+    statistics.minEigenvalueRatio = state.minEigenvalueRatio;
+    statistics.constrainedDirections = state.constrainedDirections;
+    if (state.status != ICP_OK)
+        return {state.status == ICP_DIVERGED ? TrackingStatus::Diverged : TrackingStatus::NotEnoughCorrespondences,
+                initialGuess, statistics};
+    statistics.converged = state.openLevels == 0;
+
+    // The last iteration ran on level 0, where one always runs, and reduced at the pose before its
+    // update: the motion rule judges the final pose, the inlier rule the last reduction.
+    const Eigen::Isometry3d pose = poseOf(state);
+    const TrackingStatus status = checkPlausibility(solver, pose, inliers, validPoints);
+    return {status, status == TrackingStatus::Ok ? pose : initialGuess, statistics};
+}
+
 } // namespace
 
 cl::Program detail::buildIcpProgram(const cl::Context& context, const cl::Device& device, int workGroupSize,
@@ -160,7 +184,7 @@ try {
 }
 
 Icp::Icp(const cl::Context& context, cl::CommandQueue queue, const cl::Program& program, const Intrinsics& intrinsics,
-         const IcpSettings& settings)
+         const IcpSettings& settings, int models)
 try : queue_(std::move(queue)),
       intrinsics_(validated(intrinsics)),
       settings_(validated(settings)),
@@ -168,15 +192,16 @@ try : queue_(std::move(queue)),
       reduce_(program, kReduceKernel),
       solve_(program, kSolveKernel),
       workGroupSize_(compiledWorkGroupSize(program, queue_.getInfo<CL_QUEUE_DEVICE>())),
+      models_(models),
       partialSums_(gpu::createBuffer(
           context, CL_MEM_READ_WRITE | CL_MEM_HOST_NO_ACCESS,
-          sizeof(float) * ICP_LAYOUT_SIZE *
+          sizeof(float) * ICP_LAYOUT_SIZE * static_cast<std::size_t>(models) *
               static_cast<std::size_t>(reductionGroups(intrinsics.width * intrinsics.height, workGroupSize_)),
           "the partial sums of the ICP")),
       // In host-visible memory: a read from device memory goes through a staging copy, which cost
       // about 0.1 ms on an AMD iGPU.
-      state_(gpu::createBuffer(context, CL_MEM_READ_WRITE | CL_MEM_HOST_READ_ONLY | CL_MEM_ALLOC_HOST_PTR,
-                               sizeof(IcpState), "the state of the ICP")) {
+      states_(gpu::createBuffer(context, CL_MEM_READ_WRITE | CL_MEM_HOST_READ_ONLY | CL_MEM_ALLOC_HOST_PTR,
+                                sizeof(IcpState) * static_cast<std::size_t>(models), "the state of the ICP")) {
 } catch (const cl::Error& error) {
     gpu::rethrow("setting up the ICP", error);
 }
@@ -184,49 +209,42 @@ try : queue_(std::move(queue)),
 IcpResult Icp::track(const VertexNormalPyramid& current, const VertexNormalPyramid& model,
                      const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events)
 {
-    if (!current.fits(intrinsics_) || !model.fits(intrinsics_))
+    return trackAll(current, model, 1, initialGuess, events).front();
+}
+
+std::vector<IcpResult> Icp::trackAll(const VertexNormalPyramid& current, const VertexNormalPyramid& models, int count,
+                                     const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events)
+{
+    if (!current.fits(intrinsics_) || !models.fits(intrinsics_))
         throw std::invalid_argument("Icp: a pyramid does not match the intrinsics");
-    IcpState state;
+    if (count < 1 || count > models_ || count > models.images())
+        throw std::invalid_argument("Icp: a frame cannot be tracked against " + std::to_string(count) + " models");
+    std::vector<IcpState> states;
     try {
-        detail::IcpCommands::enqueueStart(*this, initialGuess, events);
+        detail::IcpCommands::enqueueStart(*this, initialGuess, events, count);
         for (int l = kPyramidLevels - 1; l >= 0; --l)
-            detail::IcpCommands::enqueueIterations(*this, current, model, l,
-                                                   settings_.iterations[static_cast<std::size_t>(l)], events);
-        state = detail::IcpCommands::readState(*this, events);
+            detail::IcpCommands::enqueueIterations(*this, current, models, l,
+                                                   settings_.iterations[static_cast<std::size_t>(l)], events, count);
+        states = detail::IcpCommands::readStates(*this, count, events);
     } catch (const cl::Error& error) {
         gpu::rethrow("tracking the camera with the ICP", error);
     }
-
-    const double inliers = state.sums[ICP_INLIERS];
-    const double validPoints = state.sums[ICP_VALID];
-    IcpStatistics statistics;
-    std::ranges::copy(state.iterations, statistics.iterations.begin());
-    statistics.inliers = std::llround(inliers);
-    statistics.validPoints = std::llround(validPoints);
-    statistics.rmse = inliers > 0. ? std::sqrt(state.sums[ICP_RESIDUAL_SQUARED] / inliers) : 0.;
-    statistics.minEigenvalueRatio = state.minEigenvalueRatio;
-    statistics.constrainedDirections = state.constrainedDirections;
-    if (state.status != ICP_OK)
-        return {state.status == ICP_DIVERGED ? TrackingStatus::Diverged : TrackingStatus::NotEnoughCorrespondences,
-                initialGuess, statistics};
-    statistics.converged = state.openLevels == 0;
-
-    // The last iteration ran on level 0, where one always runs, and reduced at the pose before its
-    // update: the motion rule judges the final pose, the inlier rule the last reduction.
-    const Eigen::Isometry3d pose = poseOf(state);
-    const TrackingStatus status = checkPlausibility(settings_.solver, pose, inliers, validPoints);
-    return {status, status == TrackingStatus::Ok ? pose : initialGuess, statistics};
+    std::vector<IcpResult> results;
+    for (const IcpState& state : states)
+        results.push_back(resultOf(state, initialGuess, settings_.solver));
+    return results;
 }
 
-void detail::IcpCommands::enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events)
+void detail::IcpCommands::enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events,
+                                       int models)
 {
-    const cl::EnqueueArgs launch(icp.queue_, cl::NDRange(1));
-    gpu::record(events, icp.start_(launch, gpu::toFloat16(initialGuess), icp.state_));
+    const cl::EnqueueArgs launch(icp.queue_, cl::NDRange(static_cast<std::size_t>(models)));
+    gpu::record(events, icp.start_(launch, gpu::toFloat16(initialGuess), icp.states_));
 }
 
 void detail::IcpCommands::enqueueIterations(Icp& icp, const VertexNormalPyramid& current,
                                             const VertexNormalPyramid& model, int level, int count,
-                                            std::vector<cl::Event>* events)
+                                            std::vector<cl::Event>* events, int models)
 {
     const Intrinsics intrinsics = icp.intrinsics_.level(level);
     const VertexNormalPyramid::Level& currentMaps = current.level(level);
@@ -245,28 +263,31 @@ void detail::IcpCommands::enqueueIterations(Icp& icp, const VertexNormalPyramid&
     // the queue (clReleaseCommandQueue). A flush per launch made the ICP on an AMD iGPU 1.4 to 2 times
     // slower; the one at the end of the level lets the device start on it while the host enqueues the
     // next one.
-    const cl::EnqueueArgs reduction(icp.queue_, cl::NDRange(groups * workGroupSize), cl::NDRange(workGroupSize));
-    const cl::EnqueueArgs solution(icp.queue_, cl::NDRange(workGroupSize), cl::NDRange(workGroupSize));
+    const auto launches = static_cast<std::size_t>(models);
+    const cl::EnqueueArgs reduction(icp.queue_, cl::NDRange(groups * workGroupSize, launches),
+                                    cl::NDRange(workGroupSize, 1));
+    const cl::EnqueueArgs solution(icp.queue_, cl::NDRange(workGroupSize, launches), cl::NDRange(workGroupSize, 1));
     for (int i = 0; i < count; ++i) {
         gpu::record(events,
                     icp.reduce_(reduction, currentMaps.vertices, currentMaps.normals, modelMaps.vertices,
                                 modelMaps.normals, static_cast<cl_uint>(intrinsics.width),
                                 static_cast<cl_uint>(intrinsics.height), gpu::toFloat4(intrinsics),
-                                settings.maxDistance, minCosAngle, level, icp.state_, icp.partialSums_));
+                                settings.maxDistance, minCosAngle, level, icp.states_, icp.partialSums_));
         gpu::record(events, icp.solve_(solution, icp.partialSums_, static_cast<cl_uint>(groups), level,
                                        static_cast<float>(minInliers),
                                        static_cast<float>(settings.solver.degeneracyThreshold),
-                                       static_cast<float>(settings.minUpdate), icp.state_));
+                                       static_cast<float>(settings.minUpdate), icp.states_));
     }
 }
 
-IcpState detail::IcpCommands::readState(const Icp& icp, std::vector<cl::Event>* events)
+std::vector<IcpState> detail::IcpCommands::readStates(const Icp& icp, int models, std::vector<cl::Event>* events)
 {
-    IcpState state;
+    std::vector<IcpState> states(static_cast<std::size_t>(models));
     cl::Event download;
-    icp.queue_.enqueueReadBuffer(icp.state_, CL_TRUE, 0, sizeof(state), &state, nullptr, &download);
+    icp.queue_.enqueueReadBuffer(icp.states_, CL_TRUE, 0, states.size() * sizeof(IcpState), states.data(), nullptr,
+                                 &download);
     gpu::record(events, download);
-    return state;
+    return states;
 }
 
 } // namespace kinfu

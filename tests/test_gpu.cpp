@@ -219,6 +219,7 @@ TEST(Buffer, UploadsAndDownloadsDataOfItsSize)
     const std::vector<float> values = {1.f, -2.f, 3.5f};
     gpu::upload(device.queue(), buffer, std::span<const float>(values));
     EXPECT_EQ(gpu::download<float>(device.queue(), buffer), values);
+    EXPECT_EQ(gpu::download<float>(device.queue(), buffer, 1, 2), std::vector<float>({-2.f, 3.5f}));
 
     std::vector<float> tooMany(4);
     EXPECT_THROW(gpu::upload(device.queue(), buffer, std::span<const float>(tooMany)), std::invalid_argument);

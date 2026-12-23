@@ -14,8 +14,9 @@ inline constexpr std::size_t kWorkGroupHeight = 8;
 
 // Launch configuration of a kernel with one work-item per element of a width x height grid, in
 // work-groups of kWorkGroupWidth x kWorkGroupHeight: the global size is rounded up to whole
-// work-groups, the kernel skips the work-items outside of the grid.
-[[nodiscard]] cl::EnqueueArgs overGrid(cl::CommandQueue& queue, int width, int height);
+// work-groups, the kernel skips the work-items outside of the grid. For images grids at once, the third
+// dimension counts them.
+[[nodiscard]] cl::EnqueueArgs overGrid(cl::CommandQueue& queue, int width, int height, int images = 1);
 
 // Launch configuration of a kernel with one work-item per voxel of a resolution^3 volume, in
 // work-groups of kWorkGroupWidth x kWorkGroupHeight x 1.

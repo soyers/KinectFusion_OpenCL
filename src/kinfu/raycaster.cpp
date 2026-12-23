@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -38,32 +39,34 @@ cl::Program Raycaster::buildProgram(const cl::Context& context, const cl::Device
 }
 
 Raycaster::Raycaster(const cl::Context& context, cl::CommandQueue queue, const cl::Program& program,
-                     const Intrinsics& intrinsics)
+                     const Intrinsics& intrinsics, int images)
 try : queue_(std::move(queue)),
       intrinsics_(validated(intrinsics)),
+      images_(images),
       inverseCameraMatrix_(gpu::toFloat16(Eigen::Matrix3f(cameraMatrix(intrinsics).inverse()))),
-      raycast_(program, "raycast_volume"),
-      vertices_(gpu::createBuffer(context, CL_MEM_READ_WRITE, 3 * sizeof(float) * pixelCount(intrinsics),
-                                  "the raycast vertex map")),
-      normals_(gpu::createBuffer(context, CL_MEM_READ_WRITE, 3 * sizeof(float) * pixelCount(intrinsics),
-                                 "the raycast normal map")),
-      depth_(gpu::createBuffer(context, CL_MEM_READ_WRITE, sizeof(float) * pixelCount(intrinsics),
-                               "the raycast depth map")),
-      colors_(gpu::createBuffer(context, CL_MEM_READ_WRITE, 3 * sizeof(float) * pixelCount(intrinsics),
-                                "the raycast color map")) {
+      raycast_(program, "raycast_volume") {
     gpu::checkWorkGroup(raycast_.getKernel(), queue_.getInfo<CL_QUEUE_DEVICE>());
+    const std::size_t mapBytes = sizeof(float) * pixelCount(intrinsics) * static_cast<std::size_t>(images);
+    vertices_ = gpu::createBuffer(context, CL_MEM_READ_WRITE, 3 * mapBytes, "the raycast vertex map");
+    normals_ = gpu::createBuffer(context, CL_MEM_READ_WRITE, 3 * mapBytes, "the raycast normal map");
+    depth_ = gpu::createBuffer(context, CL_MEM_READ_WRITE, mapBytes, "the raycast depth map");
+    colors_ = gpu::createBuffer(context, CL_MEM_READ_WRITE, 3 * mapBytes, "the raycast color map");
 } catch (const cl::Error& error) {
     gpu::rethrow("setting up the raycaster", error);
 }
 
-void Raycaster::raycast(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera)
+void Raycaster::raycast(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera, int image)
 try {
+    if (image < 0 || image >= images_)
+        throw std::invalid_argument("Raycaster: there is no image " + std::to_string(image) + " in maps of " +
+                                    std::to_string(images_) + " images");
     const TsdfSettings& settings = volume.settings();
     checkSteps(intrinsics_, settings.resolution);
     raycast_(gpu::overGrid(queue_, intrinsics_.width, intrinsics_.height), vertices_, normals_, depth_, colors_,
              volume.colors(), volume.values(), inverseCameraMatrix_, gpu::toFloat16(T_volume_camera),
              gpu::toFloat16(T_volume_camera.inverse()), static_cast<cl_uint>(intrinsics_.width),
-             static_cast<cl_uint>(intrinsics_.height), static_cast<cl_uint>(settings.resolution), settings.size);
+             static_cast<cl_uint>(intrinsics_.height), static_cast<cl_uint>(settings.resolution), settings.size,
+             static_cast<cl_uint>(image));
 } catch (const cl::Error& error) {
     gpu::rethrow("raycasting the TSDF volume", error);
 }

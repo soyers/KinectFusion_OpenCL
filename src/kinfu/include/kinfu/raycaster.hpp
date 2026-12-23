@@ -15,8 +15,8 @@ namespace kinfu {
 // of the surface, in the camera frame. Vertices and normals are planar like those of
 // VertexNormalPyramid, colors planar RGB in [0, 1]. Pixels without surface have NaN vertices,
 // normals and depths and black colors. Normals are NaN where the neighbourhood of the surface is not
-// completely observed. Owns its kernel and maps, which are allocated once for the image size. Not
-// thread-safe.
+// completely observed. Owns its kernel and maps, which are allocated once for the image size and for one or
+// several images, each planar and one after the other in the buffers. Not thread-safe.
 class Raycaster {
 public:
     // A raycast samples the TSDF at ceil(sqrt(3) resolution) + 1 steps along the ray of a pixel at
@@ -37,10 +37,10 @@ public:
     [[nodiscard]] static cl::Program buildProgram(const cl::Context& context, const cl::Device& device,
                                                   std::string_view extraOptions = {});
 
-    // program: built by buildProgram for the device of queue. Throws if the device cannot run the
-    // kernel or allocate the maps.
+    // program: built by buildProgram for the device of queue. images: the number of images that the maps
+    // hold. Throws if the device cannot run the kernel or allocate the maps.
     Raycaster(const cl::Context& context, cl::CommandQueue queue, const cl::Program& program,
-              const Intrinsics& intrinsics);
+              const Intrinsics& intrinsics, int images = 1);
     // A copy would share the device buffers
     Raycaster(const Raycaster&) = delete;
     Raycaster& operator=(const Raycaster&) = delete;
@@ -48,10 +48,12 @@ public:
     Raycaster& operator=(Raycaster&&) = default;
     ~Raycaster() = default;
 
-    // Predicts the surface of volume seen by the camera at the pose T_volume_camera. Throws
-    // std::invalid_argument if the raycast could take more than kMaxSteps steps (see checkSteps).
-    void raycast(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera);
+    // Predicts the surface of volume seen by the camera at the pose T_volume_camera, in the maps of the image
+    // of that index. Throws std::invalid_argument if there is no such image or the raycast could take more
+    // than kMaxSteps steps (see checkSteps).
+    void raycast(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera, int image = 0);
 
+    [[nodiscard]] const Intrinsics& intrinsics() const { return intrinsics_; }
     [[nodiscard]] const cl::Buffer& vertices() const { return vertices_; }
     [[nodiscard]] const cl::Buffer& normals() const { return normals_; }
     [[nodiscard]] const cl::Buffer& depth() const { return depth_; }
@@ -60,9 +62,10 @@ public:
 private:
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;
+    int images_;
     cl_float16 inverseCameraMatrix_;
     cl::KernelFunctor<cl::Buffer, cl::Buffer, cl::Buffer, cl::Buffer, cl::Buffer, cl::Buffer, cl_float16, cl_float16,
-                      cl_float16, cl_uint, cl_uint, cl_uint, cl_float>
+                      cl_float16, cl_uint, cl_uint, cl_uint, cl_float, cl_uint>
         raycast_;
     cl::Buffer vertices_;
     cl::Buffer normals_;

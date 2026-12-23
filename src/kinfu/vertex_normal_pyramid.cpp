@@ -8,24 +8,26 @@
 namespace kinfu {
 namespace {
 
-// Bytes of a planar map of float3 values of an image of the size of intrinsics
-std::size_t mapBytes(const Intrinsics& intrinsics)
+// Bytes of the planar maps of float3 values of images of the size of intrinsics
+std::size_t mapBytes(const Intrinsics& intrinsics, int images)
 {
-    return 3 * sizeof(float) * pixelCount(intrinsics);
+    return 3 * sizeof(float) * pixelCount(intrinsics) * static_cast<std::size_t>(images);
 }
 
 } // namespace
 
-VertexNormalPyramid::VertexNormalPyramid(const cl::Context& context, const Intrinsics& intrinsics)
+VertexNormalPyramid::VertexNormalPyramid(const cl::Context& context, const Intrinsics& intrinsics, int images)
+    : images_(images)
 {
     allocate(context, intrinsics, 0);
 }
 
 VertexNormalPyramid::VertexNormalPyramid(const cl::Context& context, const Intrinsics& intrinsics,
-                                         cl::Buffer vertices, cl::Buffer normals)
+                                         cl::Buffer vertices, cl::Buffer normals, int images)
+    : images_(images)
 {
-    gpu::requireSize(vertices, mapBytes(validated(intrinsics)), "the vertex map of level 0");
-    gpu::requireSize(normals, mapBytes(intrinsics), "the normal map of level 0");
+    gpu::requireSize(vertices, mapBytes(validated(intrinsics), images), "the vertex map of level 0");
+    gpu::requireSize(normals, mapBytes(intrinsics, images), "the normal map of level 0");
     allocate(context, intrinsics, 1);
     levels_[0] = {intrinsics.width, intrinsics.height, std::move(vertices), std::move(normals)};
 }
@@ -35,10 +37,11 @@ void VertexNormalPyramid::allocate(const cl::Context& context, const Intrinsics&
     validatedForPyramid(intrinsics);
     for (int l = firstLevel; l < kPyramidLevels; ++l) {
         const Intrinsics level = intrinsics.level(l);
+        const std::size_t bytes = mapBytes(level, images_);
         levels_[static_cast<std::size_t>(l)] = {
             level.width, level.height,
-            gpu::createBuffer(context, CL_MEM_READ_WRITE, mapBytes(level), "the vertex map of a pyramid level"),
-            gpu::createBuffer(context, CL_MEM_READ_WRITE, mapBytes(level), "the normal map of a pyramid level")};
+            gpu::createBuffer(context, CL_MEM_READ_WRITE, bytes, "the vertex map of a pyramid level"),
+            gpu::createBuffer(context, CL_MEM_READ_WRITE, bytes, "the normal map of a pyramid level")};
     }
 }
 

@@ -69,9 +69,9 @@ inline TsdfVolume makeTsdfVolume(const TsdfSettings& settings)
     return {testContext(), testQueue(), openclEnvironment().programs.tsdfVolume, settings};
 }
 
-inline Raycaster makeRaycaster(const Intrinsics& intrinsics)
+inline Raycaster makeRaycaster(const Intrinsics& intrinsics, int images = 1)
 {
-    return {testContext(), testQueue(), openclEnvironment().programs.raycaster, intrinsics};
+    return {testContext(), testQueue(), openclEnvironment().programs.raycaster, intrinsics, images};
 }
 
 inline Pipeline makePipeline(const Intrinsics& intrinsics, const Settings& settings)

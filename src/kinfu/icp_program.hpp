@@ -13,17 +13,20 @@
 
 namespace kinfu::detail {
 
-// The commands that Icp::track enqueues (kernels/icp.cl): the start at a pose, then count iterations at a
-// time on a level (0 to kPyramidLevels - 1) of pyramids that match the intrinsics of the Icp, then the
-// only command that the host waits for, the read of the state after the last iteration that ran. If
-// events is given, the event of every command is appended (for profiling). Deterministic: the work
-// distribution depends on the problem size only. A friend of Icp, which tracks with them and whose
-// tests run single iterations. They throw the exceptions of the OpenCL bindings.
+// The commands that Icp::trackAll enqueues (kernels/icp.cl), for the first models images of the pyramid of the
+// model: the start at a pose, then count iterations at a time on a level (0 to kPyramidLevels - 1) of pyramids
+// that match the intrinsics of the Icp, then the only command that the host waits for, the read of the states
+// after the last iteration that ran. If events is given, the event of every command is appended (for
+// profiling). Deterministic: the work distribution depends on the problem size only. A friend of Icp, which
+// tracks with them and whose tests run single iterations. They throw the exceptions of the OpenCL bindings.
 struct IcpCommands {
-    static void enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events = nullptr);
+    static void enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events = nullptr,
+                             int models = 1);
     static void enqueueIterations(Icp& icp, const VertexNormalPyramid& current, const VertexNormalPyramid& model,
-                                  int level, int count, std::vector<cl::Event>* events = nullptr);
-    [[nodiscard]] static IcpState readState(const Icp& icp, std::vector<cl::Event>* events = nullptr);
+                                  int level, int count, std::vector<cl::Event>* events = nullptr, int models = 1);
+    [[nodiscard]] static std::vector<IcpState> readStates(const Icp& icp, int models,
+                                                          std::vector<cl::Event>* events = nullptr);
+    [[nodiscard]] static IcpState readState(const Icp& icp) { return readStates(icp, 1).front(); }
 };
 
 // The choice of the work-group size of the reductions ICP_WG in Icp::buildProgram, apart from OpenCL so

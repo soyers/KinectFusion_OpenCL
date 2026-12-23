@@ -63,8 +63,8 @@ public:
     void computeCurrent(const cl::Buffer& depth, VertexNormalPyramid& current,
                         std::vector<cl::Event>* events = nullptr);
 
-    // Computes levels 1.. of model from its level 0, the raycast vertex and normal maps.
-    void computeModel(VertexNormalPyramid& model, std::vector<cl::Event>* events = nullptr);
+    // Computes levels 1.. of the first images of model from its level 0, the raycast vertex and normal maps.
+    void computeModel(VertexNormalPyramid& model, int images = 1, std::vector<cl::Event>* events = nullptr);
 
 private:
     cl::CommandQueue queue_;
