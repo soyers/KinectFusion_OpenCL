@@ -121,6 +121,7 @@ try {
     // identity if the placement of the volume is discarded
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
     std::size_t trackingFailures = 0;
+    std::size_t relocalizations = 0;
     for (std::size_t index = 0; index < frameCount; ++index) {
         frameTime.start();
         const TumFrame frame = dataset.frame(index);
@@ -155,6 +156,8 @@ try {
             ++trackingFailures;
             std::cout << "Model agreement: skipped (tracking failed)" << std::endl;
         }
+        if (result.relocalized)
+            ++relocalizations;
         if (trajectory)
             trajectory->write(frame.depthTimestamp, T_volume_camera, placement);
 
@@ -162,7 +165,8 @@ try {
         if (viewer && placement != VolumePlacement::None)
             viewer->show(queue, pipeline);
 
-        std::cout << "Frame: " << index << (fused ? " integrated" : " not integrated (tracking failed)") << '\n';
+        std::cout << "Frame: " << index << (fused ? " integrated" : " not integrated (tracking failed)")
+                  << (result.relocalized ? " (relocalized)" : "") << '\n';
         if (placementBefore == VolumePlacement::Provisional && placement == VolumePlacement::None)
             std::cout << "Volume placement discarded: the frame, which has enough valid depths to place the volume, "
                          "was not tracked in the volume that an earlier frame placed; the next frame with enough "
@@ -175,6 +179,9 @@ try {
         if (result.icp)
             std::cout << "Model pyramid time: " << result.timings.modelPyramid << "ms" << '\n'
                       << "ICP time: " << result.timings.icp << "ms" << '\n';
+        // Only after a failure the pipeline checks the pose or searches for the camera
+        if (result.timings.relocalization > 0.)
+            std::cout << "Relocalization time: " << result.timings.relocalization << "ms" << '\n';
         // A frame that was not fused was neither integrated nor raycast
         if (fused)
             std::cout << "TSDF integration time: " << result.timings.integration << "ms" << '\n'
@@ -182,6 +189,7 @@ try {
         std::cout << std::flush;
     }
     std::cout << "Tracking failures: " << trackingFailures << " of " << frameCount << " frames" << std::endl;
+    std::cout << "Relocalized frames: " << relocalizations << std::endl;
 
     if (trajectory)
         trajectory->close();

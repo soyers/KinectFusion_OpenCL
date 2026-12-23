@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -12,9 +13,15 @@
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/gpu/error.hpp"
 #include "kinfu/pose.hpp"
+#include "relocalizer.hpp"
 
 namespace kinfu {
 namespace {
+
+// The frames in a row that have to be fused after a failure until tracked poses are trusted again, see
+// Pipeline::processFrame. A pose that is slightly wrong contradicts the model only after some frames, and
+// after some more the model contains them and agrees.
+constexpr int kCheckedFrames = 10;
 
 // The points in the camera frame that the valid (not NaN) depths of an image measure
 struct ValidPoints {
@@ -83,9 +90,18 @@ Pipeline::Pipeline(const gpu::Device& device, const Programs& programs, const In
       stopwatch_(queue_),
       constantVelocity_(settings.constantVelocity),
       minInlierRatio_(settings.icp.solver.minInlierRatio),
-      minValidDepths_(requiredInliers(settings.icp.solver, std::int64_t{intrinsics.width} * intrinsics.height))
+      minValidDepths_(requiredInliers(settings.icp.solver, std::int64_t{intrinsics.width} * intrinsics.height)),
+      relocalizer_(settings.relocalization
+                       ? std::make_unique<Relocalizer>(device.context(), queue_, programs.preprocessing, programs.icp,
+                                                       programs.raycaster, intrinsics, current_)
+                       : nullptr)
 {
 }
+
+// Defined where Relocalizer is complete
+Pipeline::Pipeline(Pipeline&&) noexcept = default;
+Pipeline& Pipeline::operator=(Pipeline&&) noexcept = default;
+Pipeline::~Pipeline() = default;
 
 FrameResult Pipeline::processFrame(const DepthFrameView& frame,
                                    const std::optional<Eigen::Isometry3d>& T_volume_camera_override)
@@ -105,6 +121,7 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
     timings.preprocessing = stopwatch_.elapsedMilliseconds();
 
     Eigen::Isometry3d T_volume_camera;
+    bool relocalized = false;
     std::optional<IcpStatistics> icpStatistics;
     // Of the volume once the frame is fused
     VolumePlacement fusedPlacement = VolumePlacement::Confirmed;
@@ -117,6 +134,7 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
         if (!placed)
             return {.T_volume_camera = Eigen::Isometry3d::Identity(),
                     .fused = false,
+                    .relocalized = false,
                     .status = TrackingStatus::NotEnoughCorrespondences,
                     .icp = std::nullopt,
                     .timings = timings};
@@ -131,19 +149,38 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
         timings.modelPyramid = stopwatch_.elapsedMilliseconds();
 
         stopwatch_.start();
-        const IcpResult tracked = icp_.track(current_, model_, initialGuess_);
+        IcpResult tracked = icp_.track(current_, model_, initialGuess_);
         timings.icp = stopwatch_.elapsedMilliseconds();
+        if (relocalizer_ && placement_ == VolumePlacement::Confirmed &&
+            (framesToCheck_ > 0 || tracked.status != TrackingStatus::Ok)) {
+            stopwatch_.start();
+            if (tracked.status == TrackingStatus::Ok &&
+                !relocalizer_->trusts(volume_, compose(T_volume_model_, tracked.T_prev_camera), tracked.statistics))
+                tracked.status = TrackingStatus::Implausible;
+            if (tracked.status != TrackingStatus::Ok) {
+                framesToCheck_ = kCheckedFrames;
+                if (const std::optional<IcpResult> found = relocalize()) {
+                    tracked = *found;
+                    relocalized = true;
+                }
+            }
+            timings.relocalization = stopwatch_.elapsedMilliseconds();
+        }
         if (tracked.status != TrackingStatus::Ok) {
+            lost_ = true;
             // The motion of the camera in this frame is unknown
             initialGuess_ = Eigen::Isometry3d::Identity();
             if (shouldDiscardPlacement()) {
                 volume_.clear();
+                if (relocalizer_)
+                    relocalizer_->volumeCleared();
                 T_volume_model_ = Eigen::Isometry3d::Identity();
                 placement_ = VolumePlacement::None;
                 mostInliers_ = 0;
             }
             return {.T_volume_camera = T_volume_model_,
                     .fused = false,
+                    .relocalized = false,
                     .status = tracked.status,
                     .icp = tracked.statistics,
                     .timings = timings};
@@ -154,8 +191,10 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
             fusedPlacement = VolumePlacement::Provisional;
         // Rigid: the ICP keeps the motion rigid, and compose re-orthonormalizes the product
         T_volume_camera = compose(T_volume_model_, tracked.T_prev_camera);
+        // After a failure it is the motion of several frames, and from the pose where a camera was found a
+        // correction
         if (constantVelocity_)
-            initialGuess_ = tracked.T_prev_camera;
+            initialGuess_ = lost_ || relocalized ? Eigen::Isometry3d::Identity() : tracked.T_prev_camera;
         icpStatistics = tracked.statistics;
     }
 
@@ -168,8 +207,13 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
     timings.raycast = stopwatch_.elapsedMilliseconds();
     T_volume_model_ = T_volume_camera;
     placement_ = fusedPlacement;
+    lost_ = false;
+    framesToCheck_ = std::max(framesToCheck_ - 1, 0);
+    if (relocalizer_)
+        relocalizer_->frameFused(T_volume_camera, icpStatistics);
     return {.T_volume_camera = T_volume_camera,
             .fused = true,
+            .relocalized = relocalized,
             .status = TrackingStatus::Ok,
             .icp = icpStatistics,
             .timings = timings};
@@ -197,6 +241,23 @@ void Pipeline::computeCurrentPyramid()
         return;
     preprocessing_.computeCurrent(input_.depth(), current_);
     currentComputed_ = true;
+}
+
+std::optional<IcpResult> Pipeline::relocalize()
+{
+    const std::optional<Eigen::Isometry3d> found = relocalizer_->find(volume_);
+    if (!found)
+        return std::nullopt;
+    raycaster_.raycast(volume_, *found);
+    preprocessing_.computeModel(model_);
+    const IcpResult tracked = icp_.track(current_, model_, Eigen::Isometry3d::Identity());
+    if (tracked.status == TrackingStatus::Ok && relocalizer_->confirms(volume_, *found, tracked)) {
+        T_volume_model_ = *found;
+        return tracked;
+    }
+    // The prediction of the last fused frame again
+    raycaster_.raycast(volume_, T_volume_model_);
+    return std::nullopt;
 }
 
 std::optional<Eigen::Isometry3d> Pipeline::poseCentringTheVolume() const

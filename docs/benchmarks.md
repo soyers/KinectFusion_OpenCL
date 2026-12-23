@@ -57,6 +57,12 @@ were recorded with the ICP of OpenCV, which `tools/benchmark.sh` no longer runs 
 [Baselines](#baselines)). `summary.txt` records the tracker as `tracker`, not as a parameter,
 because runs of different trackers on the same parameters are compared with each other.
 
+`tools/benchmark.sh` runs the executable with `--no-relocalization`, as in the revisions before it had
+a search for the camera: the benchmark judges the tracking, and a frame whose camera the search finds
+counts as tracked. With `--relocalization` it searches, like the executable by default;
+`tools/compare_benchmark.sh` does not judge such a run. `summary.txt`
+records it as `relocalization` and the number of frames whose camera was found as `frames.relocalized`.
+
 `parameters.use_icp` is a frozen compatibility key: 1 for a run of an ICP (the OpenCL ICP, and the
 CPU ICP in the committed baselines), 0 for the ground truth. It is older than `tracker`. The
 baselines have it and no `tracker`, and `tools/compare_benchmark.sh` checks that the runs it
@@ -71,7 +77,7 @@ The output directory of a run contains:
 | `log.txt` | the complete output of the executable |
 | `trajectory.txt` | the estimated pose `T_volume_camera` of every frame in the volume in the TUM format, none for the frames before the volume is placed or in a discarded placement (see the [README](../README.md#run)); a frame whose tracking failed keeps the pose of the previous frame if the placement stays. `tools/compare_benchmark.sh` needs a pose for every frame |
 | `frames.csv` | per frame: tracking success, model agreement (coverage and mean absolute depth difference), the stage timings in ms and the outcome of the tracking by the pipeline (see below) |
-| `summary.txt` | `key value` lines: revision, build type, CPU limits and load, OpenCL platform and device, tracker, parameters, number of frames and of tracking failures, the trajectory metrics and the timing statistics |
+| `summary.txt` | `key value` lines: revision, build type, CPU limits and load, OpenCL platform and device, tracker, relocalization, parameters, number of frames, of tracking failures and of relocalized frames, the trajectory metrics and the timing statistics |
 
 The columns of `frames.csv` up to `raycast_ms` are those of the baselines, in the same order.
 `preprocessing_ms`, `model_pyramid_ms` and `tracking_ms` (see [Speed](#speed)) follow, then the
@@ -1299,3 +1305,101 @@ Also with the earlier version of the kernel.
   0.48 iterations per frame on fr1/xyz and 0.23 on fr1/desk and changes the ATE of fr1/xyz by 0.002 mm,
   but in two pairs of runs of each frame set the ICP was not faster (ratios of the medians 1.08 and
   1.00). Not done.
+
+### 2026-12-23: Search for the camera after a tracking failure
+
+When the tracking of a frame fails, the pipeline searches the volume for the camera
+(`Relocalizer` in [relocalizer.hpp](../src/kinfu/relocalizer.hpp), which describes the method). The search
+takes effect only after a failure. With `--no-relocalization`, which `tools/benchmark.sh` passes, the
+trajectories of fr1/xyz and fr1/desk are bit for bit those of commit ab8e842, and all rules of
+`tools/compare_benchmark.sh` pass. fr1/xyz has no failure and the same trajectory with the search.
+
+All runs were on the integrated GPU of the machine of the baselines, with the parameters of the benchmark
+unless a table names others. Other work ran on the machine.
+
+#### Accuracy after a loss
+
+The error of a pose is its distance to the ground truth and the angle between the two, with the trajectory
+aligned to the ground truth at the frames 0 to 139, before the first loss. A frame counts as *wrong* above
+100 mm or 10°. The end is the median error of the fused frames from frame 400 on.
+
+| fr1/desk, volume | Search | Lost frames | Fused frames, wrong ones | Largest error of a fused frame | End |
+|------------------|--------|-------------|--------------------------|--------------------------------|-----|
+| 3 m, 256 voxels | no | 395 (156 to 550) | 156, 1 | 85 mm, 10.3° | lost |
+| 3 m, 256 voxels | yes | 112 (161 to 272) | 439, 5 | 134 mm, 11.0° | 25 mm, 1.4° |
+| 4 m, 256 voxels | no | 59 in five intervals | 492, 335 | 1190 mm, 37.9° | 1118 mm, 14.3° |
+| 4 m, 256 voxels | yes | 35 (159 to 193) | 516, 1 | 88 mm, 11.3° | 27 mm, 1.5° |
+| 5 m, 427 voxels | yes | 26 (159 to 184) | 525, 3 | 95 mm, 11.3° | 28 mm, 1.5° |
+
+From frame 156 on the camera turns by up to 6.7° per frame, and from about frame 240 on it looks past the
+3 m volume. Without the search the camera of the 4 m volume comes back within reach of the tracking at a
+wrong pose, and the model is built a second time next to the first one.
+
+In copies of the sequences, parts were cut out, so that the camera jumps:
+
+* fr1/xyz, four jumps: the camera was found at the first frame after each of them, 12 to 21 mm from the
+  ground truth, like the frames tracked around them.
+* fr3/long_office_household (6 m, 512 voxels, depth up to 4 m), five jumps over 2.2 to 4.7 s: the camera was
+  found at the first frame after three of them, 25 to 57 mm from the ground truth. The fourth one leads to a
+  part of the office that was not mapped. There the camera stayed lost for 628 frames, over the fifth jump,
+  until it came back to a mapped part and was found 35 mm from the ground truth. Without the search it was
+  lost from the first jump to the end, for 1671 of 1971 frames.
+* fr1/room (5 m, 256 voxels, depth up to 4 m): the camera leaves the volume at frame 222 and was found at
+  frame 974, when it came back, with the error of the frames before the loss (median 101 mm before and
+  after it). With parts cut out it was found at the frames 793 and 847 (median 92 mm before the loss, 82 and
+  94 mm after them).
+
+#### Frames that the volume does not show
+
+A frame fused at a wrong pose damages the model for good. To count how often this happens, the pipeline
+mapped a sequence, lost the camera by an empty frame and then got frames of another sequence, or mirrored
+frames of a sequence. Every one of them is searched for, and none should be fused.
+
+| Model (256 voxels unless noted) | Frames | Fused |
+|-------|--------|-------|
+| fr1/desk, 4 m | 1243 of fr3/long_office_household, 551 mirrored of fr1/desk | 0 |
+| fr1/xyz, 3 m | 1243 mirrored of fr3/long_office_household, 757 mirrored of fr1/xyz | 0 |
+| fr3/long_office_household, 6 m, 512 voxels | 551 of fr1/desk, 657 of fr1/room, 829 mirrored of fr3/long_office_household | 0 |
+
+These are 5831 frames. In the model of fr1/room, however, 15 frames of fr1/desk were accepted by a prototype
+of the search, and rightly so: both show the same office, and the poses were 18 to 60 mm from the true ones.
+
+#### The limits of the acceptance
+
+The limits were chosen with a prototype of the search on fr1/xyz, fr1/desk, fr1/room and
+fr3/long_office_household. At the poses that were found, at least 84% of the pixels for which both the frame
+and the model have a depth agreed and at most 4.3% were behind the model. Of 567 alignments of foreign and
+mirrored frames, those that came closest had 79% and 9.4%, and 74% and 4.2%. The limits are 80% and 5%. One
+alignment of fr1/desk 183 mm off passed both and was rejected by the ratio of the eigenvalues, 1e-4 against
+a limit of 1e-3.
+
+* **The check has to go on for some frames.** A first version trusted the tracking again after one frame.
+  The pose of fr1/desk was found at frame 156 or 158 as well as the larger volumes track it, but the
+  tracking drifted from there by up to 275 mm and 18° until frame 181, as it does in the 5 m volume of 256
+  voxels without any failure before. After some frames the model contains the drift and agrees with it. In
+  the first frames it does not: with the check of ten frames, the wrong frames fell from 60 to 5 (3 m), from
+  26 to 1 (4 m) and from 73 to 3 (5 m, 427 voxels).
+* **Not before a failure.** The same check before the fusion of every frame rejected well tracked frames
+  of fr1/desk, 201 in one run. It would also change the runs that have no failure.
+* **No confirmation by a second frame.** Fusing a frame only if the next one is found at a matching pose
+  kept the camera of the 5 m volume lost for 97 frames instead of 11.
+
+#### Time
+
+In a run of fr1/desk with the benchmark parameters and the search, a lost frame needs 48 ms for it in the
+median and 82 ms at the 95th percentile. The first frame of a loss, for which the views of the volume are
+predicted, needs up to 146 ms. The check of a tracked frame after a loss takes 8 ms. Frames before the
+first failure need no additional time.
+
+#### What it does not solve
+
+* The tracking can report `Ok` at a wrong pose without a failure, and then nothing is searched. In
+  fr1/desk with the 5 m volume of 256 voxels it drifts from frame 155 on, and the first failure comes at
+  frame 182. The model contains the drift by then, and the camera is found in that part of it: 63 of the
+  540 fused frames are wrong. In fr1/xyz with 31 frames cut out, the frame after the gap was tracked to a
+  pose 0.5 m from the true one.
+* A place of the same shape as another one that was not mapped is taken for it. Colors are not compared.
+* A view that leaves one direction open, such as the edge between a wall and the floor, can pass the limit
+  of the eigenvalue ratio, because the noise of the model raises it.
+* The limits were measured with depths of up to 4 m. The tolerance of the comparison grows with the noise
+  of the sensor, to 0.10 m at 3.75 m and 0.16 m at 5 m, so farther surfaces say less about a pose.

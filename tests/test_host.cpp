@@ -460,13 +460,21 @@ TEST(Options, TrackerSelectsTheSourceOfThePoses)
     EXPECT_NE(description.find("tracker: opencl\n"), std::string::npos) << description;
 }
 
+TEST(Options, TheRelocalizationCanBeTurnedOff)
+{
+    EXPECT_TRUE(parseOptions({}).settings.relocalization);
+    EXPECT_NE(describe(parseOptions({})).find("relocalization: yes\n"), std::string::npos);
+    EXPECT_FALSE(parseOptions({"--no-relocalization"}).settings.relocalization);
+    EXPECT_NE(describe(parseOptions({"--no-relocalization"})).find("relocalization: no\n"), std::string::npos);
+}
+
 TEST(Options, HelpListsTheOptions)
 {
     const std::variant<Options, HelpRequest> result = parse({"--volume-res", "0", "--help"});
     ASSERT_TRUE(std::holds_alternative<HelpRequest>(result));
     const std::string& help = std::get<HelpRequest>(result).text;
     for (const char* option :
-         {"--input", "--filename", "--fx", "--fy", "--cx", "--cy", "--depth-scale", "--tracker",
+         {"--input", "--filename", "--fx", "--fy", "--cx", "--cy", "--depth-scale", "--tracker", "--no-relocalization",
           "--volume-res", "--volume-size", "--depth-min", "--depth-truncation", "--tsdf-max-trunc", "--tsdf-min-trunc",
           "--tsdf-max-weight", "--headless", "--max-frames", "--slices-dir", "--trajectory", "--opencl-device"})
         EXPECT_NE(help.find(option), std::string::npos) << option;

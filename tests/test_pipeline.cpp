@@ -18,6 +18,7 @@
 #include "kinfu/gpu/buffer.hpp"
 #include "kinfu/pipeline.hpp"
 #include "kinfu/pose.hpp"
+#include "pipeline_fixture.hpp"
 #include "planar_image.hpp"
 #include "synthetic_scene.hpp"
 #include "test_common.hpp"
@@ -27,72 +28,6 @@ namespace kinfu::test {
 using app::interleave;
 
 namespace {
-
-constexpr float kDepthScale = 5000.f;
-
-Intrinsics intrinsicsOf(const synthetic::Intrinsics& camera)
-{
-    return {camera.fx, camera.fy, camera.cx, camera.cy, camera.width, camera.height};
-}
-
-Eigen::Isometry3d isometry(const Eigen::Matrix4f& pose)
-{
-    return Eigen::Isometry3d(pose.cast<double>());
-}
-
-// A frame as a sensor delivers it, 16-bit depth in units of 1 / depthScale m and 8-bit colors
-struct SensorFrame {
-    cv::Mat depth; // CV_16UC1
-    cv::Mat bgr;   // CV_8UC3, empty without colors
-    float depthScale = kDepthScale;
-
-    [[nodiscard]] DepthFrameView view() const
-    {
-        const std::span<const std::uint16_t> rawDepth(depth.ptr<std::uint16_t>(), depth.total());
-        std::span<const std::uint8_t> colors;
-        if (!bgr.empty())
-            colors = {bgr.ptr<std::uint8_t>(), 3 * bgr.total()};
-        return {rawDepth, depthScale, colors, depth.cols, depth.rows};
-    }
-};
-
-SensorFrame sensorFrame(const synthetic::Rendering& rendering)
-{
-    cv::Mat depth = rendering.depth.clone();
-    cv::patchNaNs(depth, 0.);
-    SensorFrame frame;
-    depth.convertTo(frame.depth, CV_16U, kDepthScale);
-    rendering.color.convertTo(frame.bgr, CV_8U, 255.);
-    return frame;
-}
-
-// The scene of synthetic_scene.hpp, seen by a downscaled Kinect, and a volume around it
-struct SceneFixture {
-    synthetic::Scene scene = synthetic::defaultScene();
-    synthetic::Intrinsics camera = synthetic::Intrinsics::tum().scaled(4);
-    Intrinsics intrinsics = intrinsicsOf(camera);
-    Settings settings{.volume = {128, 2.f, 0.05f, 0.05f, 64.f}, .depthRange = {.max = 5.f}};
-
-    [[nodiscard]] float voxelSize() const
-    {
-        return settings.volume.size / static_cast<float>(settings.volume.resolution);
-    }
-
-    [[nodiscard]] SensorFrame frame(const Eigen::Matrix4f& T_volume_camera) const
-    {
-        return sensorFrame(synthetic::render(scene, camera, T_volume_camera));
-    }
-
-    // True if the surface seen at pixel (u, v) at depth d lies well inside the volume
-    [[nodiscard]] bool insideVolume(const Eigen::Matrix4f& T_volume_camera, int u, int v, float d) const
-    {
-        const Eigen::Vector3f pCam(d * (static_cast<float>(u) - camera.cx) / camera.fx,
-                                   d * (static_cast<float>(v) - camera.cy) / camera.fy, d);
-        const Eigen::Vector3f p = T_volume_camera.topLeftCorner<3, 3>() * pCam + T_volume_camera.topRightCorner<3, 1>();
-        const float limit = settings.volume.size / 2 - 4 * voxelSize();
-        return std::fabs(p.x()) < limit && std::fabs(p.y()) < limit && std::fabs(p.z()) < limit;
-    }
-};
 
 struct Comparison {
     float coverage;
@@ -169,13 +104,6 @@ void expectMatchesGroundTruth(const SceneFixture& f, const Comparison& c)
     EXPECT_LT(c.p95Error, 1.0f * f.voxelSize());
     EXPECT_GT(c.normalAgreement, 0.9f);
     EXPECT_LT(c.medianColorError, 0.02f);
-}
-
-// Floats that are equal or both NaN
-bool sameValues(const std::vector<float>& a, const std::vector<float>& b)
-{
-    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
-                      [](float x, float y) { return x == y || (std::isnan(x) && std::isnan(y)); });
 }
 
 // A wall parallel to the image plane at distance metres, seen in the columns firstColumn.. of a camera
@@ -392,38 +320,11 @@ TEST(Pipeline, RejectsInvalidSettings)
 
 namespace {
 
-// The errors of an estimated camera pose
-struct PoseError {
-    double position;    // [m]
-    double rotationDeg; // angle of the rotation between estimate and truth
-};
-
-PoseError poseError(const Eigen::Isometry3d& estimate, const Eigen::Matrix4f& truth)
-{
-    const Eigen::Isometry3d t = isometry(truth);
-    return {(estimate.translation() - t.translation()).norm(),
-            Eigen::AngleAxisd(t.linear().transpose() * estimate.linear()).angle() * 180. / std::numbers::pi};
-}
-
 // The camera of the first pose of synthetic::trajectory, 1 m in front of the large sphere, moved
 // by x metres along its x axis
 Eigen::Matrix4f sideways(float x)
 {
     return synthetic::makePose(0.f, 0.f, Eigen::Vector3f(x, 0.f, -1.f));
-}
-
-// A frame with the depth noise of the sensor model, deterministic for a given seed
-SensorFrame noisyFrame(const SceneFixture& f, const Eigen::Matrix4f& T_volume_camera, std::uint32_t seed)
-{
-    synthetic::Rendering rendering = synthetic::render(f.scene, f.camera, T_volume_camera);
-    rendering.depth = synthetic::withSensorNoise(rendering.depth, seed);
-    return sensorFrame(rendering);
-}
-
-// A frame without any valid depth
-SensorFrame emptyFrame(const SceneFixture& f)
-{
-    return {cv::Mat(f.camera.height, f.camera.width, CV_16UC1, cv::Scalar(0)), cv::Mat()};
 }
 
 // A frame of the camera at T_volume_camera whose valid depths fill only a centred square of side x
@@ -445,34 +346,6 @@ bool isEmpty(const TsdfVolume& volume)
                                [](float v) { return std::isnan(v); }) &&
            std::ranges::all_of(gpu::download<float>(testQueue(), volume.weights()), [](float w) { return w == 0.f; }) &&
            std::ranges::all_of(gpu::download<float>(testQueue(), volume.colors()), [](float c) { return c == 0.f; });
-}
-
-// The volume and the model prediction of a pipeline
-std::vector<std::vector<float>> stateOf(const Pipeline& pipeline)
-{
-    const TsdfVolume& volume = pipeline.volume();
-    const SurfaceMaps model = pipeline.model();
-    std::vector<std::vector<float>> state;
-    for (const cl::Buffer& buffer :
-         {volume.values(), volume.weights(), volume.colors(), model.depth, model.vertices, model.normals, model.colors})
-        state.push_back(gpu::download<float>(testQueue(), buffer));
-    return state;
-}
-
-// Whether two trackings had the same outcome, to the last bit
-bool sameStatistics(const IcpStatistics& a, const IcpStatistics& b)
-{
-    return a.iterations == b.iterations && a.inliers == b.inliers && a.validPoints == b.validPoints &&
-           a.rmse == b.rmse && a.minEigenvalueRatio == b.minEigenvalueRatio &&
-           a.constrainedDirections == b.constrainedDirections && a.converged == b.converged;
-}
-
-// Whether two pipelines processed a frame alike, to the last bit: the pipelines are deterministic,
-// so the tracking of the same frame against the same model differs only by its initial guess
-bool sameResult(const FrameResult& a, const FrameResult& b)
-{
-    return a.T_volume_camera.matrix() == b.T_volume_camera.matrix() && a.fused == b.fused && a.status == b.status &&
-           a.icp.has_value() == b.icp.has_value() && (!a.icp || sameStatistics(*a.icp, *b.icp));
 }
 
 // A frame of a sequence and what the pipeline makes of it
@@ -1041,12 +914,14 @@ TEST(Pipeline, ConstantVelocityStartsTheTrackingFromTheMotionOfTheFrameBefore)
 // the 9 cm of the frame before: the ICP finds the motion, which is implausible (more than the
 // 15 cm of IcpSolverSettings::maxTranslation), and returns the initial guess. The frame is not
 // fused, the pose and the model of the frame before stay, and the tracking of the next frame starts
-// from no motion again, like that of a pipeline without constant velocity.
+// from no motion again, like that of a pipeline without constant velocity. So does that of the frame
+// after it, because the motion since the last fused frame is that of two frames.
 TEST(Pipeline, ConstantVelocityStartsFromNoMotionAfterAFailedFrame)
 {
     const SceneFixture f;
     Settings settings = f.settings;
     settings.constantVelocity = true;
+    settings.relocalization = false; // which could find the camera of the failed frame
     Pipeline pipeline = makePipeline(f.intrinsics, settings);
     Pipeline reference = makePipeline(f.intrinsics, f.settings);
     for (Pipeline* p : {&pipeline, &reference})
@@ -1069,6 +944,8 @@ TEST(Pipeline, ConstantVelocityStartsFromNoMotionAfterAFailedFrame)
     const FrameResult result = pipeline.processFrame(next.view());
     EXPECT_EQ(result.status, TrackingStatus::Ok) << nameOf(result.status);
     EXPECT_TRUE(sameResult(result, reference.processFrame(next.view())));
+    const SensorFrame last = f.frame(sideways(0.18f));
+    EXPECT_TRUE(sameResult(pipeline.processFrame(last.view()), reference.processFrame(last.view())));
 }
 
 // A given pose replaces the tracking: the motion from the frame before is unknown, so the tracking of

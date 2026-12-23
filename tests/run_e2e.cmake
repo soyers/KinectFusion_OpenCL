@@ -3,6 +3,8 @@
 #   these frames are not fused, with no times of the fusion, and keep the pose of the previous frame
 #   if the placement stays,
 # - that exactly the frames that the pipeline tracked have the times of the tracking,
+# - that exactly the frames in RELOCALIZED_FRAMES (default: none) were tracked only after the camera was
+#   found in the volume,
 # - that the placement of the volume is discarded exactly after the frames in DISCARDED_PLACEMENTS
 #   (default: none),
 # - that the trajectory has the poses of the frames from FIRST_POSE (default: 0) on, the frames in
@@ -16,7 +18,7 @@
 #   cmake -DEXE=... -DEVALUATE=<kinfu_evaluate_trajectory> -DDATASET=... -DTRACKER=gt|opencl
 #         -DVOLUME_RES=... -DVOLUME_SIZE=... -DOUTPUT_DIR=... -DMIN_COVERAGE=... -DMAX_DEPTH_DIFF=...
 #         -DMAX_ATE=... -DMAX_RPE_TRANSLATION=... -DMAX_RPE_ROTATION=... [-DTRACKING_FAILURES=<frame>;...]
-#         [-DDISCARDED_PLACEMENTS=<frame>;...] [-DFIRST_POSE=<frame>]
+#         [-DRELOCALIZED_FRAMES=<frame>;...] [-DDISCARDED_PLACEMENTS=<frame>;...] [-DFIRST_POSE=<frame>]
 #         [-DOPTIONS=<further options of kinect_fusion>;...] [-DCOMPARE_GOLDEN=<compare_golden> -DGOLDEN_DIR=...]
 #         -P run_e2e.cmake
 foreach(var EXE EVALUATE DATASET TRACKER VOLUME_RES VOLUME_SIZE OUTPUT_DIR MIN_COVERAGE MAX_DEPTH_DIFF MAX_ATE
@@ -72,6 +74,20 @@ endif()
 list(LENGTH failures failureCount)
 if(NOT output MATCHES "Tracking failures: ${failureCount} of ${count} frames")
     message(FATAL_ERROR "The number of tracking failures was not reported correctly")
+endif()
+
+string(REGEX MATCHALL "Frame: [0-9]+ integrated \\(relocalized\\)\n" relocalizedLines "${output}")
+set(relocalized "")
+foreach(line IN LISTS relocalizedLines)
+    string(REGEX REPLACE "Frame: ([0-9]+) .*" "\\1" frame "${line}")
+    list(APPEND relocalized ${frame})
+endforeach()
+if(NOT "${relocalized}" STREQUAL "${RELOCALIZED_FRAMES}")
+    message(FATAL_ERROR "The frames [${relocalized}] were relocalized, expected [${RELOCALIZED_FRAMES}]")
+endif()
+list(LENGTH relocalized relocalizedCount)
+if(NOT output MATCHES "Relocalized frames: ${relocalizedCount}\n")
+    message(FATAL_ERROR "The number of relocalized frames was not reported correctly")
 endif()
 
 # The frames after which the placement of the volume was discarded, reported right after their
@@ -138,7 +154,7 @@ foreach(frame IN LISTS failures)
         endif()
     endif()
     # The lines of the frame follow its "Frame:" line up to the model agreement of the next frame
-    set(otherLines "(Volume placement discarded[^\n]*\n|(ICP|Frame time|Preprocessing time|Model pyramid time)[^\n]*\n)*")
+    set(otherLines "(Volume placement discarded[^\n]*\n|(ICP|Frame time|Preprocessing time|Model pyramid time|Relocalization time)[^\n]*\n)*")
     if(output MATCHES "Frame: ${frame} not integrated[^\n]*\n${otherLines}(TSDF integration|Raycast) time")
         message(FATAL_ERROR "Frame ${frame} was not fused, but times of its fusion are reported")
     endif()

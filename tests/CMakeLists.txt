@@ -21,8 +21,10 @@ set(discoveryTimeout 60)
 set(SANITIZER_REPORT "ERROR: [A-Za-z]+Sanitizer|runtime error:")
 
 # Host only unit tests of the library
-add_executable(kinfu_library_tests test_pose.cpp)
+add_executable(kinfu_library_tests test_depth_consistency.cpp test_pose.cpp test_viewpoints.cpp)
 target_link_libraries(kinfu_library_tests PRIVATE kinfu GTest::gtest_main)
+# The private headers of the library
+target_include_directories(kinfu_library_tests PRIVATE $<TARGET_PROPERTY:kinfu,SOURCE_DIR>)
 gtest_discover_tests(kinfu_library_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
 
@@ -88,7 +90,7 @@ gtest_discover_tests(kinfu_host_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 
                      PROPERTIES TIMEOUT ${shortTimeout} LABELS host)
 
 # Tests of the pipeline on an analytic scene, rendered with OpenCV
-add_executable(kinfu_pipeline_tests test_pipeline.cpp)
+add_executable(kinfu_pipeline_tests test_pipeline.cpp test_relocalization.cpp)
 target_link_libraries(kinfu_pipeline_tests PRIVATE kinfu_app opencv_imgproc GTest::gtest_main)
 gtest_discover_tests(kinfu_pipeline_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT ${discoveryTimeout}
                      PROPERTIES TIMEOUT ${mediumTimeout} LABELS opencl)
@@ -116,6 +118,11 @@ add_test(NAME e2e.generate_sparse_start_dataset
                  --sparse-frame 1)
 set_tests_properties(e2e.generate_sparse_start_dataset PROPERTIES
     FIXTURES_SETUP synthetic_tum_sparse_start TIMEOUT ${longTimeout} LABELS e2e)
+add_test(NAME e2e.generate_dataset_turned
+         COMMAND make_synthetic_tum ${CMAKE_CURRENT_BINARY_DIR}/synthetic_tum_turned 6 --turned-frame 3
+                 --scene clutter)
+set_tests_properties(e2e.generate_dataset_turned PROPERTIES
+    FIXTURES_SETUP synthetic_tum_turned TIMEOUT ${longTimeout} LABELS e2e)
 
 add_test(NAME e2e.help COMMAND kinect_fusion --help)
 set_tests_properties(e2e.help PROPERTIES
@@ -157,6 +164,7 @@ endif()
 #                MAX_RPE_TRANSLATION <RPE (1 frame) translation RMSE limit in m>
 #                MAX_RPE_ROTATION <RPE (1 frame) rotation RMSE limit in degrees>
 #                [TRACKING_FAILURES <frames whose tracking must fail>...]
+#                [RELOCALIZED_FRAMES <frames whose camera must be found in the volume after a failure>...]
 #                [DISCARDED_PLACEMENTS <frames after which the placement of the volume is discarded>...]
 #                [FIRST_POSE <the first frame in the trajectory>] [OPTIONS <options>...] [GOLDEN])
 # OPTIONS are passed to the executable in addition to those of run_e2e.cmake. GOLDEN compares the
@@ -164,7 +172,7 @@ endif()
 function(add_e2e_test name)
     cmake_parse_arguments(PARSE_ARGV 1 arg "GOLDEN"
                           "DATASET;TRACKER;MAX_ATE;MAX_RPE_TRANSLATION;MAX_RPE_ROTATION;FIRST_POSE"
-                          "TRACKING_FAILURES;DISCARDED_PLACEMENTS;OPTIONS")
+                          "TRACKING_FAILURES;RELOCALIZED_FRAMES;DISCARDED_PLACEMENTS;OPTIONS")
     set(golden "")
     if(arg_GOLDEN)
         set(golden -DCOMPARE_GOLDEN=$<TARGET_FILE:compare_golden> -DGOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden/${name})
@@ -184,6 +192,7 @@ function(add_e2e_test name)
             -DMAX_RPE_TRANSLATION=${arg_MAX_RPE_TRANSLATION}
             -DMAX_RPE_ROTATION=${arg_MAX_RPE_ROTATION}
             "-DTRACKING_FAILURES=${arg_TRACKING_FAILURES}"
+            "-DRELOCALIZED_FRAMES=${arg_RELOCALIZED_FRAMES}"
             "-DDISCARDED_PLACEMENTS=${arg_DISCARDED_PLACEMENTS}"
             "-DFIRST_POSE=${arg_FIRST_POSE}"
             "-DOPTIONS=${arg_OPTIONS}"
@@ -212,6 +221,12 @@ add_e2e_test(opencl DATASET synthetic_tum TRACKER opencl ${openclLimits} GOLDEN)
 # A frame whose tracking fails must not be fused, the following frames are tracked as before
 add_e2e_test(opencl_tracking_failure DATASET synthetic_tum_untrackable TRACKER opencl ${openclLimits} TRACKING_FAILURES 3
              GOLDEN)
+# The camera turns by 20 degrees for one frame, there and back too far for the tracking: it is found in the
+# volume both times. Without the search, the frame is lost, and the next one is tracked from the pose before it.
+add_e2e_test(opencl_relocalization DATASET synthetic_tum_turned TRACKER opencl ${openclLimits}
+             RELOCALIZED_FRAMES 3 4)
+add_e2e_test(opencl_no_relocalization DATASET synthetic_tum_turned TRACKER opencl ${openclLimits} TRACKING_FAILURES 3
+             OPTIONS --no-relocalization)
 add_e2e_test(opencl_depth_scale DATASET synthetic_tum_millimetres TRACKER opencl ${openclLimits}
              OPTIONS --depth-scale 1000)
 

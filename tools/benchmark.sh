@@ -15,6 +15,9 @@
 #                       source of the camera poses, as for kinect_fusion: opencl tracks the
 #                       camera with the ICP of the pipeline, gt uses the ground truth poses
 #                       (default: opencl)
+#   --relocalization    search for the camera when its tracking has failed, like kinect_fusion by
+#                       default. The benchmark judges the tracking, so it does not, as in the runs
+#                       before there was a search: a frame whose camera is found counts as tracked.
 #   --max-frames <n>    process only the first n frames, for smoke runs
 #   --revision <rev>    revision of the source tree, recorded in the summary
 #                       (default: $KINFU_REVISION, e.g. KINFU_REVISION=$(git describe --always --dirty))
@@ -51,6 +54,7 @@ build_dir=build/release
 tracker=
 max_frames=0
 revision="${KINFU_REVISION:-unknown}"
+relocalization=no
 baseline=no
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -58,6 +62,7 @@ while [ $# -gt 0 ]; do
         --tracker) need_value "$@"; tracker=$2; shift 2 ;;
         --max-frames) need_value "$@"; max_frames=$2; shift 2 ;;
         --revision) need_value "$@"; revision=$2; shift 2 ;;
+        --relocalization) relocalization=yes; shift ;;
         --baseline) baseline=yes; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) invalid "Unknown option $1" ;;
@@ -126,6 +131,8 @@ depth_truncation=3
 tsdf_max_trunc=0.03
 tsdf_min_trunc=0.03
 tsdf_max_weight=128
+relocalization_option=--no-relocalization
+[ "$relocalization" = no ] || relocalization_option=
 
 # The load of the host before and after the run, which the timings depend on
 loadavg_start=$(cut -d ' ' -f 1-3 /proc/loadavg 2> /dev/null || :)
@@ -135,7 +142,7 @@ if ! "$executable" --headless --input "$dataset" --filename "$frame_set_path" --
         --volume-res "$volume_res" --volume-size "$volume_size" --depth-min "$depth_min" \
         --depth-truncation "$depth_truncation" --tsdf-max-trunc "$tsdf_max_trunc" \
         --tsdf-min-trunc "$tsdf_min_trunc" --tsdf-max-weight "$tsdf_max_weight" --slices-dir "" \
-        --trajectory "$output/trajectory.txt" \
+        $relocalization_option --trajectory "$output/trajectory.txt" \
         > "$output/log.txt" 2>&1; then
     tail -n 20 "$output/log.txt" >&2
     echo "The run failed, see $output/log.txt" >&2
@@ -148,7 +155,9 @@ loadavg_end=$(cut -d ' ' -f 1-3 /proc/loadavg 2> /dev/null || :)
 # pipeline did not track: with the ground truth poses, and those that place the volume or have too few
 # valid depths to place it. A frame that was not fused has no times of the fusion stages (tsdf_integration_ms, raycast_ms).
 # tracking_ms is the time of the tracking of a frame: the sum of preprocessing_ms, model_pyramid_ms
-# and icp_ms, the stages that the tracking needs; empty for the frames without icp_ms.
+# and icp_ms, the stages that the tracking needs; empty for the frames without icp_ms. The search for a
+# camera whose tracking failed is only part of frame_ms, and frames.relocalized of summary.txt counts the
+# frames that were fused after it.
 # The columns up to raycast_ms are those of the earlier runs, in the same order.
 awk '
     BEGIN {
@@ -227,6 +236,7 @@ log_value() {
     echo "opencl.device_version $(log_value 'OpenCL device version')"
     echo "opencl.driver_version $(log_value 'OpenCL driver version')"
     echo "tracker $tracker"
+    echo "relocalization $(log_value 'relocalization')"
     echo "parameters.use_icp $use_icp"
     echo "parameters.max_frames $max_frames"
     echo "parameters.fx $fx"
@@ -243,6 +253,7 @@ log_value() {
     echo "parameters.tsdf_max_weight $tsdf_max_weight"
     echo "frames.processed $(awk 'END { print NR - 1 }' "$output/frames.csv")"
     echo "frames.tracking_failures $(awk -F, 'NR > 1 && $2 == 0 { n++ } END { print n + 0 }' "$output/frames.csv")"
+    echo "frames.relocalized $(log_value 'Relocalized frames')"
     "$evaluate" "$dataset/groundtruth.txt" "$output/trajectory.txt"
     echo "timing.frames $(awk -F, -v warmup="$WARMUP_FRAMES" 'NR > 1 && $1 >= warmup { n++ } END { print n + 0 }' "$output/frames.csv")"
     for stage in frame:5 icp:6 tsdf_integration:7 raycast:8 preprocessing:9 model_pyramid:10 tracking:11; do

@@ -149,6 +149,10 @@ check_run() {
     [ "$frames" -eq "$(pose_count "$1")" ] || input_error "$1: trajectory.txt does not have one pose for each of the $frames frames"
     [ "$(summary_value "$1" parameters.use_icp)" = "$expected_use_icp" ] ||
         input_error "$1 is not a run with parameters.use_icp $expected_use_icp, as the rules '$rules' expect"
+    # A frame whose camera the search found counts as tracked. The earlier runs, which do not record it, had
+    # no search.
+    [ "$(summary_value "$1" relocalization)" != yes ] ||
+        input_error "$1 is a run with --relocalization, which hides failures of the tracking from the rules"
 }
 check_run "$baseline"
 check_run "$candidate"
