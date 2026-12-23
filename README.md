@@ -39,7 +39,7 @@ The build configurations are CMake presets ([CMakePresets.json](CMakePresets.jso
 |-----------------|----------------------------------------------------------------------------------------|
 | `release`       | Release build with the default compiler (GCC on Ubuntu)                                |
 | `debug`         | Debug build                                                                            |
-| `asan-ubsan`    | Debug build with AddressSanitizer and UndefinedBehaviorSanitizer                       |
+| `asan-ubsan`    | Debug build at `-O1` with AddressSanitizer and UndefinedBehaviorSanitizer              |
 | `clang-release` | Release build with Clang                                                               |
 | `library`       | Release build of the library and its tests only, without the program, OpenCV and CLI11 |
 | `no-viewer`     | Release build of the program without its windows (`-DKINFU_WITH_VIEWER=OFF`)           |

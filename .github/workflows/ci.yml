@@ -80,6 +80,9 @@ jobs:
     timeout-minutes: 45
     env:
       PRESET: asan-ubsan
+      # The slowest tests spend their time on one CPU, in the instrumented code of the tests: rendering
+      # the synthetic scene and the reference of the ICP
+      TEST_JOBS: 4
     steps: *build-steps
 
   # The program without its windows, which need OpenCV highgui (KINFU_WITH_VIEWER=OFF). It runs the
