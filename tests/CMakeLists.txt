@@ -21,7 +21,8 @@ set(discoveryTimeout 60)
 set(SANITIZER_REPORT "ERROR: [A-Za-z]+Sanitizer|runtime error:")
 
 # Host only unit tests of the library
-add_executable(kinfu_library_tests test_depth_consistency.cpp test_pose.cpp test_viewpoints.cpp)
+add_executable(kinfu_library_tests test_color_consistency.cpp test_depth_consistency.cpp test_pose.cpp
+               test_viewpoints.cpp)
 target_link_libraries(kinfu_library_tests PRIVATE kinfu GTest::gtest_main)
 # The private headers of the library
 target_include_directories(kinfu_library_tests PRIVATE $<TARGET_PROPERTY:kinfu,SOURCE_DIR>)

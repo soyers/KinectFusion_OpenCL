@@ -3,6 +3,7 @@
 # showing images is left to the application.
 add_library(kinfu STATIC
     camera.cpp
+    color_consistency.cpp
     depth_consistency.cpp
     gpu/buffer.cpp
     gpu/device.cpp

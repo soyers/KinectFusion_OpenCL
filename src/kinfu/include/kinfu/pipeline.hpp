@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include <CL/opencl.hpp>
@@ -147,6 +148,8 @@ public:
     // model. So until ten frames in a row have been fused, a tracked pose is Implausible, which is a failure,
     // if the model there does not agree with the measured depth, or if the frame determines the pose badly
     // (IcpStatistics::minEigenvalueRatio) and much worse than the frame that was tracked last, if there is one.
+    // Neither such a pose nor one that is found is accepted if the colors of the model there contradict those of
+    // the frame. A frame or a model without colors, or with little contrast in them, contradicts nothing.
     //
     // A rejected frame (std::invalid_argument, for an invalid pose or a frame of another size) changes
     // nothing. After a gpu::Error the state of the pipeline is unspecified: it must be rebuilt.
@@ -182,8 +185,8 @@ private:
     void computeCurrentPyramid();
     // Searches for the camera of the current frame, whose tracking failed, and tracks it from the pose
     // found. If that succeeds, model_ and T_volume_model_ are the prediction from that pose, otherwise they
-    // stay.
-    [[nodiscard]] std::optional<IcpResult> relocalize();
+    // stay. bgr: the colors of the frame.
+    [[nodiscard]] std::optional<IcpResult> relocalize(std::span<const std::uint8_t> bgr);
 
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;

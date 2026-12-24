@@ -197,6 +197,18 @@ SceneFixture groupsFixture(const std::vector<float>& xs)
     return f;
 }
 
+// Groups of spheres of the same shape at x = -0.75 m and 0.75 m, with bright spheres where the other one has dark ones
+SceneFixture coloredGroupsFixture(bool swapped = false)
+{
+    SceneFixture f = groupsFixture({-0.75f, 0.75f});
+    for (std::size_t i = 0; i < f.scene.spheres.size(); ++i) {
+        const bool bright = ((i < f.scene.spheres.size() / 2) == (i % 2 == 0)) != swapped;
+        f.scene.spheres[i].colorBGR =
+            bright ? Eigen::Vector3f(0.9f, 0.85f, 0.95f) : Eigen::Vector3f(0.1f, 0.15f, 0.05f);
+    }
+    return f;
+}
+
 // Fuses the views from the poses
 void fuseFrom(Pipeline& pipeline, const SceneFixture& f, const std::vector<Eigen::Matrix4f>& poses)
 {
@@ -264,7 +276,7 @@ TEST(Relocalization, DoesNotTrustAFrameThatDoesNotDetermineThePoseAfterAFailure)
     }
 }
 
-// Of two places of the same shape the camera is at the one farther from its last pose. The frame can be
+// Of two places of the same shape and color the camera is at the one farther from its last pose. The frame can be
 // aligned at both, so it is fused at neither. If only the other one is mapped, the search takes it.
 TEST(Relocalization, DoesNotChooseBetweenPlacesOfTheSameShape)
 {
@@ -285,6 +297,44 @@ TEST(Relocalization, DoesNotChooseBetweenPlacesOfTheSameShape)
         EXPECT_EQ(result.relocalized, !both);
         if (!both) {
             EXPECT_LT(poseError(result.T_volume_camera, sameView).position, 5e-3);
+        }
+    }
+}
+
+// The same two places in different colors. If both are mapped, the camera is found at its own, although the first
+// three alignments end at the other one: every pose has to be compared with the colors predicted for it. If only
+// the other one is mapped, the frame is not fused, unless it has no colors to tell. A frame that is exposed for
+// less than half as long gives the same results.
+TEST(Relocalization, TellsPlacesOfTheSameShapeApartByTheirColors)
+{
+    const SceneFixture f = coloredGroupsFixture();
+    const Eigen::Matrix4f camera = cameraAt(-0.75f, -4.f);
+    const std::vector<Eigen::Matrix4f> otherPlace = {cameraAt(0.67f, -4.f), cameraAt(0.83f, -4.f),
+                                                     cameraAt(0.75f, 20.f)};
+    std::vector<Eigen::Matrix4f> bothPlaces = otherPlace;
+    bothPlaces.insert(bothPlaces.begin(), cameraAt(-0.64f, -4.f));
+    const SensorFrame frame = f.frame(camera);
+    const SensorFrame dark{frame.depth, 0.4 * frame.bgr};
+    const SensorFrame colorless{frame.depth, cv::Mat()};
+    struct Case {
+        const char* name;
+        const std::vector<Eigen::Matrix4f>& mapped;
+        const SensorFrame& frame;
+        bool fused;
+    };
+    for (const Case& c :
+         {Case{"both places", bothPlaces, frame, true}, Case{"both places, dark", bothPlaces, dark, true},
+          Case{"both places, no colors", bothPlaces, colorless, false}, Case{"other place", otherPlace, frame, false},
+          Case{"other place, dark", otherPlace, dark, false},
+          Case{"other place, no colors", otherPlace, colorless, true}}) {
+        SCOPED_TRACE(c.name);
+        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        ASSERT_NO_FATAL_FAILURE(scanFrom(pipeline, f, c.mapped));
+        const FrameResult result = pipeline.processFrame(c.frame.view());
+        EXPECT_EQ(result.fused, c.fused) << nameOf(result.status);
+        EXPECT_EQ(result.relocalized, c.fused);
+        if (result.fused && &c.mapped == &bothPlaces) {
+            EXPECT_LT(poseError(result.T_volume_camera, camera).position, 5e-3);
         }
     }
 }
@@ -310,6 +360,23 @@ TEST(Relocalization, ChecksThePoseOfATrackedFrameAfterAFailure)
         else
             EXPECT_TRUE(result.fused && error.position > 0.05) << "the case does not test anything any more";
     }
+}
+
+// The tracking does not look at the colors, so after a failure the check of the pose has to
+TEST(Relocalization, ChecksTheColorsOfATrackedFrameAfterAFailure)
+{
+    const SceneFixture f = coloredGroupsFixture();
+    const SceneFixture swapped = coloredGroupsFixture(true);
+    const Eigen::Matrix4f pose = cameraAt(0.75f, -4.f);
+    Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+    ASSERT_NO_FATAL_FAILURE(scanFrom(pipeline, f, {cameraAt(0.67f, -4.f), pose}));
+    ASSERT_FALSE(pipeline.processFrame(emptyFrame(f).view()).fused);
+    const FrameResult other = pipeline.processFrame(swapped.frame(pose).view());
+    EXPECT_FALSE(other.fused);
+    EXPECT_EQ(other.status, TrackingStatus::Implausible);
+    const FrameResult same = pipeline.processFrame(f.frame(pose).view());
+    EXPECT_TRUE(same.fused) << nameOf(same.status);
+    EXPECT_FALSE(same.relocalized);
 }
 
 // After a failure, the poses of ten tracked frames are checked, and that of the eleventh is not

@@ -1384,12 +1384,51 @@ a limit of 1e-3.
 * **No confirmation by a second frame.** Fusing a frame only if the next one is found at a matching pose
   kept the camera of the 5 m volume lost for 97 frames instead of 11.
 
+#### The comparison of the colors
+
+Since 2026-12-24 a pose that the depths accept is dropped if the colors of the model there contradict those of the
+frame, in the search and in the check of the tracked frames after a failure. `correlateColors` in
+[color_consistency.hpp](../src/kinfu/color_consistency.hpp) describes the measure. It was computed at poses less than
+100 mm and 10° from the ground truth that the depths accept, once with the colors of the frame and five times with
+those of frames of other sequences:
+
+| Sequences | Right poses | Least correlation | Foreign colors | Largest correlation |
+|-----------|-------------|-------------------|----------------|---------------------|
+| fr1/desk, fr1/xyz (the limit was chosen on these) | 266 | 0.63 | 1330 | 0.33 |
+| fr1/room, fr3/long_office_household | 131 | 0.58 | 655 | 0.36 |
+
+The limit is 0.38.
+
+In the whole program, the frames 0 to 149 of fr1/desk were fused in the 4 m volume, and then every sixth of the frames
+0 to 299 was processed, each after an empty one. Of these 50 frames 28 were fused, no matter whether they had their own
+colors, a fifth of the light, colors four times as bright, a blur of 60 pixels or no colors. With the colors of
+fr3/long_office_household or their own ones mirrored, none was.
+
+The runs of the tables above keep their numbers and, but for the 5 m volume of 256 voxels, their trajectories bit for
+bit: in none of them the camera meets a second place of the same shape.
+
+* **Light.** The least correlation of a right pose stayed above the limit with another white balance, with light that
+  falls off to one side and with colors twice and four times as bright, which clips them (0.42). In a frame blurred
+  over a fifth of its width, 1 of 266 right poses fell below it. In less than half of the light more and more frames
+  have too little contrast for an answer, and with 15% of it none has enough. Then the depth decides alone.
+* **It recognizes another place, not an inaccurate pose.** Of five poses that the depths accepted and that were 105
+  to 250 mm off, it refused one.
+* **Drift.** In a model that drift has smeared the correlation falls to the limit. In fr1/desk with the 5 m volume of
+  256 voxels two alignments of frame 193 agreed with the depths, one with a correlation of 0.37 and one with 0.39. The
+  second one was taken, 1.7 mm from the pose without the comparison and, like it, 0.15 m and 13° from the ground truth.
+  65 fused frames were wrong instead of 63. Runs with a limit of 0.55 to 0.65 refused these poses: 16 to 30 frames were
+  lost instead of 11, and 27 of the fused ones were wrong.
+
 #### Time
 
 In a run of fr1/desk with the benchmark parameters and the search, a lost frame needs 48 ms for it in the
 median and 82 ms at the 95th percentile. The first frame of a loss, for which the views of the volume are
 predicted, needs up to 146 ms. The check of a tracked frame after a loss takes 8 ms. Frames before the
 first failure need no additional time.
+
+The comparison of the colors adds about 2 ms to that check and 2 to 5 ms to a search that finds the camera, measured in
+one process with the version before it, on the same frames and in both orders. A lost frame at which no pose agrees with
+the depths needs nothing more, because the colors are read only after that.
 
 #### 2026-12-24: The alignments of a search at the same time
 
@@ -1427,7 +1466,8 @@ cannot measure the stages, and a profiling queue, which could, makes a frame 1.9
   frame 182. The model contains the drift by then, and the camera is found in that part of it: 63 of the
   540 fused frames are wrong. In fr1/xyz with 31 frames cut out, the frame after the gap was tracked to a
   pose 0.5 m from the true one.
-* A place of the same shape as another one that was not mapped is taken for it. Colors are not compared.
+* A place of the same shape as another one that was not mapped is taken for it if its colors do not contradict:
+  if they are similar, or if one of the two has little contrast, such as a white wall.
 * A view that leaves one direction open, such as the edge between a wall and the floor, can pass the limit
   of the eigenvalue ratio, because the noise of the model raises it.
 * The limits were measured with depths of up to 4 m. The tolerance of the comparison grows with the noise

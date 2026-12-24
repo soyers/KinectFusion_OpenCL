@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <CL/opencl.hpp>
@@ -14,7 +15,6 @@
 #include "kinfu/tsdf_volume.hpp"
 #include "kinfu/vertex_normal_pyramid.hpp"
 
-#include "depth_consistency.hpp"
 #include "viewpoints.hpp"
 
 namespace kinfu {
@@ -30,12 +30,15 @@ namespace kinfu {
 // A frame fused at a wrong pose corrupts the model for good, a frame that is not found only delays the
 // scan. So a pose is only accepted if the model there agrees with the frame and the frame determines the
 // pose, and none is if two alignments end at different poses. To notice a second place of the same shape, one
-// alignment starts at another place than the others. What cannot be told apart is a place of the same shape as
-// another one that has not been mapped: the colors are not compared.
+// alignment starts at another place than the others. Places of the same shape are told apart by their colors: a
+// pose is dropped if those of the model there contradict those of the frame. Where they have too little contrast
+// to tell, the depth decides alone.
 //
 // Works on the coarsest level of the pyramid of the frame that is detailed enough and owns the components
 // and maps for images of that size, so it changes neither the volume nor the maps of the caller. The same
 // calls find the same poses. Not thread-safe.
+//
+// bgr: the colors of the frame as in DepthFrameView, empty without colors.
 class Relocalizer {
 public:
     // The programs are those of the components, built for the device of queue. current is the pyramid that
@@ -54,15 +57,15 @@ public:
 
     // Whether the frame can be fused at the pose T_volume_camera that it was tracked to from the last one: the
     // model there agrees with it, and it does not determine the pose much worse than the last tracked frame
-    [[nodiscard]] bool trusts(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera,
-                              const IcpStatistics& tracking);
+    [[nodiscard]] bool trusts(const TsdfVolume& volume, std::span<const std::uint8_t> bgr,
+                              const Eigen::Isometry3d& T_volume_camera, const IcpStatistics& tracking);
     // The pose T_volume_camera of the camera of the frame, accurate enough for the tracking to start from
     // it, or nothing if it is not found. volume is unchanged since the last call of frameFused.
-    [[nodiscard]] std::optional<Eigen::Isometry3d> find(const TsdfVolume& volume);
+    [[nodiscard]] std::optional<Eigen::Isometry3d> find(const TsdfVolume& volume, std::span<const std::uint8_t> bgr);
     // Whether tracked, the result Ok of the tracking of the frame against the model predicted from the pose
     // that find returned, is still that pose and meets the same conditions
-    [[nodiscard]] bool confirms(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_found,
-                                const IcpResult& tracked);
+    [[nodiscard]] bool confirms(const TsdfVolume& volume, std::span<const std::uint8_t> bgr,
+                                const Eigen::Isometry3d& T_volume_found, const IcpResult& tracked);
 
 private:
     // What a camera at a pose sees of the volume
@@ -91,17 +94,19 @@ private:
     [[nodiscard]] std::vector<Eigen::Isometry3d> startsFor(const std::vector<float>& measured) const;
     // The poses that explain the frame, aligned from starts
     [[nodiscard]] std::vector<Candidate> alignFrom(const TsdfVolume& volume, const std::vector<float>& measured,
+                                                   std::span<const std::uint8_t> bgr,
                                                    const std::vector<Eigen::Isometry3d>& starts);
     // One more step of the alignments, each with the model predicted from the pose it has reached. Drops
     // those that fail.
     void align(Icp& icp, const TsdfVolume& volume, std::vector<Alignment>& alignments);
     // Whether the model agrees with the frame at the pose
-    [[nodiscard]] bool agreesAt(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera);
-    // How the depth of the frame agrees with the one that the volume shows a camera at each of the poses, which
-    // are not more than the frame is aligned from. raycaster_ holds the predictions then, in the same order.
-    [[nodiscard]] std::vector<DepthConsistency> consistenciesAt(const TsdfVolume& volume,
-                                                                const std::vector<float>& measured,
-                                                                const std::vector<Eigen::Isometry3d>& poses);
+    [[nodiscard]] bool agreesAt(const TsdfVolume& volume, std::span<const std::uint8_t> bgr,
+                                const Eigen::Isometry3d& T_volume_camera);
+    // Those of the poses, which are not more than the frame is aligned from, at which the model agrees with the
+    // frame: the depth that the volume shows a camera there does, and the colors do not contradict those of the frame
+    [[nodiscard]] std::vector<Candidate> agreeingAmong(const std::vector<Eigen::Isometry3d>& poses,
+                                                       const TsdfVolume& volume, const std::vector<float>& measured,
+                                                       std::span<const std::uint8_t> bgr);
     // The depths that the volume shows a camera at each of the poses, one image after the other. The host waits
     // for the device once, not for every image.
     [[nodiscard]] std::vector<float> predictedDepths(Raycaster& raycaster, const TsdfVolume& volume,
@@ -110,7 +115,9 @@ private:
     [[nodiscard]] std::vector<float> measuredDepth() const;
 
     cl::CommandQueue queue_;
-    Intrinsics intrinsics_; // of the images that are aligned
+    Intrinsics frameIntrinsics_;
+    int level_;             // of the pyramid of the frame
+    Intrinsics intrinsics_; // of the images that are aligned, those of that level
     Intrinsics viewIntrinsics_;
     Preprocessing preprocessing_;
     Raycaster raycaster_;
