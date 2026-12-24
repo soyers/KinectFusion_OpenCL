@@ -18,9 +18,9 @@
 namespace kinfu {
 namespace {
 
-// The frames in a row that have to be fused after a failure until tracked poses are trusted again, see
-// Pipeline::processFrame. A pose that is slightly wrong contradicts the model only after some frames, and
-// after some more the model contains them and agrees.
+// The frames in a row that have to be fused after a failure or after a pose was replaced until tracked poses are
+// trusted again, see Pipeline::processFrame. A pose that is slightly wrong contradicts the model only after some
+// frames, and after some more the model contains them and agrees.
 constexpr int kCheckedFrames = 10;
 
 // The points in the camera frame that the valid (not NaN) depths of an image measure
@@ -151,20 +151,32 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
         stopwatch_.start();
         IcpResult tracked = icp_.track(current_, model_, initialGuess_);
         timings.icp = stopwatch_.elapsedMilliseconds();
-        if (relocalizer_ && placement_ == VolumePlacement::Confirmed &&
-            (framesToCheck_ > 0 || tracked.status != TrackingStatus::Ok)) {
+        const bool searches = relocalizer_ && placement_ == VolumePlacement::Confirmed;
+        const bool suspicious = searches && framesToCheck_ == 0 && tracked.status == TrackingStatus::Ok &&
+                                relocalizer_->isSuspicious(tracked.statistics);
+        if (searches && (framesToCheck_ > 0 || suspicious || tracked.status != TrackingStatus::Ok)) {
             stopwatch_.start();
-            std::optional<Eigen::Isometry3d> T_volume_refused;
+            std::optional<Eigen::Isometry3d> T_volume_tracked;
             if (tracked.status == TrackingStatus::Ok) {
-                const Eigen::Isometry3d T_volume_tracked = compose(T_volume_model_, tracked.T_prev_camera);
-                if (!relocalizer_->trusts(volume_, frame.bgr, T_volume_tracked, tracked.statistics)) {
+                T_volume_tracked = compose(T_volume_model_, tracked.T_prev_camera);
+                // Of a suspicious frame only the colors are compared: where something has moved, the depths disagree
+                // at the right pose, too
+                const bool right = suspicious
+                                       ? !relocalizer_->colorsContradict(volume_, frame.bgr, *T_volume_tracked)
+                                       : relocalizer_->trusts(volume_, {frame.bgr, afterFailure_}, *T_volume_tracked,
+                                                              tracked.statistics);
+                if (!right)
                     tracked.status = TrackingStatus::Implausible;
-                    T_volume_refused = T_volume_tracked;
-                }
             }
-            if (tracked.status != TrackingStatus::Ok) {
+            const bool failed = tracked.status != TrackingStatus::Ok;
+            if (failed) {
                 framesToCheck_ = kCheckedFrames;
-                if (const std::optional<IcpResult> found = relocalize(frame.bgr, T_volume_refused)) {
+                afterFailure_ = true;
+            }
+            // A suspicious pose that the colors do not contradict stays unless the search finds a better one
+            if (failed || suspicious) {
+                if (const std::optional<IcpResult> found = relocalize({frame.bgr, afterFailure_}, T_volume_tracked)) {
+                    framesToCheck_ = kCheckedFrames;
                     tracked = *found;
                     relocalized = true;
                 }
@@ -214,6 +226,7 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
     placement_ = fusedPlacement;
     lost_ = false;
     framesToCheck_ = std::max(framesToCheck_ - 1, 0);
+    afterFailure_ = afterFailure_ && framesToCheck_ > 0;
     if (relocalizer_)
         relocalizer_->frameFused(T_volume_camera, icpStatistics);
     return {.T_volume_camera = T_volume_camera,
@@ -248,16 +261,18 @@ void Pipeline::computeCurrentPyramid()
     currentComputed_ = true;
 }
 
-std::optional<IcpResult> Pipeline::relocalize(std::span<const std::uint8_t> bgr,
-                                              const std::optional<Eigen::Isometry3d>& T_volume_refused)
+std::optional<IcpResult> Pipeline::relocalize(const QueryFrame& frame,
+                                              const std::optional<Eigen::Isometry3d>& T_volume_tracked)
 {
-    const std::optional<Eigen::Isometry3d> found = relocalizer_->find(volume_, bgr, T_volume_refused);
+    const std::optional<Eigen::Isometry3d> found = frame.afterFailure
+                                                       ? relocalizer_->find(volume_, frame, T_volume_tracked)
+                                                       : relocalizer_->findBetter(volume_, frame, *T_volume_tracked);
     if (!found)
         return std::nullopt;
     raycaster_.raycast(volume_, *found);
     preprocessing_.computeModel(model_);
     const IcpResult tracked = icp_.track(current_, model_, Eigen::Isometry3d::Identity());
-    if (tracked.status == TrackingStatus::Ok && relocalizer_->confirms(volume_, bgr, *found, tracked)) {
+    if (tracked.status == TrackingStatus::Ok && relocalizer_->confirms(volume_, frame, *found, tracked)) {
         T_volume_model_ = *found;
         return tracked;
     }

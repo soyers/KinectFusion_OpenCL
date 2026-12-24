@@ -106,7 +106,8 @@ std::variant<Options, HelpRequest> parseCommandLine(int argc, const char* const 
         ->check(CLI::IsMember({nameOf(Tracker::GroundTruth), nameOf(Tracker::OpenclIcp)}))
         ->capture_default_str();
     app.add_flag("!--no-relocalization", settings.relocalization,
-                 "Do not search for the camera in the volume when its tracking has failed");
+                 "Do not search for the camera in the volume when its tracking has failed or got "
+                 "much worse");
 
     app.add_option("--volume-res", settings.volume.resolution,
                    "Resolution of the voxel grid (1.." + std::to_string(TsdfVolume::kMaxResolution) + ")")

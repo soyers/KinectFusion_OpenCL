@@ -26,6 +26,7 @@
 namespace kinfu {
 
 class Relocalizer;
+struct QueryFrame;
 
 // Wall-clock time of the stages of a frame [ms], each until the device has finished its commands. A
 // stage that did not run took 0 ms.
@@ -34,8 +35,8 @@ struct StageTimings {
     double preprocessing = 0.;
     double modelPyramid = 0.; // levels 1.. of the pyramid of the model that the frame is tracked against
     double icp = 0.;          // tracking of the camera
-    // Check of the tracked pose of a frame soon after a failure, search for the camera if the tracking failed,
-    // and tracking from the pose found
+    // Check of the tracked pose of a frame that is tracked much worse than usual or follows a failure or a replaced
+    // pose, search for the camera, and tracking from the pose found (see Pipeline::processFrame)
     double relocalization = 0.;
     double integration = 0.;
     double raycast = 0.;
@@ -48,7 +49,9 @@ struct FrameResult {
     // identity if no volume is placed after the frame (Pipeline::placement() is None)
     Eigen::Isometry3d T_volume_camera = Eigen::Isometry3d::Identity();
     bool fused = false;       // whether the frame was integrated into the volume
-    bool relocalized = false; // whether its tracking failed at first, and the camera was found in the volume
+    // Whether the camera was found in the volume, after its tracking failed or ended at a pose that explains the
+    // frame clearly worse
+    bool relocalized = false;
     // Of the tracking of the camera, Ok for a fused frame that the pipeline did not track
     TrackingStatus status = TrackingStatus::Ok;
     // Of the tracking, if the pipeline tracked the camera: that from the pose found if it was relocalized
@@ -156,6 +159,15 @@ public:
     // was tracked to and that it does not determine. So a camera that has gone back to another part of the model can
     // stay lost until its view no longer fits the pose of the last fused frame.
     //
+    // The tracking can also end at a wrong pose without a failure before. So a pose that is tracked with far fewer
+    // inliers among its points or a far larger residual than is usual in the sequence is compared as well, but in the
+    // colors only: if they contradict, it is Implausible. The depths of a scene in which something has moved do not
+    // agree at the right pose either. If only the depths do not agree, the pipeline searches as well, and a pose found
+    // replaces the tracked one if the model there agrees with clearly more of the frame. The next nine frames are
+    // then checked as after a failure, but more of them may be behind the model, where something was taken away.
+    // Otherwise the tracked pose stays, as it does without a search if nearly nothing of the frame is behind the model
+    // or nearly nothing in front of it: then something can have been added or taken away.
+    //
     // A rejected frame (std::invalid_argument, for an invalid pose or a frame of another size) changes
     // nothing. After a gpu::Error the state of the pipeline is unspecified: it must be rebuilt.
     [[nodiscard]] FrameResult processFrame(const DepthFrameView& frame,
@@ -188,11 +200,11 @@ private:
     [[nodiscard]] bool shouldDiscardPlacement() const;
     // Computes current_ from the last frame, unless it is computed already
     void computeCurrentPyramid();
-    // Searches for the camera of the current frame, whose tracking failed, and tracks it from the pose
-    // found. If that succeeds, model_ and T_volume_model_ are the prediction from that pose, otherwise they
-    // stay. bgr: the colors of the frame. T_volume_refused: see Relocalizer::find.
-    [[nodiscard]] std::optional<IcpResult> relocalize(std::span<const std::uint8_t> bgr,
-                                                      const std::optional<Eigen::Isometry3d>& T_volume_refused);
+    // Searches for the camera of the current frame, whose tracking failed or ended at a suspicious pose, and
+    // tracks it from the pose found. If that succeeds, model_ and T_volume_model_ are the prediction from that
+    // pose, otherwise they stay. T_volume_tracked: the pose that the tracking ended at, unless it failed by itself.
+    [[nodiscard]] std::optional<IcpResult> relocalize(const QueryFrame& frame,
+                                                      const std::optional<Eigen::Isometry3d>& T_volume_tracked);
 
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;
@@ -219,7 +231,8 @@ private:
     Eigen::Isometry3d initialGuess_ = Eigen::Isometry3d::Identity();
     std::unique_ptr<Relocalizer> relocalizer_; // empty without Settings::relocalization
     bool lost_ = false;                        // whether the tracking of the last frame failed
-    int framesToCheck_ = 0;                    // fused frames until tracked poses are trusted again after that
+    int framesToCheck_ = 0;                    // fused frames until tracked poses are trusted again
+    bool afterFailure_ = false;                // whether the tracking has failed since they were trusted last
 };
 
 } // namespace kinfu

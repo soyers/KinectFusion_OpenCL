@@ -53,30 +53,37 @@ public:
         relocalizer_.frameFused(isometry(pose), std::nullopt);
     }
 
-    // The frame that the functions below judge
-    void setFrame(const SensorFrame& frame)
+    // The frame that the functions below judge, see QueryFrame
+    void setFrame(const SensorFrame& frame, bool afterFailure = true)
     {
         frame_ = frame;
+        afterFailure_ = afterFailure;
         input_.upload(frame_.view());
         preprocessing_.computeCurrent(input_.depth(), current_);
     }
 
     [[nodiscard]] bool trusts(const Eigen::Matrix4f& pose, double ratio)
     {
-        return relocalizer_.trusts(pipeline_.volume(), frame_.view().bgr, isometry(pose), statistics(ratio));
+        return relocalizer_.trusts(pipeline_.volume(), query(), isometry(pose), statistics(ratio));
     }
     [[nodiscard]] bool confirms(const Eigen::Matrix4f& found, const IcpResult& tracked)
     {
-        return relocalizer_.confirms(pipeline_.volume(), frame_.view().bgr, isometry(found), tracked);
+        return relocalizer_.confirms(pipeline_.volume(), query(), isometry(found), tracked);
     }
     [[nodiscard]] std::optional<Eigen::Isometry3d> find(const std::optional<Eigen::Isometry3d>& refused = {})
     {
-        return relocalizer_.find(pipeline_.volume(), frame_.view().bgr, refused);
+        return relocalizer_.find(pipeline_.volume(), query(), refused);
+    }
+    [[nodiscard]] std::optional<Eigen::Isometry3d> findBetter(const Eigen::Matrix4f& tracked)
+    {
+        return relocalizer_.findBetter(pipeline_.volume(), query(), isometry(tracked));
     }
 
     Relocalizer& relocalizer() { return relocalizer_; }
 
 private:
+    [[nodiscard]] QueryFrame query() const { return {frame_.view().bgr, afterFailure_}; }
+
     SceneFixture fixture_;
     Pipeline pipeline_;
     InputFrame input_;
@@ -84,6 +91,7 @@ private:
     VertexNormalPyramid current_;
     Relocalizer relocalizer_;
     SensorFrame frame_;
+    bool afterFailure_ = true;
     std::uint32_t seed_ = 1;
 };
 
@@ -190,6 +198,134 @@ TEST(Relocalizer, FindsNothingIfTheModelAlsoAgreesWhereTheFrameCanSlide)
         for (int i = 0; i < count; ++i)
             ASSERT_NO_FATAL_FAILURE(judge.fuse(newPlace));
         EXPECT_FALSE(judge.find());
+    }
+}
+
+// A sphere was taken away, but the model still contains it: some 6% of the pixels are behind it at the right pose
+TEST(Relocalizer, AllowsMoreBehindTheModelUnlessTheTrackingHasFailed)
+{
+    const SceneFixture f = clutterFixture();
+    SceneFixture before = f;
+    before.scene.spheres.push_back({Eigen::Vector3f(0.1f, 0.f, 0.f), 0.15f, Eigen::Vector3f(0.2f, 0.9f, 0.3f)});
+    const Eigen::Matrix4f pose = cameraAt(0.05f, 0.f);
+    Judge judge(before);
+    for (const float x : {-0.1f, 0.f, 0.1f})
+        ASSERT_NO_FATAL_FAILURE(judge.fuse(cameraAt(x, 0.f)));
+    for (const bool afterFailure : {false, true}) {
+        SCOPED_TRACE(afterFailure);
+        judge.setFrame(noisyFrame(f, pose, 100), afterFailure);
+        EXPECT_NE(judge.trusts(pose, 2e-3), afterFailure);
+        EXPECT_NE(judge.find().has_value(), afterFailure);
+        EXPECT_NE(judge.confirms(pose, trackedBy(Eigen::Vector3d::Zero(), 2e-3)), afterFailure);
+    }
+}
+
+// The usual ratio of inliers and the usual residual follow those of the tracked frames slowly
+TEST(Relocalizer, SuspectsAFrameThatIsTrackedMuchWorseThanUsual)
+{
+    Judge judge(clutterFixture());
+    Relocalizer& relocalizer = judge.relocalizer();
+    const auto tracked = [](std::int64_t inliers, double rmse) {
+        IcpStatistics result;
+        result.inliers = inliers;
+        result.validPoints = 100;
+        result.rmse = rmse;
+        return result;
+    };
+    const auto fuse = [&](int count, const IcpStatistics& tracking) {
+        for (int i = 0; i < count; ++i)
+            relocalizer.frameFused(Eigen::Isometry3d::Identity(), tracking);
+    };
+    EXPECT_FALSE(relocalizer.isSuspicious(tracked(50, 1e-3))) << "nothing is usual yet";
+    fuse(1, tracked(80, 1e-3));
+    EXPECT_FALSE(relocalizer.isSuspicious(tracked(65, 1.8e-3)));
+    EXPECT_TRUE(relocalizer.isSuspicious(tracked(55, 1e-3)));
+    EXPECT_TRUE(relocalizer.isSuspicious(tracked(80, 2.2e-3)));
+
+    fuse(5, tracked(50, 3e-3));
+    EXPECT_TRUE(relocalizer.isSuspicious(tracked(50, 1e-3)));
+    EXPECT_TRUE(relocalizer.isSuspicious(tracked(80, 3e-3)));
+    fuse(20, tracked(50, 3e-3));
+    EXPECT_FALSE(relocalizer.isSuspicious(tracked(50, 3e-3)));
+
+    relocalizer.volumeCleared();
+    EXPECT_FALSE(relocalizer.isSuspicious(tracked(10, 1e-2)));
+}
+
+// The tracking ended at a wrong pose. At 5 cm from the right one the model still agrees with some 86% of the frame,
+// more than the 80% that it takes to agree, so the pose stays. At 10 cm it agrees with 70%, and the search finds the
+// right pose.
+TEST(Relocalizer, KeepsATrackedPoseWhereTheModelAgrees)
+{
+    const SceneFixture f = clutterFixture();
+    const Eigen::Matrix4f pose = cameraAt(0.f, 0.f);
+    Judge judge(f);
+    for (const float x : {-0.1f, 0.f, 0.1f})
+        ASSERT_NO_FATAL_FAILURE(judge.fuse(cameraAt(x, 0.f)));
+    judge.setFrame(noisyFrame(f, pose, 100), false);
+    EXPECT_FALSE(judge.findBetter(cameraAt(0.05f, 0.f)));
+    const std::optional<Eigen::Isometry3d> found = judge.findBetter(cameraAt(0.1f, 0.f));
+    ASSERT_TRUE(found);
+    EXPECT_LT(poseError(*found, pose).position, 1e-2);
+}
+
+// An object was moved, so that the model agrees with only some 82% of the frame at the right pose
+TEST(Relocalizer, ReplacesATrackedPoseOnlyByAClearlyBetterOne)
+{
+    const auto withSphereAt = [](float x) {
+        SceneFixture f = clutterFixture();
+        f.scene.spheres.push_back({Eigen::Vector3f(x, 0.f, -0.1f), 0.16f, Eigen::Vector3f::Constant(0.5f)});
+        return f;
+    };
+    const Eigen::Matrix4f pose = cameraAt(0.f, 0.f);
+    Judge judge(withSphereAt(-0.25f));
+    for (const float x : {-0.1f, 0.f, 0.1f})
+        ASSERT_NO_FATAL_FAILURE(judge.fuse(cameraAt(x, 0.f)));
+    judge.setFrame(noisyFrame(withSphereAt(0.25f), pose, 100), false);
+    const std::optional<Eigen::Isometry3d> found = judge.findBetter(cameraAt(0.06f, 0.f));
+    ASSERT_TRUE(found);
+    EXPECT_LT(poseError(*found, pose).position, 1e-2);
+    EXPECT_FALSE(judge.findBetter(cameraAt(0.03f, 0.f))) << "the right pose agrees with 1.05 times the pixels only";
+    EXPECT_FALSE(judge.findBetter(pose));
+}
+
+// The camera is still at one of two places of the same shape, but a sphere there has changed since the model was
+// mapped, so that the model agrees with at least 1.1 times the pixels at the other place
+TEST(Relocalizer, DoesNotTakeAChangeOfTheSceneForAWrongPose)
+{
+    const float tracked = -0.75f;
+    const float other = 0.75f;
+    struct Case {
+        const char* name;
+        std::optional<float> before; // x of the sphere from the place of the camera on, in the model
+        std::optional<float> now;    // the same in the frame, and at the other place in the model
+        float radius;
+        bool found; // whether the camera is found at the other place
+    };
+    for (const Case& c : {Case{"taken away", -0.15f, std::nullopt, 0.2f, false},
+                          Case{"added", std::nullopt, 0.15f, 0.2f, false},
+                          // Nothing tells such a place from the right pose of a camera that was tracked to a wrong one
+                          Case{"moved", -0.15f, 0.15f, 0.15f, true}}) {
+        SCOPED_TRACE(c.name);
+        SceneFixture f = groupsFixture({tracked, other});
+        const auto put = [&](SceneFixture& scene, float place, const std::optional<float>& x) {
+            if (x)
+                scene.scene.spheres.push_back(
+                    {Eigen::Vector3f(place + *x, 0.f, -0.2f), c.radius, Eigen::Vector3f::Constant(0.5f)});
+        };
+        put(f, other, c.now);
+        SceneFixture before = f;
+        put(before, tracked, c.before);
+        put(f, tracked, c.now);
+        Judge judge(before);
+        ASSERT_NO_FATAL_FAILURE(judge.fuse(cameraAt(tracked, 0.f)));
+        ASSERT_NO_FATAL_FAILURE(judge.fuse(cameraAt(other, 0.f)));
+        judge.setFrame(noisyFrame(f, cameraAt(tracked, 0.f), 100), false);
+        const std::optional<Eigen::Isometry3d> found = judge.findBetter(cameraAt(tracked, 0.f));
+        EXPECT_EQ(found.has_value(), c.found);
+        if (found) {
+            EXPECT_LT(poseError(*found, cameraAt(other, 0.f)).position, 1e-2);
+        }
     }
 }
 

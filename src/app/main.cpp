@@ -179,7 +179,7 @@ try {
         if (result.icp)
             std::cout << "Model pyramid time: " << result.timings.modelPyramid << "ms" << '\n'
                       << "ICP time: " << result.timings.icp << "ms" << '\n';
-        // Only after a failure the pipeline checks the pose or searches for the camera
+        // Only after the tracking has failed or got much worse, the pipeline checks the pose or searches for the camera
         if (result.timings.relocalization > 0.)
             std::cout << "Relocalization time: " << result.timings.relocalization << "ms" << '\n';
         // A frame that was not fused was neither integrated nor raycast

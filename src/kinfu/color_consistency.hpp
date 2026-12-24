@@ -8,6 +8,16 @@
 
 namespace kinfu {
 
+// The cells around a cell whose mean it is compared with, see correlateColors
+enum class Surroundings {
+    // All of them. Tells places of the same shape apart best, but where a large part of the frame shows something that
+    // the model does not contain, such as a bright object in front of a dull background, it changes the mean of the
+    // cells next to it, and the colors can contradict at the right pose.
+    All,
+    // Only those where the depths agree and the model has a color
+    Compared,
+};
+
 // The correlation of the colors of a frame with those that the model predicts for its pose, from -1 to 1, or
 // nothing if the frame or the model has too little contrast to tell, as without colors.
 //
@@ -23,6 +33,7 @@ namespace kinfu {
 [[nodiscard]] std::optional<double> correlateColors(std::span<const std::uint8_t> bgr, const Intrinsics& intrinsics,
                                                     int level, std::span<const float> measuredDepth,
                                                     std::span<const float> predictedDepth,
-                                                    std::span<const float> predictedColors);
+                                                    std::span<const float> predictedColors,
+                                                    Surroundings surroundings = Surroundings::All);
 
 } // namespace kinfu

@@ -29,7 +29,7 @@ using Cell = Eigen::Matrix<float, 4, 2>;
 
 std::optional<double> correlateColors(std::span<const std::uint8_t> bgr, const Intrinsics& intrinsics, int level,
                                       std::span<const float> measuredDepth, std::span<const float> predictedDepth,
-                                      std::span<const float> predictedColors)
+                                      std::span<const float> predictedColors, Surroundings surroundings)
 {
     const Intrinsics image = intrinsics.level(level);
     const std::size_t pixels = pixelCount(image);
@@ -67,17 +67,30 @@ std::optional<double> correlateColors(std::span<const std::uint8_t> bgr, const I
         }
     }
 
-    // The differences from the mean of the surroundings, undefined where the model has no color
-    std::vector<Eigen::Matrix<float, 3, 2>> details;
-    for (int v = 0; v < rows; ++v) {
-        for (int u = 0; u < columns; ++u) {
-            Cell sum = Cell::Zero();
-            for (int y = std::max(v - kSurroundings, 0); y <= std::min(v + kSurroundings, rows - 1); ++y)
-                for (int x = std::max(u - kSurroundings, 0); x <= std::min(u + kSurroundings, columns - 1); ++x)
-                    sum += cells[index(x, y, columns)];
-            details.push_back(cells[index(u, v, columns)].topRows<3>() - sum.colwise().hnormalized());
+    // The differences from the mean of the surroundings, undefined where these contain no cell with a color. With
+    // Surroundings::Compared, the compared cells are looked up as in an image that is shifted by (du, dv) cells.
+    using Details = std::vector<Eigen::Matrix<float, 3, 2>>;
+    const auto counts = [&](int u, int v) {
+        return surroundings == Surroundings::All ||
+               (u >= 0 && u < columns && v >= 0 && v < rows && compared[index(u, v, columns)]);
+    };
+    const auto detailsShifted = [&](int du, int dv) {
+        Details result;
+        for (int v = 0; v < rows; ++v) {
+            for (int u = 0; u < columns; ++u) {
+                Cell sum = Cell::Zero();
+                for (int y = std::max(v - kSurroundings, 0); y <= std::min(v + kSurroundings, rows - 1); ++y) {
+                    for (int x = std::max(u - kSurroundings, 0); x <= std::min(u + kSurroundings, columns - 1); ++x) {
+                        if (counts(x - du, y - dv))
+                            sum += cells[index(x, y, columns)];
+                    }
+                }
+                result.push_back(cells[index(u, v, columns)].topRows<3>() - sum.colwise().hnormalized());
+            }
         }
-    }
+        return result;
+    };
+    const Details details = detailsShifted(0, 0);
 
     // The sums over the compared cells, with the frame shifted by (du, dv) cells
     struct Sums {
@@ -87,6 +100,7 @@ std::optional<double> correlateColors(std::span<const std::uint8_t> bgr, const I
         int cells = 0;
     };
     const auto compare = [&](int du, int dv) {
+        const Details shifted = surroundings == Surroundings::All ? details : detailsShifted(du, dv);
         Sums sums;
         // The same cells for every shift, so without those at the border
         for (int v = 1; v < rows - 1; ++v) {
@@ -94,7 +108,7 @@ std::optional<double> correlateColors(std::span<const std::uint8_t> bgr, const I
                 const std::size_t i = index(u, v, columns);
                 if (!compared[i])
                     continue;
-                const auto frame = details[index(u + du, v + dv, columns)].col(0);
+                const auto frame = shifted[index(u + du, v + dv, columns)].col(0);
                 const auto model = details[i].col(1);
                 sums.frame += double{frame.squaredNorm()};
                 sums.model += double{model.squaredNorm()};

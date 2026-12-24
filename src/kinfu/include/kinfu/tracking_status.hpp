@@ -14,8 +14,8 @@ enum class TrackingStatus {
     // Too few pixels could be associated with the model, or a frame has too few valid depths to place
     // the volume (see Pipeline::processFrame)
     NotEnoughCorrespondences,
-    // The motion or the share of associated pixels is implausible or, after a failed frame, the model does
-    // not confirm the pose (see Pipeline::processFrame)
+    // The motion or the share of associated pixels is implausible, the model does not confirm the pose after a
+    // failed frame or a replaced pose, or its colors contradict the pose (see Pipeline::processFrame)
     Implausible,
     Diverged // the solution is not finite
 };

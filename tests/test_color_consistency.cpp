@@ -74,9 +74,10 @@ std::vector<float> modelOf(const Picture& picture)
 
 std::optional<double> correlation(const std::vector<std::uint8_t>& bgr, const std::vector<float>& colors,
                                   const std::vector<float>& measured = kDepth,
-                                  const std::vector<float>& predicted = kDepth)
+                                  const std::vector<float>& predicted = kDepth,
+                                  Surroundings surroundings = Surroundings::All)
 {
-    return correlateColors(bgr, kFrame, kLevel, measured, predicted, colors);
+    return correlateColors(bgr, kFrame, kLevel, measured, predicted, colors, surroundings);
 }
 
 } // namespace
@@ -123,6 +124,33 @@ TEST(ColorConsistency, ComparesOnlyWhereTheDepthsAgree)
         std::fill_n(depth.begin(), kPixels / 2, upper);
         EXPECT_GT(correlation(frame, model, depth).value(), 0.9) << upper;
         EXPECT_GT(correlation(frame, model, kDepth, depth).value(), 0.9) << upper;
+    }
+}
+
+// White bars in front of a dull picture, which the color camera sees where the depth camera does or one cell beside it.
+// The mean of all surroundings contains them, that of the compared ones does not.
+TEST(ColorConsistency, LeavesTheCellsThatAreNotComparedOutOfTheSurroundings)
+{
+    const auto isBar = [](int u) { return u % 40 < 20; }; // pixels of the level
+    std::vector<float> measured = kDepth;
+    for (std::size_t i = 0; i < measured.size(); ++i) {
+        if (isBar(static_cast<int>(i % kWidth)))
+            measured[i] = 0.5f;
+    }
+    const auto compare = [&](unsigned seed, int du, Surroundings surroundings) {
+        const auto seenPastBars = [&](float color, int u, int) {
+            return isBar((u >> kLevel) - du + 40) ? 1.f : 0.3f * color;
+        };
+        return correlation(frameOf(Picture(seed), du, 0, seenPastBars), modelOf(Picture(1)), measured, kDepth,
+                           surroundings)
+            .value();
+    };
+    for (const int du : {-4, 0, 4}) {
+        SCOPED_TRACE(du);
+        EXPECT_LT(compare(1, du, Surroundings::All), 0.38);
+        EXPECT_GT(compare(1, du, Surroundings::Compared), 0.95);
+        for (unsigned seed = 2; seed < 12; ++seed)
+            EXPECT_LT(compare(seed, du, Surroundings::Compared), 0.38) << seed;
     }
 }
 
