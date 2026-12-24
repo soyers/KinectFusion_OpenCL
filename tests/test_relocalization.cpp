@@ -11,22 +11,12 @@
 
 #include "kinfu/pipeline.hpp"
 #include "pipeline_fixture.hpp"
+#include "relocalization_scenes.hpp"
 #include "synthetic_scene.hpp"
 #include "test_common.hpp"
 
 namespace kinfu::test {
 namespace {
-
-// The clutter scene, seen by a Kinect of half its resolution
-SceneFixture clutterFixture()
-{
-    return {.scene = synthetic::clutterScene(), .camera = synthetic::Intrinsics::tum().scaled(2)};
-}
-
-Eigen::Matrix4f cameraAt(float x, float yawDeg, float pitchDeg = 0.f)
-{
-    return synthetic::makePose(yawDeg, pitchDeg, Eigen::Vector3f(x, 0.f, -1.f));
-}
 
 // Frames with the noise of the sensor along a path of the camera
 class Recording {
@@ -181,22 +171,6 @@ TEST(Relocalization, DoesNotFuseWhatTheVolumeDoesNotShow)
     EXPECT_LT(poseError(found.T_volume_camera, pose).position, 5e-3);
 }
 
-// A scene with groups of spheres in front of a plane, one at each of the places xs. A camera at the x of a
-// group sees all of it, but not the next one 1.5 m away.
-SceneFixture groupsFixture(const std::vector<float>& xs)
-{
-    SceneFixture f = clutterFixture();
-    f.scene.spheres.clear();
-    const Eigen::Vector3f color(0.3f, 0.5f, 0.7f);
-    for (const float x : xs) {
-        f.scene.spheres.push_back({Eigen::Vector3f(x - 0.25f, 0.2f, 0.1f), 0.18f, color});
-        f.scene.spheres.push_back({Eigen::Vector3f(x - 0.1f, -0.3f, 0.3f), 0.15f, color});
-        f.scene.spheres.push_back({Eigen::Vector3f(x + 0.2f, 0.05f, 0.f), 0.2f, color});
-        f.scene.spheres.push_back({Eigen::Vector3f(x + 0.3f, -0.35f, 0.35f), 0.1f, color});
-    }
-    return f;
-}
-
 // Groups of spheres of the same shape at x = -0.75 m and 0.75 m, with bright spheres where the other one has dark ones
 SceneFixture coloredGroupsFixture(bool swapped = false)
 {
@@ -273,6 +247,97 @@ TEST(Relocalization, DoesNotTrustAFrameThatDoesNotDetermineThePoseAfterAFailure)
         ASSERT_TRUE(result.icp.has_value());
         std::cout << c.name << ": " << nameOf(result.status) << ", ratio " << result.icp->minEigenvalueRatio << '\n';
         EXPECT_EQ(result.fused, !c.relocalization) << nameOf(result.status);
+    }
+}
+
+// During a dropout the camera moves along the edge between the wall and a floor, of which the model has few frames
+// or many. The tracking reports Ok without a motion, because the model looks the same everywhere along the edge.
+// The noise of the model must not make the pose look determined, and it does not help that a frame was tracked there
+// before: a camera that has not moved cannot be told from one that has.
+TEST(Relocalization, DoesNotFuseAFrameThatCanSlideAlongAnEdge)
+{
+    SceneFixture f = groupsFixture({-0.75f});
+    f.scene.floorY = 0.5f;
+    const auto lookingDownAt = [](float x) { return cameraAt(x, 0.f, -20.f); };
+    // The other end of the path is a view that determines the pose, and nothing else in the model looks like it
+    const Eigen::Matrix4f determined = cameraAt(-0.75f, 0.f, -5.f);
+    for (const int count : {1, 5, 25}) {
+        SCOPED_TRACE(count);
+        Recording record(f);
+        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        ASSERT_TRUE(pipeline.processFrame(record(determined).view(), isometry(determined)).fused);
+        for (int i = 0; i < count; ++i) {
+            for (const float x : {-0.75f, 0.75f})
+                ASSERT_TRUE(pipeline.processFrame(record(lookingDownAt(x)).view(), isometry(lookingDownAt(x))).fused);
+        }
+        ASSERT_TRUE(pipeline.processFrame(record(lookingDownAt(0.75f)).view()).fused);
+        ASSERT_FALSE(pipeline.processFrame(emptyFrame(f).view()).fused);
+        for (const float x : {0.65f, 0.75f}) {
+            const FrameResult result = pipeline.processFrame(record(lookingDownAt(x)).view());
+            ASSERT_TRUE(result.icp.has_value());
+            std::cout << count << " frames, x = " << x << ": " << nameOf(result.status) << ", ratio "
+                      << result.icp->minEigenvalueRatio << '\n';
+            EXPECT_FALSE(result.fused) << "at x = " << x;
+        }
+        const FrameResult found = pipeline.processFrame(record(determined).view());
+        EXPECT_TRUE(found.relocalized) << nameOf(found.status);
+        EXPECT_LT(poseError(found.T_volume_camera, determined).position, 1e-2);
+    }
+}
+
+// While the camera is lost, the group of spheres has moved to the place in front of the edge where the camera was
+// last. There the model agrees with the frame but for the spheres, and the frame can slide along the edge. At the old
+// place of the group everything agrees and the pose is determined, but the camera is not found there, 1.5 m away.
+TEST(Relocalization, DoesNotFindTheCameraElsewhereWhileItCanBeAtTheLastPose)
+{
+    SceneFixture f = groupsFixture({-0.75f});
+    SceneFixture moved = groupsFixture({0.75f});
+    f.scene.floorY = moved.scene.floorY = 0.5f;
+    const auto lookingDownAt = [](float x) { return cameraAt(x, 0.f, -20.f); };
+    for (const int count : {1, 3, 5}) {
+        SCOPED_TRACE(count);
+        Recording record(f);
+        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        for (int i = 0; i < count; ++i) {
+            for (const float x : {-0.75f, 0.75f})
+                ASSERT_TRUE(pipeline.processFrame(record(lookingDownAt(x)).view(), isometry(lookingDownAt(x))).fused);
+        }
+        ASSERT_TRUE(pipeline.processFrame(record(lookingDownAt(0.75f)).view()).fused);
+        ASSERT_FALSE(pipeline.processFrame(emptyFrame(f).view()).fused);
+        for (const float x : {0.72f, 0.75f}) {
+            const SensorFrame frame = noisyFrame(moved, lookingDownAt(x), 1000);
+            const FrameResult result = pipeline.processFrame(frame.view());
+            EXPECT_FALSE(result.fused) << "at x = " << x << ", " << (result.relocalized ? "relocalized" : "tracked");
+        }
+    }
+}
+
+// The default scene determines the rotation about the optical axis badly, with a ratio below the limit of the search
+// once the model has some frames, but it does. It is tracked on after a dropout, because it was before, also from
+// farther away, where it determines the pose even less.
+TEST(Relocalization, TracksAWeakSceneOnAfterAFailure)
+{
+    const SceneFixture f{.camera = synthetic::Intrinsics::tum().scaled(2)};
+    for (const float distance : {0.f, 0.4f}) {
+        SCOPED_TRACE(distance);
+        std::vector<Eigen::Matrix4f> poses = synthetic::trajectory(21);
+        for (Eigen::Matrix4f& pose : poses)
+            pose(2, 3) -= distance;
+        Recording record(f);
+        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        for (std::size_t i = 0; i < 12; ++i) {
+            if (i == 6) {
+                ASSERT_FALSE(pipeline.processFrame(emptyFrame(f).view()).fused);
+            }
+            const FrameResult result = pipeline.processFrame(record(poses[i]).view());
+            EXPECT_TRUE(result.fused) << "frame " << i << ": " << nameOf(result.status);
+            EXPECT_FALSE(result.relocalized) << "frame " << i;
+            EXPECT_EQ(result.timings.relocalization > 0., i >= 6) << "frame " << i; // the check of its pose
+            if (i >= 6) {
+                ASSERT_TRUE(result.icp.has_value());
+                EXPECT_LT(result.icp->minEigenvalueRatio, 1e-3) << "frame " << i;
+            }
+        }
     }
 }
 

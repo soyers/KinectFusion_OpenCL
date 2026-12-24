@@ -1399,13 +1399,13 @@ those of frames of other sequences:
 
 The limit is 0.38.
 
-In the whole program, the frames 0 to 149 of fr1/desk were fused in the 4 m volume, and then every sixth of the frames
-0 to 299 was processed, each after an empty one. Of these 50 frames 28 were fused, no matter whether they had their own
-colors, a fifth of the light, colors four times as bright, a blur of 60 pixels or no colors. With the colors of
-fr3/long_office_household or their own ones mirrored, none was.
+In the whole program without the limit of the next section, the frames 0 to 149 of fr1/desk were fused in the 4 m
+volume, and then every sixth of the frames 0 to 299 was processed, each after an empty one. Of these 50 frames 28 were
+fused, no matter whether they had their own colors, a fifth of the light, colors four times as bright, a blur of 60
+pixels or no colors. With the colors of fr3/long_office_household or their own ones mirrored, none was.
 
-The runs of the tables above keep their numbers and, but for the 5 m volume of 256 voxels, their trajectories bit for
-bit: in none of them the camera meets a second place of the same shape.
+With the comparison alone, the runs above have the same trajectories bit for bit: in none of them the camera meets a
+second place of the same shape. Only a run of fr1/desk in a 5 m volume of 256 voxels differs, see *Drift*.
 
 * **Light.** The least correlation of a right pose stayed above the limit with another white balance, with light that
   falls off to one side and with colors twice and four times as bright, which clips them (0.42). In a frame blurred
@@ -1414,10 +1414,57 @@ bit: in none of them the camera meets a second place of the same shape.
 * **It recognizes another place, not an inaccurate pose.** Of five poses that the depths accepted and that were 105
   to 250 mm off, it refused one.
 * **Drift.** In a model that drift has smeared the correlation falls to the limit. In fr1/desk with the 5 m volume of
-  256 voxels two alignments of frame 193 agreed with the depths, one with a correlation of 0.37 and one with 0.39. The
-  second one was taken, 1.7 mm from the pose without the comparison and, like it, 0.15 m and 13° from the ground truth.
-  65 fused frames were wrong instead of 63. Runs with a limit of 0.55 to 0.65 refused these poses: 16 to 30 frames were
-  lost instead of 11, and 27 of the fused ones were wrong.
+  256 voxels two alignments of frame 193 agreed with the depths, with correlations of 0.37 and 0.39 and both 0.15 m and
+  13° from the ground truth. So the colors do not notice the drift; the limit of the next section does.
+
+#### Views that can slide along the model
+
+The limit of the ratio of the eigenvalues does not refuse every view that can slide along the model: the noise of the
+model raises the ratio of an edge between two planes, and in the first frames that of a plane. So since 2026-12-24 a
+pose is accepted only if every small rigid motion of the surface has at least 1.5e-4 of its mean square along the
+normals, where the frame shows it (`leastVisibleMotion` in [visible_motion.hpp](../src/kinfu/visible_motion.hpp)).
+
+Frames were aligned from starts up to 0.2 m and 10° from the true pose. The table counts the results that pass all
+other limits, right ones (less than 20 mm off) and wrong ones (more than 50 mm). The synthetic frames show planes,
+edges and clutter in models of 1 to 40 frames.
+
+| Frames | Right poses | Refused before, now | Wrong poses | Accepted before, now |
+|--------|-------------|---------------------|-------------|----------------------|
+| synthetic, 1.6 and 2.6 m | 206 | 14, 14 | 1100 | 887, 5 |
+| synthetic, 3.6 and 4.6 m | 23 | 6, 6 | 443 | 209, 2 |
+| fr1/xyz | 498 | 74, 74 | 7 | 0, 0 |
+| fr1/desk | 470 | 167, 170 | 26 | 2, 0 |
+| fr1/room | 442 | 55, 55 | 45 | 19, 18 |
+| fr3/long_office_household | 803 | 57, 57 | 10 | 0, 0 |
+
+So the limit helps against sliding, not against the other wrong poses. At 5.6 m from the plane no alignment led to a
+pose that passes the other limits.
+
+* **The margin.** The largest share at a synthetic pose that had slid was 2.2e-4 up to 2.6 m and 3.8e-4 at 4.6 m. The
+  right poses in the default scene of the tests, which determines the rotation about the optical axis badly, have at
+  least 4.0e-4 from 1 m and 2.1e-4 from 1.4 and 1.6 m. A limit of 2e-4 would accept 5 instead of 7 of the synthetic
+  wrong poses. On the recordings, all limits from 1e-4 to 3e-4 decide the same.
+* **It does not replace the ratio.** Ten mirrored frames of fr1/desk pass all limits but that of the ratio, with shares
+  of up to 1.9e-3.
+* **No limit for the angle between the normals.** Each product of the sums takes one normal from the frame and one from
+  the model, so that their noise averages out. A limit of 45° for the angle between the two, as the ICP has one of 20°,
+  keeps the pixels where both are off to the same side. With it, 43 instead of 2 of the 443 wrong poses at 3.6 and
+  4.6 m were accepted.
+* **A pose that can slide is still an answer.** If the model agrees with the frame at one, also at the pose that the
+  frame was tracked to, the camera is not found at another place.
+* **It also refuses a surface that is not the one of the model.** Where the normals of the two contradict each other,
+  they lower the share. In fr1/desk with the 5 m volume of 256 voxels, the pose at frame 193 in the part of the model
+  that drift had smeared has a share of -8e-4. The camera was found at frame 202 instead, at the right place: 20
+  frames were lost instead of 11, but only 27 fused frames were wrong instead of 63, all of them before the loss. In
+  fr1/room with parts cut out, one of the frames after a loss was searched for instead of fused where the tracking had
+  put it, 43 mm away, and 61 instead of 63 fused frames were wrong.
+
+With the comparison of the colors and this limit, seven of nine runs on the four sequences have bit for bit the
+trajectories that they had before; the two others are those named above. None of the 5831 frames above was fused.
+
+The comparison of the colors and this limit together add 3 to 4 ms to the check of a tracked frame after a loss and 2 to
+4 ms to a search, in the median of the differences between four pairs of runs with and without them on fr1/desk (4 m)
+and fr1/xyz with parts cut out. The median of the searches on fr1/desk is 25 instead of 20 ms.
 
 #### Time
 
@@ -1463,12 +1510,18 @@ cannot measure the stages, and a profiling queue, which could, makes a frame 1.9
 
 * The tracking can report `Ok` at a wrong pose without a failure, and then nothing is searched. In
   fr1/desk with the 5 m volume of 256 voxels it drifts from frame 155 on, and the first failure comes at
-  frame 182. The model contains the drift by then, and the camera is found in that part of it: 63 of the
-  540 fused frames are wrong. In fr1/xyz with 31 frames cut out, the frame after the gap was tracked to a
-  pose 0.5 m from the true one.
+  frame 182. The 27 wrong frames until then stay in the model. In fr1/xyz with 31 frames cut out, the frame
+  after the gap was tracked to a pose 0.5 m from the true one.
 * A place of the same shape as another one that was not mapped is taken for it if its colors do not contradict:
   if they are similar, or if one of the two has little contrast, such as a white wall.
-* A view that leaves one direction open, such as the edge between a wall and the floor, can pass the limit
-  of the eigenvalue ratio, because the noise of the model raises it.
+* A view that can slide along the model, such as the edge between a wall and the floor, is refused only after a
+  failure, and the camera is then lost until it sees more. Before a failure the tracking reports `Ok` and does not
+  notice a motion along the edge.
+* A camera that has gone back to another part of the model can stay lost until its view no longer fits the pose of the
+  last fused frame. This takes a view that the model explains there as well, such as that of a wall with some small
+  objects in front of it, of which the model there shows only the wall. It did not happen in the runs above.
+* The camera is not searched for in a provisional placement, that of the scan of a small object. A prototype
+  that did fused none of the 144 frames lost in five parts of fr1/room and fr3/long_office_household with
+  2 to 10% of the pixels within the depth range.
 * The limits were measured with depths of up to 4 m. The tolerance of the comparison grows with the noise
   of the sensor, to 0.10 m at 3.75 m and 0.16 m at 5 m, so farther surfaces say less about a pose.

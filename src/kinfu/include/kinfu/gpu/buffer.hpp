@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <initializer_list>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -70,6 +71,33 @@ template <typename T>
         queue.enqueueReadBuffer(buffer, CL_TRUE, first * sizeof(T), count * sizeof(T), values.data());
     } catch (const cl::Error& error) {
         rethrow("downloading a part of a buffer", error);
+    }
+    return values;
+}
+
+// A part of a buffer, from the value first on. The buffer must outlive it.
+struct BufferPart {
+    const cl::Buffer& buffer;
+    std::size_t first;
+};
+
+// count values of type T of each part, once the commands enqueued before are done. Waits once for all of them, which
+// is faster than to wait for each.
+template <typename T>
+[[nodiscard]] std::vector<std::vector<T>> downloadParts(const cl::CommandQueue& queue,
+                                                        std::initializer_list<BufferPart> parts, std::size_t count)
+{
+    std::vector<std::vector<T>> values(parts.size(), std::vector<T>(count));
+    try {
+        auto destination = values.begin();
+        for (const BufferPart& part : parts)
+            queue.enqueueReadBuffer(part.buffer, CL_FALSE, part.first * sizeof(T), count * sizeof(T),
+                                    (destination++)->data());
+        queue.finish();
+    } catch (const cl::Error& error) {
+        // The reads enqueued before the error still write to values
+        clFinish(queue());
+        rethrow("downloading parts of buffers", error);
     }
     return values;
 }

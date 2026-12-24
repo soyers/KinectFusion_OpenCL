@@ -23,6 +23,7 @@ add_library(kinfu STATIC
     tsdf_volume.cpp
     vertex_normal_pyramid.cpp
     viewpoints.cpp
+    visible_motion.cpp
 )
 # Public headers in include, private ones next to the sources
 target_include_directories(kinfu PUBLIC include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

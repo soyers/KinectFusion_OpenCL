@@ -1,7 +1,7 @@
 #ifndef KINFU_TESTS_SYNTHETIC_SCENE_HPP
 #define KINFU_TESTS_SYNTHETIC_SCENE_HPP
 
-// Analytic test scene: two spheres in front of a plane. Depth maps are rendered exactly by ray
+// Analytic test scene: spheres in front of a plane, two in the default one. Depth maps are rendered exactly by ray
 // casting, so reconstructions and pose estimates can be compared against ground truth. A
 // deterministic sensor noise model makes them realistic where needed.
 //
@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -29,6 +30,8 @@ struct Scene {
     std::vector<Sphere> spheres;
     float planeZ;               // plane z = planeZ facing the camera
     Eigen::Vector3f planeColorBGR;
+    // A floor y = floorY of the same color, which meets that plane in an edge along the x axis
+    std::optional<float> floorY = std::nullopt;
 };
 
 inline Scene defaultScene()
@@ -149,14 +152,19 @@ inline Rendering render(const Scene& scene, const Intrinsics& intr, const Eigen:
                 }
             }
 
-            if (std::fabs(dir.z()) > 1e-6f) {
-                const float t = (scene.planeZ - origin.z()) / dir.z();
+            const auto hitPlane = [&](int axis, float offset) {
+                if (std::fabs(dir[axis]) <= 1e-6f)
+                    return;
+                const float t = (offset - origin[axis]) / dir[axis];
                 if (t > 0.f && t < best) {
                     best = t;
                     color = scene.planeColorBGR;
-                    normal = Eigen::Vector3f::UnitZ();
+                    normal = Eigen::Vector3f::Unit(axis);
                 }
-            }
+            };
+            hitPlane(2, scene.planeZ);
+            if (scene.floorY)
+                hitPlane(1, *scene.floorY);
 
             if (std::isfinite(best) && best <= maxDepth) {
                 result.depth.at<float>(v, u) = best;

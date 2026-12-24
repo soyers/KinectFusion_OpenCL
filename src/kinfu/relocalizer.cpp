@@ -16,6 +16,7 @@
 #include "kinfu/icp_settings.hpp"
 #include "kinfu/pose.hpp"
 #include "pose_distance.hpp"
+#include "visible_motion.hpp"
 
 namespace kinfu {
 namespace {
@@ -65,12 +66,18 @@ constexpr double kMinCorrelation = 0.38;
 constexpr double kMaxLastStep = 0.02; // [m]
 constexpr double kMaxLastStepDeg = 1.;
 // Of the normal equations (IcpStatistics::minEigenvalueRatio). A frame with a smaller ratio, like the view of
-// a plane, can slide along the model. The noise of the model raises the ratio: a plane can pass in the first
-// frames, and an edge between two planes also later.
+// a plane, can slide along the model.
 constexpr double kMinEigenvalueRatio = 1e-3;
 // Of the ratio of the last tracked frame, the least that a tracked frame needs, if that is less: a scene that
-// has been tracked so far is tracked on after a single bad frame
+// has been tracked so far is tracked on after a single bad frame. This holds for the ratio only: a scene along which
+// the frame can slide is not.
 constexpr double kMinEigenvalueShare = 0.5;
+// The least share of any motion that must be visible in the frame, see leastVisibleMotion. The noise of the model
+// raises the ratio above its limit for an edge between two planes, and in the first frames for a plane. This share
+// stays about 0 there: 7 of 1543 poses that had slid passed the limit. Right poses in a weak scene are close to it,
+// down to 2.1e-4. It does not replace the ratio: mirrored frames, which the volume does not show, reach 2e-3 with a
+// ratio of 4e-4.
+constexpr double kMinVisibleMotion = 1.5e-4;
 // Two poses farther apart are different answers
 constexpr double kMaxAmbiguity = 0.1; // [m]
 constexpr double kMaxAmbiguityDeg = 5.;
@@ -114,11 +121,16 @@ double share(std::int64_t part, std::int64_t whole)
     return whole > 0 ? static_cast<double>(part) / static_cast<double>(whole) : 0.;
 }
 
-// Whether the alignment that ended with step has settled at a pose that the frame determines
+// Whether the alignment that ended with step has settled
 bool isSettled(const IcpResult& step)
 {
-    return isWithin(step.T_prev_camera, Eigen::Isometry3d::Identity(), kMaxLastStep, kMaxLastStepDeg) &&
-           step.statistics.minEigenvalueRatio >= kMinEigenvalueRatio;
+    return isWithin(step.T_prev_camera, Eigen::Isometry3d::Identity(), kMaxLastStep, kMaxLastStepDeg);
+}
+
+// Whether two poses at which the model agrees with the frame are different answers
+bool areDifferent(const Eigen::Isometry3d& a, const Eigen::Isometry3d& b)
+{
+    return !isWithin(a, b, kMaxAmbiguity, kMaxAmbiguityDeg);
 }
 
 // Whether the model agrees with the frame
@@ -180,10 +192,11 @@ bool Relocalizer::trusts(const TsdfVolume& volume, std::span<const std::uint8_t>
     double minRatio = kMinEigenvalueRatio;
     if (lastEigenvalueRatio_)
         minRatio = std::min(minRatio, kMinEigenvalueShare * *lastEigenvalueRatio_);
-    return tracking.minEigenvalueRatio >= minRatio && agreesAt(volume, bgr, T_volume_camera);
+    return tracking.minEigenvalueRatio >= minRatio && accepts(volume, bgr, T_volume_camera);
 }
 
-std::optional<Eigen::Isometry3d> Relocalizer::find(const TsdfVolume& volume, std::span<const std::uint8_t> bgr)
+std::optional<Eigen::Isometry3d> Relocalizer::find(const TsdfVolume& volume, std::span<const std::uint8_t> bgr,
+                                                   const std::optional<Eigen::Isometry3d>& T_volume_refused)
 {
     const std::vector<float> measured = measuredDepth();
     const auto valid = std::ranges::count_if(measured, [](float z) { return !std::isnan(z); });
@@ -194,25 +207,31 @@ std::optional<Eigen::Isometry3d> Relocalizer::find(const TsdfVolume& volume, std
     // Computes the levels of current_ that are not shared
     preprocessing_.computeModel(current_);
 
-    const std::vector<Candidate> candidates = alignFrom(volume, measured, bgr, startsFor(measured));
-    if (candidates.empty())
-        return std::nullopt;
+    const std::vector<Candidate> candidates =
+        agreeingAmong(alignFrom(volume, startsFor(measured)), volume, measured, bgr);
+    const Candidate* best = nullptr;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         for (std::size_t j = i + 1; j < candidates.size(); ++j) {
-            if (!isWithin(candidates[i].T_volume_camera, candidates[j].T_volume_camera, kMaxAmbiguity,
-                          kMaxAmbiguityDeg))
+            if (areDifferent(candidates[i].T_volume_camera, candidates[j].T_volume_camera))
                 return std::nullopt;
         }
+        if (candidates[i].determined && (!best || candidates[i].agreeing > best->agreeing))
+            best = &candidates[i];
     }
-    return std::ranges::max_element(candidates, {}, &Candidate::agreeing)->T_volume_camera;
+    if (!best)
+        return std::nullopt;
+    if (T_volume_refused && areDifferent(*T_volume_refused, best->T_volume_camera) &&
+        !agreeingAmong({{*T_volume_refused, false}}, volume, measured, bgr).empty())
+        return std::nullopt;
+    return best->T_volume_camera;
 }
 
 bool Relocalizer::confirms(const TsdfVolume& volume, std::span<const std::uint8_t> bgr,
                            const Eigen::Isometry3d& T_volume_found, const IcpResult& tracked)
 {
-    return isWithin(tracked.T_prev_camera, Eigen::Isometry3d::Identity(), kMaxAmbiguity, kMaxAmbiguityDeg) &&
+    return !areDifferent(tracked.T_prev_camera, Eigen::Isometry3d::Identity()) &&
            tracked.statistics.minEigenvalueRatio >= kMinEigenvalueRatio &&
-           agreesAt(volume, bgr, compose(T_volume_found, tracked.T_prev_camera));
+           accepts(volume, bgr, compose(T_volume_found, tracked.T_prev_camera));
 }
 
 void Relocalizer::renderViews(const TsdfVolume& volume)
@@ -283,8 +302,7 @@ std::vector<Eigen::Isometry3d> Relocalizer::startsFor(const std::vector<float>& 
     return starts;
 }
 
-std::vector<Relocalizer::Candidate> Relocalizer::alignFrom(const TsdfVolume& volume, const std::vector<float>& measured,
-                                                           std::span<const std::uint8_t> bgr,
+std::vector<Relocalizer::Candidate> Relocalizer::alignFrom(const TsdfVolume& volume,
                                                            const std::vector<Eigen::Isometry3d>& starts)
 {
     std::vector<Alignment> alignments;
@@ -294,12 +312,13 @@ std::vector<Relocalizer::Candidate> Relocalizer::alignFrom(const TsdfVolume& vol
     // where it is, without the occlusions of where the search started
     for (Icp* icp : {&wideIcp_, &narrowIcp_, &narrowIcp_})
         align(*icp, volume, alignments);
-    std::vector<Eigen::Isometry3d> settled;
+    std::vector<Candidate> settled;
     for (const Alignment& alignment : alignments) {
         if (isSettled(alignment.lastStep))
-            settled.push_back(alignment.T_volume_camera);
+            settled.push_back({alignment.T_volume_camera,
+                               alignment.lastStep.statistics.minEigenvalueRatio >= kMinEigenvalueRatio});
     }
-    return agreeingAmong(settled, volume, measured, bgr);
+    return settled;
 }
 
 void Relocalizer::align(Icp& icp, const TsdfVolume& volume, std::vector<Alignment>& alignments)
@@ -316,21 +335,25 @@ void Relocalizer::align(Icp& icp, const TsdfVolume& volume, std::vector<Alignmen
     std::erase_if(alignments, [](const Alignment& a) { return a.lastStep.status != TrackingStatus::Ok; });
 }
 
-bool Relocalizer::agreesAt(const TsdfVolume& volume, std::span<const std::uint8_t> bgr,
-                           const Eigen::Isometry3d& T_volume_camera)
+bool Relocalizer::accepts(const TsdfVolume& volume, std::span<const std::uint8_t> bgr,
+                          const Eigen::Isometry3d& T_volume_camera)
 {
-    return !agreeingAmong({T_volume_camera}, volume, measuredDepth(), bgr).empty();
+    const std::vector<Candidate> agreeing = agreeingAmong({{T_volume_camera, true}}, volume, measuredDepth(), bgr);
+    return !agreeing.empty() && agreeing.front().determined;
 }
 
-std::vector<Relocalizer::Candidate> Relocalizer::agreeingAmong(const std::vector<Eigen::Isometry3d>& poses,
+std::vector<Relocalizer::Candidate> Relocalizer::agreeingAmong(const std::vector<Candidate>& candidates,
                                                                const TsdfVolume& volume,
                                                                const std::vector<float>& measured,
                                                                std::span<const std::uint8_t> bgr)
 {
+    std::vector<Eigen::Isometry3d> poses;
+    for (const Candidate& candidate : candidates)
+        poses.push_back(candidate.T_volume_camera);
     const std::size_t pixels = measured.size();
     const std::vector<float> depths = predictedDepths(raycaster_, volume, poses);
     std::vector<float> colors; // of the same predictions, read once a depth agrees: in most lost frames none does
-    std::vector<Candidate> candidates;
+    std::vector<Candidate> agreeing;
     for (std::size_t i = 0; i < poses.size(); ++i) {
         const auto depth = std::span(depths).subspan(i * pixels, pixels);
         const DepthConsistency consistency = compareDepths(measured, depth, intrinsics_.width, intrinsics_.height);
@@ -341,9 +364,22 @@ std::vector<Relocalizer::Candidate> Relocalizer::agreeingAmong(const std::vector
         const std::optional<double> correlation = correlateColors(
             bgr, frameIntrinsics_, level_, measured, depth, std::span(colors).subspan(3 * i * pixels, 3 * pixels));
         if (!correlation || *correlation >= kMinCorrelation)
-            candidates.push_back({poses[i], consistency.agreeing});
+            agreeing.push_back({poses[i], candidates[i].determined && determinesPose(static_cast<int>(i)),
+                                consistency.agreeing});
     }
-    return candidates;
+    return agreeing;
+}
+
+bool Relocalizer::determinesPose(int image) const
+{
+    const VertexNormalPyramid::Level& frame = current_.level(0);
+    const std::size_t values = 3 * pixelCount(intrinsics_);
+    const std::size_t first = static_cast<std::size_t>(image) * values;
+    const std::vector<std::vector<float>> maps = gpu::downloadParts<float>(
+        queue_,
+        {{frame.vertices, 0}, {frame.normals, 0}, {raycaster_.vertices(), first}, {raycaster_.normals(), first}},
+        values);
+    return leastVisibleMotion(maps[0], maps[1], maps[2], maps[3]) >= kMinVisibleMotion;
 }
 
 std::vector<float> Relocalizer::predictedDepths(Raycaster& raycaster, const TsdfVolume& volume,
