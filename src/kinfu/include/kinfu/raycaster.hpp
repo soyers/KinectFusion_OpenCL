@@ -38,7 +38,9 @@ public:
                                                   std::string_view extraOptions = {});
 
     // program: built by buildProgram for the device of queue. images: the number of images that the maps
-    // hold. Throws if the device cannot run the kernel or allocate the maps.
+    // hold. Throws std::invalid_argument for invalid intrinsics or a number of images that is not positive or
+    // too large for the indices of the kernel, and gpu::Error if the device cannot allocate the maps or run
+    // the kernel.
     Raycaster(const cl::Context& context, cl::CommandQueue queue, const cl::Program& program,
               const Intrinsics& intrinsics, int images = 1);
     // A copy would share the device buffers

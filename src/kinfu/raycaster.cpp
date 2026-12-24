@@ -42,7 +42,7 @@ Raycaster::Raycaster(const cl::Context& context, cl::CommandQueue queue, const c
                      const Intrinsics& intrinsics, int images)
 try : queue_(std::move(queue)),
       intrinsics_(validated(intrinsics)),
-      images_(images),
+      images_(validatedImages(intrinsics, images)),
       inverseCameraMatrix_(gpu::toFloat16(Eigen::Matrix3f(cameraMatrix(intrinsics).inverse()))),
       raycast_(program, "raycast_volume") {
     gpu::checkWorkGroup(raycast_.getKernel(), queue_.getInfo<CL_QUEUE_DEVICE>());

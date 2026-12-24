@@ -192,7 +192,7 @@ try : queue_(std::move(queue)),
       reduce_(program, kReduceKernel),
       solve_(program, kSolveKernel),
       workGroupSize_(compiledWorkGroupSize(program, queue_.getInfo<CL_QUEUE_DEVICE>())),
-      models_(models),
+      models_(validatedImages(intrinsics, models)),
       partialSums_(gpu::createBuffer(
           context, CL_MEM_READ_WRITE | CL_MEM_HOST_NO_ACCESS,
           sizeof(float) * ICP_LAYOUT_SIZE * static_cast<std::size_t>(models) *
@@ -221,10 +221,10 @@ std::vector<IcpResult> Icp::trackAll(const VertexNormalPyramid& current, const V
         throw std::invalid_argument("Icp: a frame cannot be tracked against " + std::to_string(count) + " models");
     std::vector<IcpState> states;
     try {
-        detail::IcpCommands::enqueueStart(*this, initialGuess, events, count);
+        detail::IcpCommands::enqueueStart(*this, initialGuess, count, events);
         for (int l = kPyramidLevels - 1; l >= 0; --l)
             detail::IcpCommands::enqueueIterations(*this, current, models, l,
-                                                   settings_.iterations[static_cast<std::size_t>(l)], events, count);
+                                                   settings_.iterations[static_cast<std::size_t>(l)], count, events);
         states = detail::IcpCommands::readStates(*this, count, events);
     } catch (const cl::Error& error) {
         gpu::rethrow("tracking the camera with the ICP", error);
@@ -235,16 +235,16 @@ std::vector<IcpResult> Icp::trackAll(const VertexNormalPyramid& current, const V
     return results;
 }
 
-void detail::IcpCommands::enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events,
-                                       int models)
+void detail::IcpCommands::enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, int models,
+                                       std::vector<cl::Event>* events)
 {
     const cl::EnqueueArgs launch(icp.queue_, cl::NDRange(static_cast<std::size_t>(models)));
     gpu::record(events, icp.start_(launch, gpu::toFloat16(initialGuess), icp.states_));
 }
 
 void detail::IcpCommands::enqueueIterations(Icp& icp, const VertexNormalPyramid& current,
-                                            const VertexNormalPyramid& model, int level, int count,
-                                            std::vector<cl::Event>* events, int models)
+                                            const VertexNormalPyramid& model, int level, int iterations, int models,
+                                            std::vector<cl::Event>* events)
 {
     const Intrinsics intrinsics = icp.intrinsics_.level(level);
     const VertexNormalPyramid::Level& currentMaps = current.level(level);
@@ -267,7 +267,7 @@ void detail::IcpCommands::enqueueIterations(Icp& icp, const VertexNormalPyramid&
     const cl::EnqueueArgs reduction(icp.queue_, cl::NDRange(groups * workGroupSize, launches),
                                     cl::NDRange(workGroupSize, 1));
     const cl::EnqueueArgs solution(icp.queue_, cl::NDRange(workGroupSize, launches), cl::NDRange(workGroupSize, 1));
-    for (int i = 0; i < count; ++i) {
+    for (int i = 0; i < iterations; ++i) {
         gpu::record(events,
                     icp.reduce_(reduction, currentMaps.vertices, currentMaps.normals, modelMaps.vertices,
                                 modelMaps.normals, static_cast<cl_uint>(intrinsics.width),

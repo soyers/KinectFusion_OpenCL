@@ -358,7 +358,7 @@ float solveNormalEquations(const float* sums, const float degeneracyThreshold, _
  * the partial sums of the groups work-groups, solves the normal equations and updates the pose of
  * state. The tracking of the frame ends with ICP_NOT_ENOUGH_CORRESPONDENCES for fewer than minInliers
  * inliers and with ICP_DIVERGED for a solution that is not finite; the level ends once an update moves
- * the scene by less than minUpdate. A single work-group, whose first work-item solves. */
+ * the scene by less than minUpdate. A single work-group for each model, whose first work-item solves. */
 __kernel __attribute__((reqd_work_group_size(ICP_WG, 1, 1))) void icp_solve(
     __global const float* restrict partialSums, const uint groups, const int level, const float minInliers,
     const float degeneracyThreshold, const float minUpdate, __global IcpState* restrict state)

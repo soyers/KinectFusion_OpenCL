@@ -17,16 +17,16 @@ std::size_t mapBytes(const Intrinsics& intrinsics, int images)
 } // namespace
 
 VertexNormalPyramid::VertexNormalPyramid(const cl::Context& context, const Intrinsics& intrinsics, int images)
-    : images_(images)
+    : images_(validatedImages(intrinsics, images))
 {
     allocate(context, intrinsics, 0);
 }
 
 VertexNormalPyramid::VertexNormalPyramid(const cl::Context& context, const Intrinsics& intrinsics,
                                          cl::Buffer vertices, cl::Buffer normals, int images)
-    : images_(images)
+    : images_(validatedImages(intrinsics, images))
 {
-    gpu::requireSize(vertices, mapBytes(validated(intrinsics), images), "the vertex map of level 0");
+    gpu::requireSize(vertices, mapBytes(intrinsics, images), "the vertex map of level 0");
     gpu::requireSize(normals, mapBytes(intrinsics, images), "the normal map of level 0");
     allocate(context, intrinsics, 1);
     levels_[0] = {intrinsics.width, intrinsics.height, std::move(vertices), std::move(normals)};

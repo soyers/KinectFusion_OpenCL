@@ -54,8 +54,13 @@ std::vector<Motion> motions()
 
 class IcpTest : public ::testing::Test {
 protected:
+    explicit IcpTest(const synthetic::Intrinsics& imageCamera = synthetic::Intrinsics::tum())
+        : camera(imageCamera)
+    {
+    }
+
     const TrackingEnvironment& env = trackingEnvironment();
-    const synthetic::Intrinsics camera = synthetic::Intrinsics::tum();
+    const synthetic::Intrinsics camera;
     const Intrinsics intrinsics = toKinfu(camera);
     // The model camera looks at the scene from about 1 m (far scene: 3 m).
     const Eigen::Isometry3d modelPose = toIsometry(synthetic::trajectory(2)[0]);
@@ -122,6 +127,16 @@ protected:
                       << result.statistics.iterations[1] << "/" << result.statistics.iterations[0] << ", inliers "
                       << result.statistics.inliers << ", rmse " << result.statistics.rmse * 1e3 << " mm\n";
         }
+    }
+};
+
+// Images whose levels, 203 x 151 to 50 x 37 pixels, are no multiples of the work-groups, so that the launches of
+// the preprocessing are larger than the images
+class IcpTestWithPartialWorkGroups : public IcpTest {
+protected:
+    IcpTestWithPartialWorkGroups()
+        : IcpTest({172.4f, 172.2f, 101.f, 75.f, 203, 151})
+    {
     }
 };
 
@@ -292,7 +307,7 @@ TEST_F(IcpTest, ReadsTheDeviceOnceAfterTheLastIteration)
 
 // A frame is tracked against several models at once like against each of them alone, bit for bit, also when one
 // of them fails: here the second one, which has no surface.
-TEST_F(IcpTest, TracksAgainstSeveralModelsAtOnce)
+TEST_F(IcpTestWithPartialWorkGroups, TracksAgainstSeveralModelsAtOnce)
 {
     constexpr int kModels = 3;
     const synthetic::Scene scene = synthetic::defaultScene();
@@ -358,6 +373,7 @@ TEST_F(IcpTest, TracksAgainstSeveralModelsAtOnce)
         }
     }
 
+    EXPECT_THROW(Icp(env.context, env.queue, env.icp, intrinsics, {}, 0), std::invalid_argument);
     EXPECT_THROW((void)several.trackAll(current, models, 0, guess), std::invalid_argument);
     EXPECT_THROW((void)several.trackAll(current, models, kModels + 1, guess), std::invalid_argument);
     EXPECT_THROW((void)several.trackAll(current, model, 2, guess), std::invalid_argument);

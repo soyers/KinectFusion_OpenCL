@@ -29,8 +29,8 @@ public:
     };
 
     // Allocates the (uninitialized) maps of all levels. Throws std::invalid_argument for invalid
-    // intrinsics or an image too small for the pyramid, and gpu::Error if the device cannot
-    // allocate the maps.
+    // intrinsics, an image too small for the pyramid or a number of images that is not positive or too
+    // large for the indices of the kernels, and gpu::Error if the device cannot allocate the maps.
     VertexNormalPyramid(const cl::Context& context, const Intrinsics& intrinsics, int images = 1);
     // Adopts the vertex and normal maps of images of the size of intrinsics as level 0, without
     // copying them, and allocates the maps of the other levels: the pyramid of the model shares

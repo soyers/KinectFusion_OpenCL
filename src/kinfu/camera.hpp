@@ -22,6 +22,11 @@ const Intrinsics& validated(const Intrinsics& intrinsics);
 // std::invalid_argument otherwise.
 const Intrinsics& validatedForPyramid(const Intrinsics& intrinsics);
 
+// images, after checking intrinsics like validated, that images is positive, and that this number of images has at
+// most kMaxPixels pixels together: the maps of several images follow one another in a buffer. Throws
+// std::invalid_argument otherwise.
+int validatedImages(const Intrinsics& intrinsics, int images);
+
 // The camera matrix K = [[fx, 0, cx], [0, fy, cy], [0, 0, 1]]
 [[nodiscard]] Eigen::Matrix3f cameraMatrix(const Intrinsics& intrinsics);
 

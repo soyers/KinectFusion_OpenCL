@@ -29,6 +29,15 @@ const Intrinsics& validatedForPyramid(const Intrinsics& intrinsics)
     return intrinsics;
 }
 
+int validatedImages(const Intrinsics& intrinsics, int images)
+{
+    if (images < 1 || static_cast<std::size_t>(images) > kMaxPixels / pixelCount(validated(intrinsics)))
+        throw std::invalid_argument("Intrinsics: maps cannot hold " + std::to_string(images) + " images of " +
+                                    std::to_string(intrinsics.width) + " x " + std::to_string(intrinsics.height) +
+                                    " pixels");
+    return images;
+}
+
 Eigen::Matrix3f cameraMatrix(const Intrinsics& intrinsics)
 {
     Eigen::Matrix3f k;

@@ -143,6 +143,13 @@ TEST(Components, RejectInvalidSettings)
               "Intrinsics: the image must not have more than 1431655765 pixels");
     EXPECT_THROW(makeInputFrame(camera(10.f, 4.f, 3.f, 65536, 65536), {}), std::invalid_argument);
     EXPECT_NO_THROW(validated(camera(10.f, 4.f, 3.f, 1431655765, 1)));
+    // Also those of several images, which follow one another
+    EXPECT_NO_THROW(validatedImages(camera(10.f, 4.f, 3.f, 715827882, 1), 2));
+    EXPECT_EQ(messageOf<std::invalid_argument>([] { (void)makeRaycaster(camera(10.f, 4.f, 3.f, 715827883, 1), 2); }),
+              "Intrinsics: maps cannot hold 2 images of 715827883 x 1 pixels");
+    EXPECT_THROW(makeRaycaster(valid, 0), std::invalid_argument);
+    EXPECT_THROW(makeRaycaster(valid, -1), std::invalid_argument);
+    EXPECT_THROW(VertexNormalPyramid(testContext(), valid, 0), std::invalid_argument);
 
     // The kernels index the voxels with 32-bit integers
     EXPECT_THROW(makeTsdfVolume({0, 2.f, 0.1f, 0.1f, 128.f}), std::invalid_argument);
@@ -761,8 +768,10 @@ TEST(Raycaster, KeepsSeveralImages)
     poses[1].translation() = Eigen::Vector3d(0.1, -0.05, -0.1);
     poses[2].rotate(Eigen::AngleAxisd(0.2, Eigen::Vector3d::UnitY()));
 
-    Raycaster single = makeRaycaster(plane.intrinsics);
-    Raycaster several = makeRaycaster(plane.intrinsics, 3);
+    // Not a multiple of the work-group, so that a launch is larger than an image
+    const Intrinsics intrinsics = camera(38.f, 30.f, 22.f, 61, 45);
+    Raycaster single = makeRaycaster(intrinsics);
+    Raycaster several = makeRaycaster(intrinsics, 3);
     const auto mapsOf = [](const Raycaster& rc) {
         return std::vector{downloaded(rc.depth()), downloaded(rc.vertices()), downloaded(rc.normals()),
                            downloaded(rc.colors())};

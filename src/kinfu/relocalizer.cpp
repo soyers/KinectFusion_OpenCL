@@ -42,8 +42,9 @@ constexpr double kMinStartDistance = 0.05; // [m]
 constexpr double kMinStartDistanceDeg = 5.;
 constexpr double kOtherPlace = 0.4; // [m]
 constexpr double kOtherPlaceDeg = 30.;
-// The alignments of a frame, which the device runs at the same time: one launch for all of them takes little
-// longer than for one, and the host waits once instead of once per alignment
+// The alignments of a frame. The pyramid and the ICP take all of them in one launch, which takes little longer
+// than for one, and the host waits once per step for all of them. Each raycast is a launch of its own: one for
+// all of them was not faster.
 constexpr int kAlignments = static_cast<int>(kStarts) + 1;
 
 // Of the pixels of a frame, those that must have a depth for a search. It is the share of inliers that
@@ -186,14 +187,15 @@ std::optional<Eigen::Isometry3d> Relocalizer::find(const TsdfVolume& volume)
     preprocessing_.computeModel(current_);
 
     const std::vector<Candidate> candidates = alignFrom(volume, measured, startsFor(measured));
-    for (const Candidate& a : candidates) {
-        for (const Candidate& b : candidates) {
-            if (!isWithin(a.T_volume_camera, b.T_volume_camera, kMaxAmbiguity, kMaxAmbiguityDeg))
+    if (candidates.empty())
+        return std::nullopt;
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        for (std::size_t j = i + 1; j < candidates.size(); ++j) {
+            if (!isWithin(candidates[i].T_volume_camera, candidates[j].T_volume_camera, kMaxAmbiguity,
+                          kMaxAmbiguityDeg))
                 return std::nullopt;
         }
     }
-    if (candidates.empty())
-        return std::nullopt;
     return std::ranges::max_element(candidates, {}, &Candidate::agreeing)->T_volume_camera;
 }
 

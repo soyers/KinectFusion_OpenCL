@@ -14,16 +14,16 @@
 namespace kinfu::detail {
 
 // The commands that Icp::trackAll enqueues (kernels/icp.cl), for the first models images of the pyramid of the
-// model: the start at a pose, then count iterations at a time on a level (0 to kPyramidLevels - 1) of pyramids
+// model: the start at a pose, then some iterations at a time on a level (0 to kPyramidLevels - 1) of pyramids
 // that match the intrinsics of the Icp, then the only command that the host waits for, the read of the states
 // after the last iteration that ran. If events is given, the event of every command is appended (for
 // profiling). Deterministic: the work distribution depends on the problem size only. A friend of Icp, which
 // tracks with them and whose tests run single iterations. They throw the exceptions of the OpenCL bindings.
 struct IcpCommands {
-    static void enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events = nullptr,
-                             int models = 1);
+    static void enqueueStart(Icp& icp, const Eigen::Isometry3d& initialGuess, int models,
+                             std::vector<cl::Event>* events = nullptr);
     static void enqueueIterations(Icp& icp, const VertexNormalPyramid& current, const VertexNormalPyramid& model,
-                                  int level, int count, std::vector<cl::Event>* events = nullptr, int models = 1);
+                                  int level, int iterations, int models, std::vector<cl::Event>* events = nullptr);
     [[nodiscard]] static std::vector<IcpState> readStates(const Icp& icp, int models,
                                                           std::vector<cl::Event>* events = nullptr);
     [[nodiscard]] static IcpState readState(const Icp& icp) { return readStates(icp, 1).front(); }
