@@ -5,6 +5,10 @@
 
 namespace kinfu {
 
+// Whether two depths [m] can be of the same surface, for the noise of the sensor and the errors of the pose and of the
+// model. False if one of them is NaN.
+[[nodiscard]] bool depthsAgree(float measured, float predicted);
+
 // How the depth measured in a frame compares with the depth that the model predicts for its pose, in
 // numbers of pixels. An agreeing pixel has a predicted depth within the tolerance of the measured one, or
 // a neighbour that has: along silhouettes, a small error of the pose moves a pixel to the other surface.

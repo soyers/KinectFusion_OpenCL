@@ -19,6 +19,11 @@ float tolerance(float z)
 
 } // namespace
 
+bool depthsAgree(float measured, float predicted)
+{
+    return std::fabs(measured - predicted) <= tolerance(measured);
+}
+
 DepthConsistency compareDepths(std::span<const float> measured, std::span<const float> predicted, int width,
                                int height)
 {
@@ -41,7 +46,7 @@ DepthConsistency compareDepths(std::span<const float> measured, std::span<const 
             for (std::size_t y = v > 0 ? v - 1 : 0; y <= std::min(v + 1, rows - 1); ++y) {
                 // False for a neighbour without a predicted depth
                 for (std::size_t x = u > 0 ? u - 1 : 0; x <= std::min(u + 1, columns - 1); ++x)
-                    agrees = agrees || std::fabs(z - predicted[y * columns + x]) <= tolerance(z);
+                    agrees = agrees || depthsAgree(z, predicted[y * columns + x]);
             }
             if (agrees)
                 ++result.agreeing;

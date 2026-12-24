@@ -220,10 +220,17 @@ TEST(Buffer, UploadsAndDownloadsDataOfItsSize)
     gpu::upload(device.queue(), buffer, std::span<const float>(values));
     EXPECT_EQ(gpu::download<float>(device.queue(), buffer), values);
     EXPECT_EQ(gpu::download<float>(device.queue(), buffer, 1, 2), std::vector<float>({-2.f, 3.5f}));
+    const cl::Buffer other =
+        gpu::createBuffer(device.context(), CL_MEM_READ_WRITE, 2 * sizeof(float), "the other test buffer");
+    gpu::upload(device.queue(), other, std::span<const float>(std::vector<float>{4.f, 5.f}));
+    EXPECT_EQ(gpu::downloadParts<float>(device.queue(), {{buffer, 1}, {other, 0}}, 2),
+              std::vector<std::vector<float>>({{-2.f, 3.5f}, {4.f, 5.f}}));
 
     std::vector<float> tooMany(4);
     EXPECT_THROW(gpu::upload(device.queue(), buffer, std::span<const float>(tooMany)), std::invalid_argument);
     EXPECT_THROW(gpu::download(device.queue(), buffer, std::span<float>(tooMany)), std::invalid_argument);
+    // The second part ends behind the buffer
+    EXPECT_THROW((void)gpu::downloadParts<float>(device.queue(), {{buffer, 0}, {buffer, 2}}, 2), gpu::Error);
 }
 
 TEST(Stopwatch, MeasuresWallClockTime)

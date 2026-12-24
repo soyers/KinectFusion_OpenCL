@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include <CL/opencl.hpp>
@@ -145,8 +146,15 @@ public:
     // frame is not fused, with the status of the first tracking, and the search is repeated for the next
     // frame that fails. After a failure a wrong pose is more likely than before it, and would corrupt the
     // model. So until ten frames in a row have been fused, a tracked pose is Implausible, which is a failure,
-    // if the model there does not agree with the measured depth, or if the frame determines the pose badly
-    // (IcpStatistics::minEigenvalueRatio) and much worse than the frame that was tracked last, if there is one.
+    // if the model there does not agree with the measured depth, if the surface could slide along the model, like
+    // a plane or an edge, or if the frame determines the pose badly (IcpStatistics::minEigenvalueRatio) and much
+    // worse than the frame that was tracked last, if there is one.
+    // Neither such a pose nor one that is found is accepted if the colors of the model there contradict those of
+    // the frame. A frame or a part of the model without colors, or with little contrast in them, contradicts
+    // nothing. But a surface seen by frames with and by frames without colors is too dark in the model, and can.
+    // Nor is a pose found while the model also agrees with the frame at another one, such as the one that the frame
+    // was tracked to and that it does not determine. So a camera that has gone back to another part of the model can
+    // stay lost until its view no longer fits the pose of the last fused frame.
     //
     // A rejected frame (std::invalid_argument, for an invalid pose or a frame of another size) changes
     // nothing. After a gpu::Error the state of the pipeline is unspecified: it must be rebuilt.
@@ -182,8 +190,9 @@ private:
     void computeCurrentPyramid();
     // Searches for the camera of the current frame, whose tracking failed, and tracks it from the pose
     // found. If that succeeds, model_ and T_volume_model_ are the prediction from that pose, otherwise they
-    // stay.
-    [[nodiscard]] std::optional<IcpResult> relocalize();
+    // stay. bgr: the colors of the frame. T_volume_refused: see Relocalizer::find.
+    [[nodiscard]] std::optional<IcpResult> relocalize(std::span<const std::uint8_t> bgr,
+                                                      const std::optional<Eigen::Isometry3d>& T_volume_refused);
 
     cl::CommandQueue queue_;
     Intrinsics intrinsics_;

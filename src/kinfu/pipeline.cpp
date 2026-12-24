@@ -154,12 +154,17 @@ FrameResult Pipeline::processFrame(const DepthFrameView& frame,
         if (relocalizer_ && placement_ == VolumePlacement::Confirmed &&
             (framesToCheck_ > 0 || tracked.status != TrackingStatus::Ok)) {
             stopwatch_.start();
-            if (tracked.status == TrackingStatus::Ok &&
-                !relocalizer_->trusts(volume_, compose(T_volume_model_, tracked.T_prev_camera), tracked.statistics))
-                tracked.status = TrackingStatus::Implausible;
+            std::optional<Eigen::Isometry3d> T_volume_refused;
+            if (tracked.status == TrackingStatus::Ok) {
+                const Eigen::Isometry3d T_volume_tracked = compose(T_volume_model_, tracked.T_prev_camera);
+                if (!relocalizer_->trusts(volume_, frame.bgr, T_volume_tracked, tracked.statistics)) {
+                    tracked.status = TrackingStatus::Implausible;
+                    T_volume_refused = T_volume_tracked;
+                }
+            }
             if (tracked.status != TrackingStatus::Ok) {
                 framesToCheck_ = kCheckedFrames;
-                if (const std::optional<IcpResult> found = relocalize()) {
+                if (const std::optional<IcpResult> found = relocalize(frame.bgr, T_volume_refused)) {
                     tracked = *found;
                     relocalized = true;
                 }
@@ -243,15 +248,16 @@ void Pipeline::computeCurrentPyramid()
     currentComputed_ = true;
 }
 
-std::optional<IcpResult> Pipeline::relocalize()
+std::optional<IcpResult> Pipeline::relocalize(std::span<const std::uint8_t> bgr,
+                                              const std::optional<Eigen::Isometry3d>& T_volume_refused)
 {
-    const std::optional<Eigen::Isometry3d> found = relocalizer_->find(volume_);
+    const std::optional<Eigen::Isometry3d> found = relocalizer_->find(volume_, bgr, T_volume_refused);
     if (!found)
         return std::nullopt;
     raycaster_.raycast(volume_, *found);
     preprocessing_.computeModel(model_);
     const IcpResult tracked = icp_.track(current_, model_, Eigen::Isometry3d::Identity());
-    if (tracked.status == TrackingStatus::Ok && relocalizer_->confirms(volume_, *found, tracked)) {
+    if (tracked.status == TrackingStatus::Ok && relocalizer_->confirms(volume_, bgr, *found, tracked)) {
         T_volume_model_ = *found;
         return tracked;
     }
