@@ -1391,6 +1391,35 @@ median and 82 ms at the 95th percentile. The first frame of a loss, for which th
 predicted, needs up to 146 ms. The check of a tracked frame after a loss takes 8 ms. Frames before the
 first failure need no additional time.
 
+#### 2026-12-24: The alignments of a search at the same time
+
+The search aligned a frame from up to four starts one after the other and waited for the device after every
+step. An iteration of the ICP on 160 x 120 pixels occupies only a small part of the GPU: 60 of them, with
+the pyramid of the model, take 6.6 ms for one model, 25.5 ms for four one after the other and 6.1 ms for
+four in one launch. So `Icp::trackAll` and `Preprocessing::computeModel` work on several models in one
+launch, and the search waits once per step instead of once per step of each alignment.
+
+The search before and after the change ran in one process on the same frames, in turns, on the integrated
+GPU of the baselines. Other work ran on the machine. Medians, and the median of the ratios with its
+quartiles:
+
+| Lost frames | Before | After | Ratio |
+|-------------|--------|-------|-------|
+| fr1/desk, 4 m, 256 voxels | 77.9 ms | 36.8 ms | 0.44 (0.36 to 0.59) |
+| fr1/room, 5 m, 256 voxels | 52.7 ms | 23.4 ms | 0.43 (0.35 to 0.52) |
+| fr1/desk, 5 m, 427 voxels | 94.9 ms | 50.3 ms | 0.55 (0.49 to 0.59) |
+| fr3/long_office_household, 6 m, 384 voxels | 32.9 ms | 18.1 ms | 0.60 (0.48 to 0.65) |
+
+The first frame of a loss, for which the views are predicted, is not in the table: its ratio is 0.40 to 0.66.
+The raycasts stay one launch per image, because one launch for all of them was not faster, so the gain is
+smaller for fine volumes. Tracked frames and the check after a loss take as long as before.
+
+The poses found are the same bit for bit: the trajectories of nine runs of the four sequences, with and
+without parts cut out, did not change, and none of the 5831 frames above is fused.
+
+Not done: a pipeline that does not wait between its stages. It saves 5 of 36 ms per tracked frame, but it
+cannot measure the stages, and a profiling queue, which could, makes a frame 1.9 times slower.
+
 #### What it does not solve
 
 * The tracking can report `Ok` at a wrong pose without a failure, and then nothing is searched. In

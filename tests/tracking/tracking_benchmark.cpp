@@ -166,7 +166,7 @@ IcpResults run(Stages& stages, bool profiling, StageSamples* samples)
     stages.preprocessing.computeCurrent(stages.input.depth(), stages.current, events(currentEvents));
     stages.queue.finish();
     const Clock::time_point currentDone = Clock::now();
-    stages.preprocessing.computeModel(stages.model, events(modelEvents));
+    stages.preprocessing.computeModel(stages.model, 1, events(modelEvents));
     stages.queue.finish();
     const Clock::time_point modelDone = Clock::now();
     const IcpResult all = stages.icp.track(stages.current, stages.model, identity, events(icpEvents));

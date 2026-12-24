@@ -47,8 +47,8 @@ HostMaps download(const cl::CommandQueue& queue, const VertexNormalPyramid::Leve
 IcpState iterateOnce(Icp& icp, const VertexNormalPyramid& current, const VertexNormalPyramid& model, int level,
                      const Eigen::Isometry3d& T_prev_camera)
 {
-    detail::IcpCommands::enqueueStart(icp, T_prev_camera);
-    detail::IcpCommands::enqueueIterations(icp, current, model, level, 1);
+    detail::IcpCommands::enqueueStart(icp, T_prev_camera, 1);
+    detail::IcpCommands::enqueueIterations(icp, current, model, level, 1, 1);
     return detail::IcpCommands::readState(icp);
 }
 

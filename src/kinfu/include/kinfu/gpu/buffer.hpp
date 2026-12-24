@@ -60,4 +60,18 @@ template <typename T>
     return values;
 }
 
+// count values of type T of buffer from the value first on, once the commands enqueued before are done.
+template <typename T>
+[[nodiscard]] std::vector<T> download(const cl::CommandQueue& queue, const cl::Buffer& buffer, std::size_t first,
+                                      std::size_t count)
+{
+    std::vector<T> values(count);
+    try {
+        queue.enqueueReadBuffer(buffer, CL_TRUE, first * sizeof(T), count * sizeof(T), values.data());
+    } catch (const cl::Error& error) {
+        rethrow("downloading a part of a buffer", error);
+    }
+    return values;
+}
+
 } // namespace kinfu::gpu

@@ -70,6 +70,11 @@ private:
         Eigen::Isometry3d T_volume_camera;
         std::vector<float> depth; // of the size of viewIntrinsics_
     };
+    // An alignment of the frame with the model: the pose reached so far, and the last step to it
+    struct Alignment {
+        Eigen::Isometry3d T_volume_camera;
+        IcpResult lastStep;
+    };
     // A pose that a frame was aligned to, and the number of its pixels that agree with the model
     struct Candidate {
         Eigen::Isometry3d T_volume_camera;
@@ -84,14 +89,23 @@ private:
     // The poses to align the frame from: of the views most similar to it, and of the most similar one at
     // another place
     [[nodiscard]] std::vector<Eigen::Isometry3d> startsFor(const std::vector<float>& measured) const;
-    // The pose that explains the frame, aligned from T_volume_camera
-    [[nodiscard]] std::optional<Candidate> alignFrom(const TsdfVolume& volume, const std::vector<float>& measured,
-                                                     Eigen::Isometry3d T_volume_camera);
-    // Aligns the frame with the model predicted from T_volume_camera
-    [[nodiscard]] IcpResult align(Icp& icp, const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera);
-    // How the depth of the frame agrees with the one that the volume shows a camera at the pose
-    [[nodiscard]] DepthConsistency consistencyAt(const TsdfVolume& volume, const std::vector<float>& measured,
-                                                 const Eigen::Isometry3d& T_volume_camera);
+    // The poses that explain the frame, aligned from starts
+    [[nodiscard]] std::vector<Candidate> alignFrom(const TsdfVolume& volume, const std::vector<float>& measured,
+                                                   const std::vector<Eigen::Isometry3d>& starts);
+    // One more step of the alignments, each with the model predicted from the pose it has reached. Drops
+    // those that fail.
+    void align(Icp& icp, const TsdfVolume& volume, std::vector<Alignment>& alignments);
+    // Whether the model agrees with the frame at the pose
+    [[nodiscard]] bool agreesAt(const TsdfVolume& volume, const Eigen::Isometry3d& T_volume_camera);
+    // How the depth of the frame agrees with the one that the volume shows a camera at each of the poses, which
+    // are not more than the frame is aligned from. raycaster_ holds the predictions then, in the same order.
+    [[nodiscard]] std::vector<DepthConsistency> consistenciesAt(const TsdfVolume& volume,
+                                                                const std::vector<float>& measured,
+                                                                const std::vector<Eigen::Isometry3d>& poses);
+    // The depths that the volume shows a camera at each of the poses, one image after the other. The host waits
+    // for the device once, not for every image.
+    [[nodiscard]] std::vector<float> predictedDepths(Raycaster& raycaster, const TsdfVolume& volume,
+                                                     const std::vector<Eigen::Isometry3d>& poses);
     // The depth of the frame
     [[nodiscard]] std::vector<float> measuredDepth() const;
 

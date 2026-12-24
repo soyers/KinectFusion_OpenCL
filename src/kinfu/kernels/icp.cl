@@ -5,6 +5,9 @@
  * common.cl and icp_layout.h prepended and -DICP_WG=<work-group size>, a power of two of at least
  * ICP_LAYOUT_SIZE.
  *
+ * One launch can track a frame against several models: the last dimension of the launches are the models,
+ * whose maps, states and partial sums follow one another.
+ *
  * Maps are planar (x components of all pixels, then y, then z, see load3); invalid entries are
  * NaN. Every rejection test is written so that NaN fails it.
  */
@@ -98,6 +101,7 @@ void accumulatePixel(float* sums, const uint i, __global const float* restrict c
  * first iteration, which always runs, writes the rest of state. */
 __kernel void icp_start(const Matrix4 initialGuess, __global IcpState* restrict state)
 {
+    state += get_global_id(0);
     vstore4(initialGuess.row0, 0, state->pose);
     vstore4(initialGuess.row1, 1, state->pose);
     vstore4(initialGuess.row2, 2, state->pose);
@@ -118,6 +122,12 @@ __kernel __attribute__((reqd_work_group_size(ICP_WG, 1, 1))) void icp_reduce(
     const uint height, const float4 intrinsics, const float maxDistance, const float minCosAngle, const int level,
     __global const IcpState* restrict state, __global float* restrict partialSums)
 {
+    const uint pixels = width * height;
+    const uint model = (uint)get_group_id(1);
+    modelVertices += 3 * pixels * model;
+    modelNormals += 3 * pixels * model;
+    state += model;
+    partialSums += model * (uint)get_num_groups(0) * ICP_LAYOUT_SIZE;
     /* Taken by all work-items or by none, so it does not skip a barrier for some of them */
     if (level >= state->openLevels)
         return;
@@ -129,7 +139,6 @@ __kernel __attribute__((reqd_work_group_size(ICP_WG, 1, 1))) void icp_reduce(
     const float4 row0 = vload4(0, state->pose);
     const float4 row1 = vload4(1, state->pose);
     const float4 row2 = vload4(2, state->pose);
-    const uint pixels = width * height;
     for (uint i = (uint)get_global_id(0); i < pixels; i += (uint)get_global_size(0))
         accumulatePixel(sums, i, currentVertices, currentNormals, modelVertices, modelNormals, width, height, row0,
                         row1, row2, intrinsics, maxDistance, minCosAngle);
@@ -349,11 +358,14 @@ float solveNormalEquations(const float* sums, const float degeneracyThreshold, _
  * the partial sums of the groups work-groups, solves the normal equations and updates the pose of
  * state. The tracking of the frame ends with ICP_NOT_ENOUGH_CORRESPONDENCES for fewer than minInliers
  * inliers and with ICP_DIVERGED for a solution that is not finite; the level ends once an update moves
- * the scene by less than minUpdate. A single work-group, whose first work-item solves. */
+ * the scene by less than minUpdate. A single work-group for each model, whose first work-item solves. */
 __kernel __attribute__((reqd_work_group_size(ICP_WG, 1, 1))) void icp_solve(
     __global const float* restrict partialSums, const uint groups, const int level, const float minInliers,
     const float degeneracyThreshold, const float minUpdate, __global IcpState* restrict state)
 {
+    const uint model = (uint)get_group_id(1);
+    state += model;
+    partialSums += model * groups * ICP_LAYOUT_SIZE;
     if (level >= state->openLevels)
         return;
 

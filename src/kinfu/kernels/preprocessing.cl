@@ -161,7 +161,8 @@ __kernel void vertex_normal_map(__global const float* restrict depth, __global f
 /* Next coarser level of the model's vertex and normal maps with the sampling of
  * depth_pyramid_down: binomial 5x5 weights over the samples with a valid normal whose depth
  * (vertex z) is within band of the centre's; vertices are averaged, normals averaged and
- * renormalized. A centre without valid vertex and normal stays invalid. */
+ * renormalized. A centre without valid vertex and normal stays invalid. The third dimension of the
+ * launch are the images, whose maps follow one another. */
 __kernel void model_pyramid_down(__global const float* restrict fineVertices,
                                  __global const float* restrict fineNormals, __global float* restrict vertices,
                                  __global float* restrict normals,
@@ -173,6 +174,12 @@ __kernel void model_pyramid_down(__global const float* restrict fineVertices,
     if (x >= width || y >= height)
         return;
     const uint finePixels = fineWidth * fineHeight;
+    const uint pixels = width * height;
+    const uint image = (uint)get_group_id(2); /* the work-groups have one item in this dimension */
+    fineVertices += 3 * finePixels * image;
+    fineNormals += 3 * finePixels * image;
+    vertices += 3 * pixels * image;
+    normals += 3 * pixels * image;
     const uint centre = 2 * y * fineWidth + 2 * x;
     const float centreDepth = isnan(fineNormals[centre]) ? NAN : fineVertices[centre + 2 * finePixels];
     float3 vertexSum = (float3)(0.f);
@@ -198,7 +205,6 @@ __kernel void model_pyramid_down(__global const float* restrict fineVertices,
         }
     }
     const uint i = y * width + x;
-    const uint pixels = width * height;
     const bool valid = weightSum > 0.f;
     store3(vertices, i, pixels, valid ? vertexSum / weightSum : (float3)(NAN));
     store3(normals, i, pixels, valid ? normalize(normalSum) : (float3)(NAN));

@@ -67,12 +67,12 @@ public:
     // The work-group size ICP_WG of a program built by buildProgram.
     [[nodiscard]] static int workGroupSize(const cl::Program& program, const cl::Device& device);
 
-    // The queue must be in order and the program built by buildProgram for its device. Throws
-    // std::invalid_argument for invalid intrinsics or settings or a program whose ICP_WG the device
-    // does not run, and gpu::Error for a program without the kernels or if the device cannot allocate
-    // the buffers.
+    // The queue must be in order and the program built by buildProgram for its device. models: how many
+    // models trackAll can track a frame against. Throws std::invalid_argument for invalid intrinsics,
+    // settings or numbers of models or a program whose ICP_WG the device does not run, and gpu::Error for a
+    // program without the kernels or if the device cannot allocate the buffers.
     Icp(const cl::Context& context, cl::CommandQueue queue, const cl::Program& program, const Intrinsics& intrinsics,
-        const IcpSettings& settings);
+        const IcpSettings& settings, int models = 1);
     // A copy would share the buffers
     Icp(const Icp&) = delete;
     Icp& operator=(const Icp&) = delete;
@@ -93,6 +93,15 @@ public:
     [[nodiscard]] IcpResult track(const VertexNormalPyramid& current, const VertexNormalPyramid& model,
                                   const Eigen::Isometry3d& initialGuess, std::vector<cl::Event>* events = nullptr);
 
+    // The results of track for each of the first count images of the pyramid models, whose levels must all have
+    // been computed (Preprocessing::computeModel with that number of images). The host waits once for all of
+    // them, and the device works on them at the same time: an iteration for one of them occupies only a small
+    // part of a GPU. Throws std::invalid_argument if count is not positive or larger than the number of models
+    // of this ICP or of images of the pyramid.
+    [[nodiscard]] std::vector<IcpResult> trackAll(const VertexNormalPyramid& current, const VertexNormalPyramid& models,
+                                                  int count, const Eigen::Isometry3d& initialGuess,
+                                                  std::vector<cl::Event>* events = nullptr);
+
 private:
     // The commands of track (icp_program.hpp), which the tests of the kernels enqueue one by one
     friend struct detail::IcpCommands;
@@ -106,8 +115,9 @@ private:
         reduce_;
     cl::KernelFunctor<cl::Buffer, cl_uint, cl_int, cl_float, cl_float, cl_float, cl::Buffer> solve_;
     int workGroupSize_;
-    cl::Buffer partialSums_; // of the work-groups of the last iteration
-    cl::Buffer state_;       // IcpState of kernels/icp_layout.h
+    int models_;
+    cl::Buffer partialSums_; // of the work-groups of the last iteration, for each model
+    cl::Buffer states_;      // an IcpState of kernels/icp_layout.h for each model
 };
 
 } // namespace kinfu

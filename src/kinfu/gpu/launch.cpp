@@ -15,18 +15,17 @@ std::size_t roundUp(int size, std::size_t multiple)
 
 } // namespace
 
-cl::EnqueueArgs overGrid(cl::CommandQueue& queue, int width, int height)
+cl::EnqueueArgs overGrid(cl::CommandQueue& queue, int width, int height, int images)
 {
-    return cl::EnqueueArgs(queue, cl::NDRange(roundUp(width, kWorkGroupWidth), roundUp(height, kWorkGroupHeight)),
-                           cl::NDRange(kWorkGroupWidth, kWorkGroupHeight));
+    return cl::EnqueueArgs(queue,
+                           cl::NDRange(roundUp(width, kWorkGroupWidth), roundUp(height, kWorkGroupHeight),
+                                       static_cast<std::size_t>(images)),
+                           cl::NDRange(kWorkGroupWidth, kWorkGroupHeight, 1));
 }
 
 cl::EnqueueArgs overVolume(cl::CommandQueue& queue, int resolution)
 {
-    return cl::EnqueueArgs(queue,
-                           cl::NDRange(roundUp(resolution, kWorkGroupWidth), roundUp(resolution, kWorkGroupHeight),
-                                       static_cast<std::size_t>(resolution)),
-                           cl::NDRange(kWorkGroupWidth, kWorkGroupHeight, 1));
+    return overGrid(queue, resolution, resolution, resolution);
 }
 
 void checkWorkGroup(const cl::Kernel& kernel, const cl::Device& device)

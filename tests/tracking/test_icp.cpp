@@ -18,6 +18,7 @@
 #include "icp_checks.hpp"
 #include "icp_program.hpp"
 #include "icp_solver.hpp"
+#include "kinfu/gpu/buffer.hpp"
 #include "kinfu/icp.hpp"
 #include "kinfu/input_frame.hpp"
 #include "kinfu/pose.hpp"
@@ -53,8 +54,13 @@ std::vector<Motion> motions()
 
 class IcpTest : public ::testing::Test {
 protected:
+    explicit IcpTest(const synthetic::Intrinsics& imageCamera = synthetic::Intrinsics::tum())
+        : camera(imageCamera)
+    {
+    }
+
     const TrackingEnvironment& env = trackingEnvironment();
-    const synthetic::Intrinsics camera = synthetic::Intrinsics::tum();
+    const synthetic::Intrinsics camera;
     const Intrinsics intrinsics = toKinfu(camera);
     // The model camera looks at the scene from about 1 m (far scene: 3 m).
     const Eigen::Isometry3d modelPose = toIsometry(synthetic::trajectory(2)[0]);
@@ -121,6 +127,16 @@ protected:
                       << result.statistics.iterations[1] << "/" << result.statistics.iterations[0] << ", inliers "
                       << result.statistics.inliers << ", rmse " << result.statistics.rmse * 1e3 << " mm\n";
         }
+    }
+};
+
+// Images whose levels, 203 x 151 to 50 x 37 pixels, are no multiples of the work-groups, so that the launches of
+// the preprocessing are larger than the images
+class IcpTestWithPartialWorkGroups : public IcpTest {
+protected:
+    IcpTestWithPartialWorkGroups()
+        : IcpTest({172.4f, 172.2f, 101.f, 75.f, 203, 151})
+    {
     }
 };
 
@@ -287,6 +303,82 @@ TEST_F(IcpTest, ReadsTheDeviceOnceAfterTheLastIteration)
     events.pop_back();
     for (const cl::Event& event : events)
         EXPECT_EQ(event.getInfo<CL_EVENT_COMMAND_TYPE>(), static_cast<cl_command_type>(CL_COMMAND_NDRANGE_KERNEL));
+}
+
+// A frame is tracked against several models at once like against each of them alone, bit for bit, also when one
+// of them fails: here the second one, which has no surface.
+TEST_F(IcpTestWithPartialWorkGroups, TracksAgainstSeveralModelsAtOnce)
+{
+    constexpr int kModels = 3;
+    const synthetic::Scene scene = synthetic::defaultScene();
+    observe(scene, motions().back().T_prev_camera, 23);
+    VertexNormalPyramid models{env.context, intrinsics, kModels};
+    Icp single(env.context, env.queue, env.icp, intrinsics, {});
+    Icp several(env.context, env.queue, env.icp, intrinsics, {}, kModels);
+    const Eigen::Isometry3d guess = motion(Eigen::Vector3d::UnitY(), 1., {0.01, 0., 0.});
+
+    // Level 0 of the models: the prediction from the pose of the model, nothing, and one turned by 2 deg
+    std::vector<HostMaps> maps;
+    for (const double angle : {0., 2.}) {
+        const Eigen::Isometry3d pose = modelPose * motion(Eigen::Vector3d::UnitX(), angle, {0., 0., 0.});
+        maps.push_back(modelMaps(synthetic::render(scene, camera, pose.matrix().cast<float>()), intrinsics));
+    }
+    maps.insert(maps.begin() + 1, HostMaps(intrinsics.width, intrinsics.height));
+    const auto imageOf = [&](const cl::Buffer& buffer, const HostMaps& size, int image) {
+        const std::size_t values = 3 * size.pixels();
+        return gpu::download<float>(env.queue, buffer, static_cast<std::size_t>(image) * values, values);
+    };
+    std::vector<IcpResult> expected;
+    std::vector<std::vector<HostMaps>> levels; // of each model
+    for (int k = 0; k < kModels; ++k) {
+        const HostMaps& level0 = maps[static_cast<std::size_t>(k)];
+        const std::size_t bytes = 3 * sizeof(float) * level0.pixels();
+        const std::size_t offset = static_cast<std::size_t>(k) * bytes;
+        env.queue.enqueueWriteBuffer(models.level(0).vertices, CL_TRUE, offset, bytes, level0.vertices.data());
+        env.queue.enqueueWriteBuffer(models.level(0).normals, CL_TRUE, offset, bytes, level0.normals.data());
+        upload(env.queue, model.level(0), level0);
+        preprocessing.computeModel(model);
+        levels.emplace_back();
+        for (int l = 0; l < kPyramidLevels; ++l)
+            levels.back().push_back(download(env.queue, model.level(l)));
+        expected.push_back(single.track(current, model, guess));
+    }
+    ASSERT_EQ(expected[0].status, TrackingStatus::Ok);
+    ASSERT_EQ(expected[1].status, TrackingStatus::NotEnoughCorrespondences);
+    ASSERT_EQ(expected[2].status, TrackingStatus::Ok);
+
+    preprocessing.computeModel(models, kModels);
+    for (int k = 0; k < kModels; ++k) {
+        for (int l = 0; l < kPyramidLevels; ++l) {
+            const HostMaps& level = levels[static_cast<std::size_t>(k)][static_cast<std::size_t>(l)];
+            const std::vector<float> vertices = imageOf(models.level(l).vertices, level, k);
+            const std::vector<float> normals = imageOf(models.level(l).normals, level, k);
+            EXPECT_EQ(std::memcmp(vertices.data(), level.vertices.data(), vertices.size() * sizeof(float)), 0)
+                << "model " << k << ", level " << l;
+            EXPECT_EQ(std::memcmp(normals.data(), level.normals.data(), normals.size() * sizeof(float)), 0)
+                << "model " << k << ", level " << l;
+        }
+    }
+    for (const int count : {kModels, 1}) {
+        const std::vector<IcpResult> results = several.trackAll(current, models, count, guess);
+        ASSERT_EQ(results.size(), static_cast<std::size_t>(count));
+        for (std::size_t k = 0; k < results.size(); ++k) {
+            SCOPED_TRACE("model " + std::to_string(k) + " of " + std::to_string(count));
+            EXPECT_EQ(results[k].status, expected[k].status);
+            EXPECT_EQ(results[k].T_prev_camera.matrix(), expected[k].T_prev_camera.matrix());
+            EXPECT_EQ(results[k].statistics.iterations, expected[k].statistics.iterations);
+            EXPECT_EQ(results[k].statistics.inliers, expected[k].statistics.inliers);
+            EXPECT_EQ(results[k].statistics.rmse, expected[k].statistics.rmse);
+            EXPECT_EQ(results[k].statistics.minEigenvalueRatio, expected[k].statistics.minEigenvalueRatio);
+        }
+    }
+
+    EXPECT_THROW(Icp(env.context, env.queue, env.icp, intrinsics, {}, 0), std::invalid_argument);
+    EXPECT_THROW((void)several.trackAll(current, models, 0, guess), std::invalid_argument);
+    EXPECT_THROW((void)several.trackAll(current, models, kModels + 1, guess), std::invalid_argument);
+    EXPECT_THROW((void)several.trackAll(current, model, 2, guess), std::invalid_argument);
+    EXPECT_THROW((void)single.trackAll(current, models, 2, guess), std::invalid_argument);
+    EXPECT_THROW(preprocessing.computeModel(models, kModels + 1), std::invalid_argument);
 }
 
 // A failed frame leaves the initial guess as its result.

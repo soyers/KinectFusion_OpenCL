@@ -154,12 +154,13 @@ inline bool intersectBox(const float3 origin, const float3 dir, const float boxM
 // inverse, kInv the inverse camera matrix) by marching the ray through each pixel and finding
 // the first zero crossing of the TSDF from in front of the surface to behind it. Writes the
 // vertex, the normal (both in the camera frame), the depth and the color of the surface; pixels
-// without one get NaN and black.
+// without one get NaN and black. The maps hold several images one after the other, image is the index
+// of the one to write.
 __kernel void raycast_volume(__global float* restrict vertices, __global float* restrict normals,
                              __global float* restrict depths, __global float* restrict colorMap,
                              __global const float* restrict colors, __global const float* restrict values,
                              const Matrix4 kInv, const Matrix4 trans, const Matrix4 transInv, const uint w,
-                             const uint h, const uint volumeRes, const float volumeSize)
+                             const uint h, const uint volumeRes, const float volumeSize, const uint image)
 {
     const uint x = (uint)get_global_id(0);
     const uint y = (uint)get_global_id(1);
@@ -168,6 +169,10 @@ __kernel void raycast_volume(__global float* restrict vertices, __global float* 
 
     const uint pixel = x + w * y;
     const uint n = w * h;
+    vertices += 3 * n * image;
+    normals += 3 * n * image;
+    depths += n * image;
+    colorMap += 3 * n * image;
     store3(vertices, pixel, n, (float3)(NAN, NAN, NAN));
     store3(normals, pixel, n, (float3)(NAN, NAN, NAN));
     depths[pixel] = NAN;

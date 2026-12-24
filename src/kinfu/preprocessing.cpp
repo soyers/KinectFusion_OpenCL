@@ -97,18 +97,21 @@ void Preprocessing::computeCurrent(const cl::Buffer& depth, VertexNormalPyramid&
     }
 }
 
-void Preprocessing::computeModel(VertexNormalPyramid& model, std::vector<cl::Event>* events)
+void Preprocessing::computeModel(VertexNormalPyramid& model, int images, std::vector<cl::Event>* events)
 {
     if (!model.fits(intrinsics_))
         throw std::invalid_argument("Preprocessing: the pyramid does not match the intrinsics");
+    if (images < 1 || images > model.images())
+        throw std::invalid_argument("Preprocessing: a pyramid of " + std::to_string(model.images()) +
+                                    " images does not have the first " + std::to_string(images));
     try {
         for (int l = 1; l < kPyramidLevels; ++l) {
             const VertexNormalPyramid::Level& fine = model.level(l - 1);
             const VertexNormalPyramid::Level& coarse = model.level(l);
-            gpu::record(events, modelPyramidDown_(gpu::overGrid(queue_, coarse.width, coarse.height), fine.vertices,
-                                                  fine.normals, coarse.vertices, coarse.normals, toUint(fine.width),
-                                                  toUint(fine.height), toUint(coarse.width), toUint(coarse.height),
-                                                  kPyramidDepthBand));
+            gpu::record(events, modelPyramidDown_(gpu::overGrid(queue_, coarse.width, coarse.height, images),
+                                                  fine.vertices, fine.normals, coarse.vertices, coarse.normals,
+                                                  toUint(fine.width), toUint(fine.height), toUint(coarse.width),
+                                                  toUint(coarse.height), kPyramidDepthBand));
         }
     } catch (const cl::Error& error) {
         gpu::rethrow("preprocessing the model", error);
