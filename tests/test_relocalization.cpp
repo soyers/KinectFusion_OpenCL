@@ -1,6 +1,7 @@
 // Tests of the relocalization of the pipeline: a camera whose tracking has failed is found where the volume
 // shows what it sees, and nowhere else.
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -442,6 +443,150 @@ TEST(Relocalization, ChecksTheColorsOfATrackedFrameAfterAFailure)
     const FrameResult same = pipeline.processFrame(f.frame(pose).view());
     EXPECT_TRUE(same.fused) << nameOf(same.status);
     EXPECT_FALSE(same.relocalized);
+}
+
+// The clutter scene with spots of different colors on the plane. They stand out from it by 1 cm, which the comparison
+// of the depths tolerates.
+SceneFixture spottedFixture()
+{
+    SceneFixture f = clutterFixture();
+    const std::array<Eigen::Vector3f, 3> colors = {Eigen::Vector3f(0.1f, 0.1f, 0.1f), Eigen::Vector3f(0.9f, 0.9f, 0.9f),
+                                                   Eigen::Vector3f(0.1f, 0.2f, 0.9f)};
+    constexpr float kRadius = 0.125f;
+    for (int row = 0; row < 5; ++row) {
+        for (int column = 0; column < 8; ++column) {
+            const float x = 0.28f * static_cast<float>(column) + 0.1f * static_cast<float>(row % 3) - 1.1f;
+            const float y = 0.28f * static_cast<float>(row) - 0.56f;
+            f.scene.spheres.push_back({Eigen::Vector3f(x, y, f.scene.planeZ - 0.01f + kRadius), kRadius,
+                                       colors[static_cast<std::size_t>(row + column) % colors.size()]});
+        }
+    }
+    return f;
+}
+
+// While the camera is tracked, it moves 12 cm sideways between two frames. The tracking reports Ok near the last pose,
+// but with far fewer inliers than before. With and without colors the search finds the pose that explains the frame.
+// With the colors of another scene, the frame is fused nowhere: they contradict at the tracked pose, too.
+TEST(Relocalization, DoesNotFuseAtAWrongPoseThatIsTracked)
+{
+    SceneFixture f = spottedFixture();
+    const Eigen::Matrix4f pose = cameraAt(0.08f, 8.f);
+    struct Case {
+        const char* name;
+        bool relocalization;
+        cv::Mat (*colorsOf)(const cv::Mat& bgr);
+        bool fused;
+    };
+    const auto own = [](const cv::Mat& bgr) { return bgr; };
+    const auto none = [](const cv::Mat&) { return cv::Mat(); };
+    const auto inverted = [](const cv::Mat& bgr) -> cv::Mat { return 255 - bgr; };
+    for (const Case& c :
+         {Case{"without the relocalization", false, own, true}, Case{"own colors", true, own, true},
+          Case{"no colors", true, none, true}, Case{"other colors", true, inverted, false}}) {
+        SCOPED_TRACE(c.name);
+        f.settings.relocalization = c.relocalization;
+        Recording record(f);
+        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        ASSERT_NO_FATAL_FAILURE(scan(pipeline, record));
+        SensorFrame frame = record(pose);
+        frame.bgr = c.colorsOf(frame.bgr);
+        const FrameResult result = pipeline.processFrame(frame.view());
+        const PoseError error = poseError(result.T_volume_camera, pose);
+        std::cout << c.name << ": " << nameOf(result.status) << ", " << (result.relocalized ? "relocalized, " : "")
+                  << error.position * 1e3 << " mm\n";
+        EXPECT_EQ(result.fused, c.fused);
+        EXPECT_EQ(result.relocalized, c.relocalization && c.fused);
+        if (!c.relocalization)
+            EXPECT_GT(error.position, 0.05) << "the case does not test anything any more";
+        else if (c.fused)
+            EXPECT_LT(error.position, 5e-3);
+        else
+            EXPECT_EQ(result.status, TrackingStatus::Implausible);
+    }
+}
+
+// After a sphere was taken away, it stays in the model, so that some 6% of the pixels are behind the model at the right
+// pose. That is no reason to refuse the pose unless the tracking has failed: then a frame that the volume does not
+// show, or one that is tracked on from a slightly wrong pose, can look like that, too. After ten more frames it is no
+// reason again.
+TEST(Relocalization, AllowsForAnObjectThatWasTakenAwayUnlessTheTrackingHasFailed)
+{
+    struct Case {
+        const char* name;
+        int framesAfterFailure; // with the sphere, 0 without a failure
+        bool jump;              // of the camera, the same as above
+        bool colors;
+        bool fused;
+    };
+    for (const Case& c : {Case{"the pose found replaces the tracked one", 10, true, false, true},
+                          Case{"the colors refuse the tracked pose", 0, true, true, false},
+                          Case{"tracked soon after a failure", 1, false, true, false}}) {
+        SCOPED_TRACE(c.name);
+        const SceneFixture f = spottedFixture();
+        SceneFixture before = f;
+        before.scene.spheres.push_back(
+            {Eigen::Vector3f(0.1f, 0.f, 0.f), 0.15f, Eigen::Vector3f(0.2f, 0.9f, 0.3f)});
+        Recording recordBefore(before);
+        Recording record(f);
+        Pipeline pipeline = makePipeline(f.intrinsics, f.settings);
+        ASSERT_NO_FATAL_FAILURE(scan(pipeline, recordBefore));
+        const float x = c.jump ? 0.08f : 0.2f;
+        if (c.framesAfterFailure > 0) {
+            ASSERT_FALSE(pipeline.processFrame(emptyFrame(f).view()).fused);
+        }
+        for (int i = 0; i < c.framesAfterFailure; ++i)
+            ASSERT_TRUE(pipeline.processFrame(recordBefore(cameraAt(0.2f, 8.f)).view()).fused);
+        for (int i = 0; i < 5; ++i) {
+            const Eigen::Matrix4f pose = cameraAt(x - 0.002f * static_cast<float>(i), 8.f);
+            SensorFrame frame = record(pose);
+            if (!c.colors)
+                frame.bgr = cv::Mat();
+            const FrameResult result = pipeline.processFrame(frame.view());
+            EXPECT_EQ(result.fused, c.fused) << "frame " << i << ": " << nameOf(result.status);
+            EXPECT_EQ(result.relocalized, c.fused && i == 0);
+            if (c.fused) {
+                EXPECT_LT(poseError(result.T_volume_camera, pose).position, 5e-3) << "frame " << i;
+                EXPECT_GT(result.timings.relocalization, 0.) << "the pose of frame " << i << " is not checked";
+            }
+        }
+    }
+}
+
+// White bars come into view that cover half of it, or a large part of the scene is taken away. Both leave a tracked
+// frame with far fewer inliers than those before it. But the rest of the frame has the colors of the model, and what
+// does not agree is all in front of the model or all behind it, so no other pose is searched for: the results are those
+// of a pipeline without the relocalization, bit for bit.
+TEST(Relocalization, KeepsATrackedPoseWhenTheSceneChanges)
+{
+    for (const bool added : {true, false}) {
+        SCOPED_TRACE(added ? "added" : "taken away");
+        SceneFixture f = clutterFixture();
+        SceneFixture before = f;
+        if (!added)
+            before.scene.spheres.push_back(
+                {Eigen::Vector3f(0.1f, 0.f, -0.3f), 0.25f, Eigen::Vector3f(0.2f, 0.9f, 0.3f)});
+        Recording record(before);
+        Pipeline with = makePipeline(f.intrinsics, f.settings);
+        f.settings.relocalization = false;
+        Pipeline without = makePipeline(f.intrinsics, f.settings);
+        ASSERT_NO_FATAL_FAILURE(scan(with, record));
+        Recording same(before);
+        ASSERT_NO_FATAL_FAILURE(scan(without, same));
+        SensorFrame frame = noisyFrame(f, cameraAt(0.2f, 8.f), 100);
+        if (added) {
+            const int width = frame.depth.cols / 8;
+            for (int u = 0; u < frame.depth.cols; u += 2 * width) {
+                frame.depth.colRange(u, u + width).setTo(static_cast<std::uint16_t>(0.5f * kDepthScale));
+                frame.bgr.colRange(u, u + width).setTo(cv::Scalar::all(255));
+            }
+        }
+        const FrameResult result = with.processFrame(frame.view());
+        EXPECT_TRUE(result.fused) << nameOf(result.status);
+        EXPECT_FALSE(result.relocalized);
+        EXPECT_GT(result.timings.relocalization, 0.) << "the frame is not suspicious";
+        EXPECT_TRUE(sameResult(result, without.processFrame(frame.view())));
+        expectSameState(with, stateOf(without));
+    }
 }
 
 // After a failure, the poses of ten tracked frames are checked, and that of the eleventh is not

@@ -1310,9 +1310,10 @@ Also with the earlier version of the kernel.
 
 When the tracking of a frame fails, the pipeline searches the volume for the camera
 (`Relocalizer` in [relocalizer.hpp](../src/kinfu/relocalizer.hpp), which describes the method). The search
-takes effect only after a failure. With `--no-relocalization`, which `tools/benchmark.sh` passes, the
-trajectories of fr1/xyz and fr1/desk are bit for bit those of commit ab8e842, and all rules of
-`tools/compare_benchmark.sh` pass. fr1/xyz has no failure and the same trajectory with the search.
+takes effect only after a failure and, since 2026-12-24, when the tracking gets much worse (see "Wrong poses without a
+failure before", also for what this changes in the runs described before it). With `--no-relocalization`, which
+`tools/benchmark.sh` passes, the trajectories of fr1/xyz and fr1/desk are bit for bit those of commit ab8e842, and all
+rules of `tools/compare_benchmark.sh` pass. fr1/xyz has no failure and the same trajectory with the search.
 
 All runs were on the integrated GPU of the machine of the baselines, with the parameters of the benchmark
 unless a table names others. Other work ran on the machine.
@@ -1361,7 +1362,12 @@ frames of a sequence. Every one of them is searched for, and none should be fuse
 | fr1/xyz, 3 m | 1243 mirrored of fr3/long_office_household, 757 mirrored of fr1/xyz | 0 |
 | fr3/long_office_household, 6 m, 512 voxels | 551 of fr1/desk, 657 of fr1/room, 829 mirrored of fr3/long_office_household | 0 |
 
-These are 5831 frames. In the model of fr1/room, however, 15 frames of fr1/desk were accepted by a prototype
+These are 5831 frames. Since 2026-12-24 also a frame that the tracking accepts can be searched for (see "Wrong poses
+without a failure before"), so the same frames were processed once more, each right after a frame that is tracked. One of
+them was fused, a mirrored one of fr1/xyz that the version before fuses as well. Without the search 285 of the 757
+mirrored frames of fr1/xyz are fused.
+
+In the model of fr1/room, however, 15 frames of fr1/desk were accepted by a prototype
 of the search, and rightly so: both show the same office, and the poses were 18 to 60 mm from the true ones.
 
 #### The limits of the acceptance
@@ -1371,7 +1377,8 @@ fr3/long_office_household. At the poses that were found, at least 84% of the pix
 and the model have a depth agreed and at most 4.3% were behind the model. Of 567 alignments of foreign and
 mirrored frames, those that came closest had 79% and 9.4%, and 74% and 4.2%. The limits are 80% and 5%. One
 alignment of fr1/desk 183 mm off passed both and was rejected by the ratio of the eigenvalues, 1e-4 against
-a limit of 1e-3.
+a limit of 1e-3. Since 2026-12-24 the limit of 5% is 10% as long as the tracking has not failed (see *Two limits*
+below).
 
 * **The check has to go on for some frames.** A first version trusted the tracking again after one frame.
   The pose of fr1/desk was found at frame 156 or 158 as well as the larger volumes track it, but the
@@ -1466,12 +1473,94 @@ The comparison of the colors and this limit together add 3 to 4 ms to the check 
 4 ms to a search, in the median of the differences between four pairs of runs with and without them on fr1/desk (4 m)
 and fr1/xyz with parts cut out. The median of the searches on fr1/desk is 25 instead of 20 ms.
 
+#### Wrong poses without a failure before
+
+The tracking can end at a wrong pose and report `Ok`. Since 2026-12-24 a frame is checked without a failure before it if
+its tracking went much worse than usual: with less than 0.75 times the inliers, as a share of its points, or more than
+twice the residual of a moving mean over the fused frames. If the colors at the tracked pose contradict those of the
+frame, the frame counts as failed. Otherwise the search looks for another pose, which replaces the tracked one if the
+model there agrees with at least 1.1 times the pixels. The tracked pose stays without a search
+
+* if the model agrees with the frame there, by the limits of a pose that is found, or
+* if less than 3% of the pixels are behind the model there, or less than 3% in front of it. Then something was only
+  added to the scene or only taken away. This holds at 826 of the 890 right poses counted below, but also at 70 of the
+  153 wrong ones.
+
+The next nine frames after a replaced pose are checked like those after a failure, with a larger limit for the pixels
+behind the model, see *Two limits*.
+
+The rules were chosen on 17 other thinned copies of the sequences and on the runs with all frames. The 16 runs of this
+table were named before the first of them was made. In a copy with every nth frame the camera is n times as fast. A
+fused frame is wrong if it is more than 100 mm or 10 degrees off. Here the ground truth is read 33 ms before the time of
+the depth image, where its motions agree best with the tracked ones. Both versions of a run are aligned to it at the
+same frames, those of the first 4.7 seconds before the first loss or found pose in either, and before a box appears or
+is taken away. Frames before the one that places the volume do not count.
+
+| Runs | Lost | Fused, wrong | Fused, right |
+|------|------|--------------|--------------|
+| fr1/xyz, every 4th to 8th frame, 6 runs | 22 → 18 | 58 → 0 | 738 → 800 |
+| fr1/xyz, gaps of 31 frames, 2 runs | 0 → 47 | 463 → 0 | 803 → 1219 |
+| fr1/desk (4 m), every 3rd or 4th frame, gaps of 31 frames, 3 runs | 233 → 233 | 3 → 3 | 543 → 543 |
+| fr1/room, every 3rd frame, 2 runs | 580 → 537 | 134 → 76 | 162 → 263 |
+| fr3/long_office_household, every 6th to 8th frame, 3 runs | 0 → 0 | 182 → 180 | 899 → 901 |
+| All | 835 → 835 | 840 → 259 | 3145 → 3726 |
+
+In no run more than 3 frames more are wrong. Most of the gain is one run: its 463 wrong frames follow one gap, after
+which the model was built a second time beside the first one. Without that run 259 instead of 377 frames are wrong. In
+fr1/desk and fr3/long_office_household the rules change next to nothing. The 180 wrong frames of the latter lie in a
+part where the run with every frame has drifted by more than 100 mm as well, by up to 252 mm.
+
+* **Runs with all frames.** fr1/xyz, and fr1/desk in the volumes of 4 m and of 5 m with 427 voxels, keep their
+  trajectories bit for bit. In the 3 m volume the pose of frame 155 is replaced, one frame before the first failure: 10
+  poses move by more than 1 mm, by up to 43 mm, and no frame more is lost or wrong. In the 5 m volume of 256 voxels the
+  pose of frame 151 is replaced: 8 instead of 30 fused frames are wrong, but 51 instead of 20 lost. A lost frame keeps
+  the pose before it, so the absolute trajectory error over all frames rises from 0.084 to 0.182 m. In fr1/room (5 m) it
+  is that of frame 38: 128 instead of 213 frames are wrong, and the camera is found at frame 939 instead of 974; with
+  parts cut out 60 instead of 100 are wrong, and it is found at 729 instead of 793, there 116 mm off.
+* **Changes of the scene.** Boxes of about 10, 25 or 50% of the image were drawn into fr1/xyz and fr1/desk. In the 6
+  runs in which they appear in the scene and disappear again, the trajectories are bit for bit the same, although 405
+  more frames were checked. In 8 runs they are taken away after the model contained them: 6 are the same, and in the two
+  others, of fr1/desk with a box from frame 0 to 299, 14 instead of 58 fused frames are wrong and 166 instead of 116
+  lost. In the 6 runs in which they move through the view, 284 instead of 956 are wrong, 3223 instead of 2666 right and
+  417 instead of 302 lost. These boxes have random colors. Dark and bright boxes of one color that cover 25 or 50% were
+  drawn as well. The 8 runs in which they appear and disappear are again the same. In the 8 in which they move, 1390
+  instead of 1670 frames are wrong, but 950 instead of 604 lost and 2892 instead of 2958 right: with 50% in fr1/xyz the
+  colors do not contradict the wrong poses, and nothing changes.
+* **A refusal can cost more than it saves.** In fr1/desk with a moving box of 50%, of all three colorings, a pose 105 mm
+  off was refused, and the camera was lost for 340 frames instead of 191, with 201 instead of 353 right ones.
+* **What has come into view does not count for the colors.** The search compares the difference of a cell from the mean
+  of all cells around it. For a tracked pose only those count where the depths agree. With all of them, a dark box of
+  one color that covers half of the image of fr1/desk changed the mean next to it so much that a pose 36 mm off was
+  refused, with a correlation of 0.35 instead of 0.48, and 153 instead of 40 frames were lost. The suspicious frames of
+  all runs but those with boxes of one color and four of fr1/desk with all frames were tracked to 890 right and 153
+  wrong poses. 30 instead of 21 of the wrong ones are refused, and 2 of the right ones as before. These were 88 and 90
+  mm off, and the search found the camera in the same frame. The other right poses correlate at least 0.46, and at least
+  0.43 in the runs with boxes of one color.
+* **Two limits.** Without a failure before, up to 10% of the pixels may be behind the model instead of 5%, in the search
+  for a better pose and in the checks after it. With 5% everywhere, the camera stayed lost for good if its pose was
+  replaced where a sphere had been taken away that covered 6% of the view. With 10% everywhere, a mirrored frame of a
+  test scene was fused. With 10% also for the search after a refused pose, 51 of 757 mirrored frames of fr1/xyz were
+  fused, each right after a tracked one: the first with 8.9% behind the model, the others in the model that it had
+  spoiled. With 10% also for the checks after a failure, the drift in fr1/desk (4 m) after the first loss was accepted,
+  and 32 instead of 4 frames were wrong.
+* **Colors alone are not enough, and neither is the search.** In a first version of the rules, with the colors alone, 108
+  instead of 58 frames were wrong in fr3/long_office_household with every 8th frame: the colors do not contradict a wrong
+  step of 216 mm, with a correlation of 0.50. The search alone finds no better pose after the gap with the 463 wrong
+  frames.
+* **Runs that got worse.** Of the 42 runs without boxes, the 33 with thinned sequences and the 9 with all frames or with
+  parts cut out, three have at least 5 wrong frames more or 5 right ones fewer. fr1/desk in the 5 m volume is described
+  above. In one of the two runs of fr1/room with every second frame 49 instead of 44 are wrong, 191 instead of 233 right
+  and 417 instead of 380 lost. In one of the two runs of fr3/long_office_household with every 7th frame 56 instead of 1
+  are wrong, all in the part that drifts in the run with every frame, but 299 instead of 201 right and 0 instead of 153
+  lost.
+
 #### Time
 
 In a run of fr1/desk with the benchmark parameters and the search, a lost frame needs 48 ms for it in the
 median and 82 ms at the 95th percentile. The first frame of a loss, for which the views of the volume are
 predicted, needs up to 146 ms. The check of a tracked frame after a loss takes 8 ms. Frames before the
-first failure need no additional time.
+first failure need no additional time, unless their tracking is suspicious: 7 to 9 ms in the median of each of three
+runs with boxes, and up to 47 ms if the search has to look for a better pose.
 
 The comparison of the colors adds about 2 ms to that check and 2 to 5 ms to a search that finds the camera, measured in
 one process with the version before it, on the same frames and in both orders. A lost frame at which no pose agrees with
@@ -1508,15 +1597,19 @@ cannot measure the stages, and a profiling queue, which could, makes a frame 1.9
 
 #### What it does not solve
 
-* The tracking can report `Ok` at a wrong pose without a failure, and then nothing is searched. In
-  fr1/desk with the 5 m volume of 256 voxels it drifts from frame 155 on, and the first failure comes at
-  frame 182. The 27 wrong frames until then stay in the model. In fr1/xyz with 31 frames cut out, the frame
-  after the gap was tracked to a pose 0.5 m from the true one.
+* The tracking can drift by small steps, none of which is suspicious. In fr1/desk with the 5 m volume of 256 voxels it
+  did so from frame 155 on, until the pose was 0.2 m off. The model contains the drift then, and an alignment that
+  starts at the true pose ends at the wrong one. The checks notice it only in the frames after a failure or after a pose
+  that was replaced, as in this run now.
 * A place of the same shape as another one that was not mapped is taken for it if its colors do not contradict:
   if they are similar, or if one of the two has little contrast, such as a white wall.
 * A view that can slide along the model, such as the edge between a wall and the floor, is refused only after a
   failure, and the camera is then lost until it sees more. Before a failure the tracking reports `Ok` and does not
   notice a motion along the edge.
+* If an object was moved, the model disagrees with the frame at the right pose on both sides, as it does at a wrong one.
+  If there is a second place of the same shape and colors, the camera can be put there.
+* If the colors refuse a tracked pose, or the tracking fails, where an object was taken away and more than 5% of the
+  compared pixels are behind the model for that, the camera stays lost until it sees another part of the scene.
 * A camera that has gone back to another part of the model can stay lost until its view no longer fits the pose of the
   last fused frame. This takes a view that the model explains there as well, such as that of a wall with some small
   objects in front of it, of which the model there shows only the wall. It did not happen in the runs above.
